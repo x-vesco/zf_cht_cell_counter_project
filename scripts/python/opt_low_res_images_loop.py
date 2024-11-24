@@ -9,7 +9,12 @@ from cellpose.io import imread
 import matplotlib.pyplot as plt
 from cellpose import train
 import random 
+import pandas as pd
 
+
+# Define a function to replace ~ with the home directory
+def resolve_path(path):
+    return os.path.expanduser(path)
 
 print("working directory:")
 print(os.getcwd()) ## ensure in right wd 
@@ -21,13 +26,13 @@ print(os.environ['CONDA_DEFAULT_ENV'])
 ## This leaves 23 training images and 6 testing images
 
 ## file paths for train and test directories
-train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train'
-test_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test'
+train_dir = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
+test_dir = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
 
 ## where models will be saved 
-save_path = '/workspace/ai_imaging_models'
+save_path = resolve_path('/workspace/ai_imaging_models/models')
 ## where output csv is saved
-output_path = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output'
+output_path = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
 ## formula to calculate overall accuracy for each epoch
 def calculate_overall_accuracy(exp, cal):
@@ -43,6 +48,9 @@ def calc_orginal_n_masks(dir):
     org_vec = [] # vector with original masks values -- from Xavier's annotations in Cellpose GUI interface
     for f in os.listdir(dir):
         print(f)
+        expanded_dir = os.path.expanduser(dir)
+        print(f"Checking expanded path: {expanded_dir}")
+
         if f.endswith('_seg.npy'):  # Ensure only segmentation files are processed
             org_train_path = os.path.join(dir, f)
             data = np.load(org_train_path, allow_pickle=True) # Load the .npy file
@@ -57,8 +65,8 @@ org_masks_train = calc_orginal_n_masks(train_dir) ## calculating for training se
 org_masks_test = calc_orginal_n_masks(test_dir) ## testing set
 
 ## TEST PARAMETERS -- these are what the loop is based off of 
-## testing to see what best set of "conditions" for our dataparams = ['nuclei', 'cyto']
-starting_models = ['nuclei', 'cyto']
+## testing to see what best set of "conditions" for our starting models = ['nuclei', 'cyto']
+starting_models = ['nuclei', 'cyto3']
 learning_rates = [0.001, .005, 0.01]  
 n_epochs = list(range(1, 11)) ## epoch 1-10
 flow_thresholds = [0.5, 0, 1, 2] ## 0 = no flow threshold range (.1-3) higher = more cells
@@ -75,7 +83,7 @@ for starting_model in starting_models:
      for learning_rate in learning_rates:
           for flow_threshold in flow_thresholds:
                for cellprob_threshold in cellprob_thresholds:
-                  print(f"Training with {param}, LR = {learning_rate}, Flow Th={flow_threshold}, Cellprob Th={cellprob_threshold}")
+                  print(f"Training with {starting_model}, LR = {learning_rate}, Flow Th={flow_threshold}, Cellprob Th={cellprob_threshold}")
 
                   # start logger (to see training across epochs)
                   logger = io.logger_setup()
@@ -95,7 +103,7 @@ for starting_model in starting_models:
                   tot_masks_train = []
 
                   for epoch in n_epochs:
-                        epoch_p = f"{param}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}_ep{epoch}"
+                        epoch_p = f"{starting_model}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}_ep{epoch}"
                         new_model_path = train.train_seg(model.net, train_data=train_data, 
                                 train_labels=train_labels, 
                                 test_data=test_data,
@@ -136,20 +144,20 @@ for starting_model in starting_models:
                               max_value = np.max(j)  # Get the maximum value of the mask
                               n_masks_test.append(max_value)  # Append the max value to the list
                         print(f"Epoch {epoch + 1}: Test data - {len(test_masks)} masks generated")
-                        acc_calc_test = calculate_overall_accuracy(n_masks_test, org_masks_test)
-                        acc_calc_train = calculate_overall_accuracy(n_masks_train, org_masks_train)
+                        avg_accuracy_test = calculate_overall_accuracy(n_masks_test, org_masks_test)
+                        avg_accuracy_train = calculate_overall_accuracy(n_masks_train, org_masks_train)
                         avg_calc_test = np.mean(n_masks_test)
                         avg_calc_train = np.mean(n_masks_train)
 
                           # Save results for the current configuration and epoch
                         results.append({
-                            'param': param,
+                            'starting_model': starting_model,
                             'learning_rate': learning_rate,
                             'flow_threshold': flow_threshold,
                             'cellprob_threshold': cellprob_threshold,
                             'epoch': epoch,
-                            'accuracy_train': acc_calc_train,
-                            'accuracy_test': acc_calc_test,
+                            'avg_accuracy_train': avg_accuracy_train,
+                            'avg_accuracy_test': avg_accuracy_test,
                             'avg_masks_train': avg_calc_train,
                             'avg_masks_test': avg_calc_test
                         })

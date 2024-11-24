@@ -1,0 +1,44 @@
+
+loading necessary packages
+```{r}
+library(tidyverse)
+```
+
+adding an output file from ~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.npy
+```{r}
+file.exists("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")
+
+## should be 720x9
+training_results <- read.csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv", header = TRUE)
+```
+
+Adding in log - transformations for visualization - factorizing variables 
+```{r}
+# to log transform data negatives need to be conv to positive for log conversion then back to negative
+log_transform <- function(x) {
+  ifelse(x >= 0, log(x + 1e-9), -log(-x))
+}
+## adding on log transformation
+training_results_append <- training_results |>
+  mutate(log_avg_acc_train = log_transform(avg_accuracy_train),
+        log_avg_acc_test = log_transform(avg_accuracy_test))
+
+## factorizing certain parameters
+training_results_append$starting_model <- as.factor(training_results_append$starting_model)
+training_results_append$cellprob_threshold <- as.factor(training_results_append$cellprob_threshold)
+training_results_append$learning_rate <- as.factor(training_results_append$learning_rate)
+
+
+## taking out as bad models + mess with visualization 
+no_inf_training <- training_results_append |>
+  filter(!is.infinite(log_avg_acc_train) & !is.infinite(log_avg_acc_test))
+```
+
+Initial Visualization
+```{r}
+ggplot(no_inf_training, aes(x = log_avg_acc_train, y = log_avg_acc_test)) +
+  geom_point(aes(size = 2)) +
+  theme_minimal()
+         
+```
+
