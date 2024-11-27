@@ -4,6 +4,8 @@
 loading necessary packages
 ```{r}
 library(tidyverse)
+library(RColorBrewer)
+
 ```
 
 adding an output file from ~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.npy
@@ -17,14 +19,17 @@ training_results <- read.csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share
 Adding in log - transformations for visualization - factorizing variables 
 
 ```{r pressure, echo=FALSE}
-# to log transform data negatives need to be conv to positive for log conversion then back to negative
+# to log transform data negatives need to be conv to positive for log conversion then back to negative -- NO LONGER IN USE IN FIGURES -- Kept as struggled to explain in meeting
 log_transform <- function(x) {
   ifelse(x >= 0, log(x + 1e-9), -log(-x))
 }
 ## adding on log transformation
 training_results_append <- training_results |>
-  mutate(log_avg_acc_train = log_transform(avg_accuracy_train),
-        log_avg_acc_test = log_transform(avg_accuracy_test))
+  filter(!is.infinite(avg_accuracy_train) & !is.infinite(avg_accuracy_test)) |> ## taking out any with infinity -- messes with log_transformation
+  mutate(log_avg_acc_train = log_transform(avg_accuracy_train), 
+        log_avg_acc_test = log_transform(avg_accuracy_test),
+        log_plus_min_acc_train = log(avg_accuracy_train + abs(min(avg_accuracy_train) +1)), ## this is the addition by abs(min) and then log transformation
+        log_plus_min_acc_test = log(avg_accuracy_train + abs(min(avg_accuracy_test) +1)))
 
 ## factorizing certain parameters
 training_results_append$starting_model <- as.factor(training_results_append$starting_model)
@@ -33,11 +38,10 @@ training_results_append$learning_rate <- as.factor(training_results_append$learn
 training_results_append$epoch <- as.factor(training_results_append$epoch)
 training_results_append$flow_threshold <- as.factor(training_results_append$flow_threshold)
 
-## taking out as bad models + mess with visualization 
-no_inf_training <- training_results_append |>
-  filter(!is.infinite(log_avg_acc_train) & !is.infinite(log_avg_acc_test)) |>
-  mutate(label_cp_lr = paste0("CP Threshold:", cellprob_threshold, "  LR: ", learning_rate)) |>
-  mutate(label_cp_flow = paste0("CP Threshold: ", cellprob_threshold, "  Flow: ", flow_threshold)) |>
+## creating different variables to facet -- just makes easier for me with loop  
+labeled_training_results <- training_results_append |>
+  mutate(label_cp_lr = paste0("CP:", cellprob_threshold, "  LR: ", learning_rate)) |>
+  mutate(label_cp_flow = paste0("CP: ", cellprob_threshold, "  Flow: ", flow_threshold)) |>
   mutate(label_lr_flow = paste0("LR: ", learning_rate, "  Flow: ", flow_threshold)) |>
   mutate(label_cp_lr = as.factor(label_cp_lr),
          label_cp_flow = as.factor(label_cp_flow),
@@ -45,129 +49,59 @@ no_inf_training <- training_results_append |>
 ```
 
 ```{r}
-no_inf_training_nuclei <- no_inf_training |>
-    filter(starting_model == "nuclei")
+#df to interate through to get multiple plots
+labels_df_loop <- tibble(
+  label = c("label_cp_lr", "label_cp_flow", "label_lr_flow", "label_cp_lr", "label_cp_flow", "label_lr_flow"),
+  name = c("Cell Threshold Probability and Learning Rate",
+           "Cell Threshold Probability and Flow Threshold",
+           "Learning Rate and Flow Threshold", "Cell Threshold Probability and Learning Rate",
+           "Cell Threshold Probability and Flow Threshold",
+           "Learning Rate and Flow Threshold"),
+  starting_model = c("cyto3", "cyto3", "cyto3", "nuclei", "nuclei", "nuclei")
+)
 
-no_inf_training_cyto3 <- no_inf_training |>
-    filter(starting_model == "cyto3")
-```
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
-```{r}
-ggplot(no_inf_training_nuclei, aes(x = log_avg_acc_train, y = log_avg_acc_test, col = epoch)) +
-  geom_point(size = 2) +
-  facet_wrap(~label_cp_lr, scales = "fixed") +
-  theme(
-    strip.text = element_text(size = 12, face = "bold", family = "serif"),
-    strip.background = element_rect(fill = "grey90", color = "black"), 
-    axis.text = element_text(size = 14, family = "Courier"), 
-    legend.title = element_text(size = 12, face = "bold", family = "sans"),  # Legend title
-    legend.text = element_text(size = 10, family = "sans"),   # Legend labels
-    plot.title = element_text(size = 18, family = "Courier", face = "bold", hjust = 0.5) # Title text settings
-   ) +
-  labs(x = "log10(Average Accuracy Train)",
-  y = "log10(Average Accuracy Test)",
-  color = "Epoch 1-10", 
-  title = "Nuclei Accuracy by Cellprob Threshold and Learning Rate - Low-Res Images")
-  ggsave("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/figures/R_init_analysis/low_res_cyto3_lr_cellprob.png", plot = p, bg = "white")
 ```
 
 ```{r}
-options(repr.plot.width = 12, repr.plot.height = 6) # For a long plot
+## My absolute file -- saving weirdly with relative path -- will have to revisit later
+parent_directory = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/figures/R_init_analysis"
 
-ggplot(no_inf_training_cyto3, aes(x = log_avg_acc_train, y = log_avg_acc_test, col = epoch)) +
-  geom_point(size = 2) +
-  facet_wrap(~label_cp_lr, scales = "fixed") +
-  theme(
-    strip.text = element_text(size = 12, face = "bold", family = "serif"),
-    strip.background = element_rect(fill = "grey90", color = "black"), 
-    axis.text = element_text(size = 14, family = "Courier"), 
-    legend.title = element_text(size = 12, face = "bold", family = "sans"),  # Legend title
-    legend.text = element_text(size = 10, family = "sans"),   # Legend labels
-    plot.title = element_text(size = 18, family = "Courier", face = "bold", hjust = 0.5) # Title text settings
-   ) +
-  labs(x = "log10(Average Accuracy Train)",
-  y = "log10(Average Accuracy Test)",
-  color = "Epoch 1-10", 
-  title = "Cyto3 Accuracy by Cellprob Threshold and Learning Rate - Low-Res Images")
+```
 
+
+```{r}
+## Iterating through df of different facets and models to create new plots 
+for (i in 1:nrow(labels_df_loop)) {
+  label <- as.character(labels_df_loop[i,1]) ## saving facet 
+  label_clean <- gsub('"', '', label)
+  name <- as.character(labels_df_loop[i,2]) ## saving name that goes into title 
+  model_comp <- as.character(labels_df_loop[i,3]) ## saving starting model to call upon 
   
-  ```
-
-
-```{r}
-ggplot(no_inf_training_nuclei, aes(x = log_avg_acc_train, y = log_avg_acc_test, col = epoch)) +
-  geom_point(size = 2) +
-  facet_wrap(~label_cp_flow, scales = "fixed") +
-  theme(
-    strip.text = element_text(size = 12, face = "bold", family = "serif"),
-    strip.background = element_rect(fill = "grey90", color = "black"), 
-    axis.text = element_text(size = 14, family = "Courier"), 
-    legend.title = element_text(size = 12, face = "bold", family = "sans"),  # Legend title
-    legend.text = element_text(size = 10, family = "sans"),   # Legend labels
-    plot.title = element_text(size = 18, family = "Courier", face = "bold", hjust = 0.5) # Title text settings
-   ) +
-  labs(x = "log10(Average Accuracy Train)",
-  y = "log10(Average Accuracy Test)",
-  color = "Epoch 1-10", 
-  title = "Nuclei Accuracy by Cellprob and Flow Threshold - Low-Res Images")
-```
-
-```{r}
-options(repr.plot.width = 12, repr.plot.height = 6) # For a long plot
-
-ggplot(no_inf_training_cyto3, aes(x = log_avg_acc_train, y = log_avg_acc_test, col = epoch)) +
-  geom_point(size = 2) +
-  facet_wrap(~label_cp_flow, scales = "fixed") +
-  theme(
-    strip.text = element_text(size = 12, face = "bold", family = "serif"),
-    strip.background = element_rect(fill = "grey90", color = "black"), 
-    axis.text = element_text(size = 14, family = "Courier"), 
-    legend.title = element_text(size = 12, face = "bold", family = "sans"),  # Legend title
-    legend.text = element_text(size = 10, family = "sans"),   # Legend labels
-    plot.title = element_text(size = 18, family = "Courier", face = "bold", hjust = 0.5) # Title text settings
-   ) +
-  labs(x = "log10(Average Accuracy Train)",
-  y = "log10(Average Accuracy Test)",
-  color = "Epoch 1-10", 
-  title = "Cyto3 Accuracy by Cellprob and Flow Threshold - Low-Res Images")
-
+  spec_training_results <- labeled_training_results |>
+    mutate(starting_model = as.character(starting_model)) |> ## keep only nuclei, or cyto3
+    filter(starting_model == model_comp)
   
-  ```
+  loop_title = paste0(model_comp, " Accuracy Low-Res Images:
+    ",name)
+  
+  short_name <- sub("^[^_]*_", "", as.character(label))
+  
+  file_name = paste0("low_res_",model_comp,"_",short_name,".png")
+  
+  #  distinct colors for the epoch variable
+  n_epochs <- length(unique(labeled_training_results$epoch))
+  epoch_colors <- colorRampPalette(brewer.pal(8, "Set1"))(n_epochs)
+  
+  p <- ggplot(spec_training_results, aes(x = log_plus_min_acc_train, y = log_plus_min_acc_test, col = epoch)) +
+    geom_point(size = 2) +
+    theme_minimal() +
+    facet_wrap(~.data[[label]], scales = "fixed") +
+    labs(x = "log10(Average Accuracy Train + Minimum)",
+    y = "log10(Average Accuracy Train + Minimum)",
+    color = "Epoch 1-10", 
+    title = loop_title) +
+    scale_color_manual(values = epoch_colors)  
 
-```{r}
-ggplot(no_inf_training_nuclei, aes(x = log_avg_acc_train, y = log_avg_acc_test, col = epoch)) +
-  geom_point(size = 2) +
-  facet_wrap(~label_lr_flow, scales = "fixed") +
-  theme(
-    strip.text = element_text(size = 12, face = "bold", family = "serif"),
-    strip.background = element_rect(fill = "grey90", color = "black"), 
-    axis.text = element_text(size = 14, family = "Courier"), 
-    legend.title = element_text(size = 12, face = "bold", family = "sans"),  # Legend title
-    legend.text = element_text(size = 10, family = "sans"),   # Legend labels
-    plot.title = element_text(size = 18, family = "Courier", face = "bold", hjust = 0.5) # Title text settings
-   ) +
-  labs(x = "log10(Average Accuracy Train)",
-  y = "log10(Average Accuracy Test)",
-  color = "Epoch 1-10", 
-  title = "Nuclei Accuracy by Learning Rate and Flow Threshold - Low-Res Images")
+  ggsave(filename = file.path(parent_directory, file_name), plot = p, bg = "white") ## all saved in one file -- in shared X drive 
+}
 ```
-
-```{r}
-options(repr.plot.width = 12, repr.plot.height = 6) # For a long plot
-
-ggplot(no_inf_training_cyto3, aes(x = log_avg_acc_train, y = log_avg_acc_test, col = epoch)) +
-  geom_point(size = 2) +
-  facet_wrap(~label_lr_flow, scales = "fixed") +
-  theme(
-    strip.text = element_text(size = 12, face = "bold", family = "serif"),
-    strip.background = element_rect(fill = "grey90", color = "black"), 
-    axis.text = element_text(size = 14, family = "Courier"), 
-    legend.title = element_text(size = 12, face = "bold", family = "sans"),  # Legend title
-    legend.text = element_text(size = 10, family = "sans"),   # Legend labels
-    plot.title = element_text(size = 18, family = "Courier", face = "bold", hjust = 0.5) # Title text settings
-   ) +
-  labs(x = "log10(Average Accuracy Train)",
-  y = "log10(Average Accuracy Test)",
-  color = "Epoch 1-10", 
-  title = "Cyto3 Accuracy by Learning Rate and Flow Threshold - Low-Res Images")
-  ```
