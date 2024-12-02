@@ -1,4 +1,4 @@
-## Purpose: To Make a Train and Test Directory for Images with 80/20 split -- ensure each image has mask
+## Purpose: To Make a Train and Test Directory for Low-Res Images with 80/20 split -- ensure each image has mask
 
 ## file path for images and masks together
 unsort_path = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024'
