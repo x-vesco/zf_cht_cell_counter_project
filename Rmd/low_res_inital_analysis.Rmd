@@ -10,10 +10,10 @@ library(RColorBrewer)
 
 adding an output file from ~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.npy
 ```{r}
-file.exists("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")
+file.exists("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")
 
 ## should be 720x9
-training_results <- read.csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv", header = TRUE)
+training_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")
 ```
 
 Adding in log - transformations for visualization - factorizing variables 
@@ -64,13 +64,41 @@ labels_df_loop <- tibble(
 
 ```{r}
 ## My absolute file -- saving weirdly with relative path -- will have to revisit later
-parent_directory = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/figures/R_init_analysis"
+parent_directory = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/figures/R_init_analysis"
 
 ```
 
 
+
+```{r}
+map2(.x = c(rep("nuclei", times = 3), rep("cyto3", times = 3)),
+     .y = rep(c("0.001", "0.005", "0.01"), times = 2),
+     .f = \(x, y, dat = labeled_training_results) {
+       yrange <- range(dat$log_plus_min_acc_test)
+       xrange <- range(dat$log_plus_min_acc_train)
+       dat |>
+         filter(starting_model == x,
+                learning_rate == y) |>
+         mutate(cellprob_threshold = paste0("cp_", cellprob_threshold)) |>
+         mutate(flow_threshold = paste0("ft_", flow_threshold)) |>
+         mutate(cellprob_threshold = fct_relevel(cellprob_threshold, c("cp_-3", "cp_-1", "cp_0"))) |>
+         ggplot(aes(x = log_plus_min_acc_train, y = log_plus_min_acc_test, col = epoch)) +
+         geom_point() +
+         facet_grid(cellprob_threshold ~ flow_threshold) +
+         labs(title = paste0("Starting model = ", x), subtitle = paste0("learning rate = ", y)) + 
+         lims(y = yrange)
+     })
+
+
+  
+```
+
+
+
 ```{r}
 ## Iterating through df of different facets and models to create new plots 
+labeled_training_results
+
 for (i in 1:nrow(labels_df_loop)) {
   label <- as.character(labels_df_loop[i,1]) ## saving facet 
   label_clean <- gsub('"', '', label)
