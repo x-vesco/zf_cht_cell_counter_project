@@ -1,4 +1,4 @@
-## Purpose: To find which parameters described in cellpose are most suitable to create cellpose model of this data
+## Purpose: To find which parameters described in cellpose are most suitable to create cellpose model of **low-res** data
 
 ## importing necessary packages 
 import os 
