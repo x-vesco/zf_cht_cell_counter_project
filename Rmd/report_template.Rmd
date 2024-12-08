@@ -1,8 +1,9 @@
 ---
-title: "Title"
-author: "Author"
+title: "Running Cellpose On Limited Low and High Res Images: Initial Analysis"
+author: "Xavier Vesco"
 date: "`r Sys.Date()`"
-output: pdf_document
+output: 
+  pdf_document:
 editor_options: 
   markdown: 
     wrap: 72
@@ -13,28 +14,106 @@ knitr::opts_chunk$set(echo = FALSE,
                       message = FALSE,
                       warning = FALSE,
                       fig.align = "center", 
-                      dev = "png", 
-                      dpi = 300)
+                      dev = "cairo_pdf", 
+                      dpi = 300,
+                      fig.width = 6,   # Width of the plot in inches
+                      fig.height = 4   # Height of the plot in inches
+                      )
 options(dplyr.summarise.inform = FALSE)
-# source(here::here("R/dependencies.R"))
-# source(here::here("R/configs.R"))
-# source(here::here("R/<file_with_figures_for_the_report.R>"))
+source(here::here("R/low_res_initial_analysis.R"))
+source(here::here("R/high_res_initial_analysis.R"))
+
 ```
 
 ## Introduction
+This is a quick report that outlines initial use of cell pose to train models on both high resolution and lower resolution data sets of zebra fish tail images. First, all images' cells were tagged with mCherry, although each model was trained with [0,0], as to use grey scale as future images may utilize GFP-tagged cells. 
+All models were trained using the GUI the in-lab computer with python scripts found in this project 
+More information will be provided about how each model was trained and the chosen parameters in the respective sections for high-resolution and low-resolution images
 
-## Results
+**Parameters**
 
-## Conclusion
+Look to see if certain hyperperameters would yield more accurate models for this data. Utilizing these parameters was described by [Cellpose Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and [Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
 
--   bullet
--   bullet
+There are four parameters that were changed  throughout models
 
-*italic* **bold** ***bold italic***
+1.  *Starting Model*: Pre-trained model provided by cellpose
+2.  *Learning Rate*: Model default is 0.01
+3.  *Flow Threshold*: Determines sensitivity to flow field predictions by comparing flow gradients of predicted ROI with MSE of network's predicted flow. Value is maximum allowed MSE for each mask. **Range = 0.1-3.0, 0 to turn off, higher allows more cells**
+4.  *Cell Probability Threshold*: The network predicts three outputs: X flows, Y flows, and cell probabilities. The probabilities are sigmoid-transformed, **ranging from -6 to +6**. Pixels above the cellprob_threshold are used to determine ROIs. Lower the threshold if fewer ROIs are detected; increase it to reduce excess ROIs, especially in dim areas.
 
-1.  numbered list
-2.  numbered list
+## Low - Res Images
 
-```{r}
+**Images:** 
 
+-   pixels: 640 x 480
+-   col:  all mCherry stain
+-   number of test images: 23
+-   number of training images: 6 
+
+
+**Image Train/Test Split + Training**
+
+-   images were moved to new directory and then split randomly into train and test at: 
+-   `~/xavier_workspace/cellpose_r_modeling/R/loading_high_res_annot_files_cellpose.R`
+-   *dest:* : `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks`
+-   images were trained with conda env and a running a python script at:
+-   `~/xavier_workspace/cellpose_r_modeling/python/opt_low_res_images_loop.py`
+-   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
+
+**Starting Models & Parameters**
+
+-   **cyto3**: trained on 100 flourescent images of cultured neurons, largely generalist model ***or*** **nuclei**: 1,139 images from various sets with largely stained nuclei
+-   learning rates: (0.001, 0.05, 0.02)
+-   number of epochs: (1 - 10)
+-   flow thresholds: (0.5, 0, 1, 2)
+-   cell probability thresholds: (-3, 0, 1)
+
+** Images Results **
+
+First, these models were highly inaccurate. The highest average training accuracy was -1237.500.
+Nonetheless, these initial models provide insights into which parameters do lead to improved models. Graphs below explore which parameters lead to higher test and training accuracy
+
+```{r low_res_initial_analysis.R, echo=FALSE}
+low_res_scatter_plots
 ```
+
+## High - Res Images
+
+**Images:** 
+
+-   pixels: 5078 x 2467
+-   col:  all mCherry stain
+-   number of test images: 19
+-   number of training images: 4 
+
+
+**Image Train/Test Split + Training**
+
+-   images were moved to new directory and then split randomly into train and test at: 
+-   `~/xavier_workspace/cellpose_r_modeling/R/loading_low_res_annot_files_cellpose.R`
+-   *dest:* : `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks`
+-   images were trained with conda env and a running a python script at:
+-   `~/xavier_workspace/cellpose_r_modeling/python/opt_high_res_images_loop.py`
+-   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
+
+**Starting Models & Parameters**
+
+-   **cyto3**: ***or*** **nuclei** ***or*** [**tissue net**](https://deepcell.readthedocs.io/en/master/data-gallery/tissuenet.html) over 3,000 fluorescent images -- only cell segmentations (no nuclei)
+-   learning rates: (0.001, 0.05, 0.02)
+-   number of epochs: (2, 6, 10, 14, 20)
+-   flow thresholds: (0.4, 1)
+-   cell probability thresholds: (-2, 0)
+
+**Images Results **
+
+The only displayed models are those where the average accuracy for the test and train data were both above -500 for an epoch.
+Some models have extremely high testing accuracy (= 88%) but extremely low training accuracy (= - 16826%).
+
+Note: Some graphs may not have all epochs due to extremely high inaccuracies. 
+Note: \textcolor{red}{Red text} for cellpose's default perameters
+
+```{r high_res_initial_analysis.R, echo=FALSE}
+high_res_line_plots
+```
+
+
