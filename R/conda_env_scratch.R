@@ -19,4 +19,6 @@ py_run_string("import os; print(os.environ)")
 
 use_condaenv("cellpose", required = TRUE)
 
+Sys.setenv(CONDA_DEFAULT_ENV = "cellpose")
+
 py_run_file("~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.py")
