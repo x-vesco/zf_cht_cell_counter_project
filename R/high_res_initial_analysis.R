@@ -14,7 +14,7 @@ if (file.exists("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Ima
 
 
 ## should be 720x9
-training_results <- read_csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_cellpose_opt_loop_results.csv")
+training_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_cellpose_opt_loop_results.csv")
 
 ## factorizing certain parameters
 training_results$starting_model <- as.factor(training_results$starting_model)
@@ -98,4 +98,4 @@ create_epoch_graph <- function(starting_model, learning_rate, flow_threshold, ce
 # Row-wise application of line-plot function to more highly accurate models
 high_res_line_plots <- pmap(training_results_epoch, create_epoch_graph)
 
-write_csv(training_results_epoch, "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/params_model_above_-500")
+write_csv(training_results_epoch, "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/params_model_above_-500")
