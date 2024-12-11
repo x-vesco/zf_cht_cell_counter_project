@@ -28,13 +28,13 @@ source(here::here("R/high_res_initial_analysis.R"))
 ## Introduction
 This is a quick report that outlines initial use of cell pose to train models on both high resolution and lower resolution data sets of zebra fish tail images. First, all images' cells were tagged with mCherry, although each model was trained with [0,0], as to use grey scale as future images may utilize GFP-tagged cells. 
 All models were trained using the GUI the in-lab computer with python scripts found in this project 
-More information will be provided about how each model was trained and the chosen parameters in the respective sections for high-resolution and low-resolution images
+More information will be provided about how each model was trained and the chosen hyperparameters in the respective sections for high-resolution and low-resolution images
 
-**Parameters**
+**hyperparameters**
 
-Look to see if certain hyperperameters would yield more accurate models for this data. Utilizing these parameters was described by [Cellpose Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and [Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
+Look to see if certain hyperparameters would yield more accurate models for this data. Utilizing these hyperparameters was described by [Cellpose Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and [Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
 
-There are four parameters that were changed  throughout models
+There are four hyperparameters that were changed  throughout models
 
 1.  *Starting Model*: Pre-trained model provided by cellpose
 2.  *Learning Rate*: Model default is 0.01
@@ -60,7 +60,7 @@ There are four parameters that were changed  throughout models
 -   `~/xavier_workspace/cellpose_r_modeling/python/opt_low_res_images_loop.py`
 -   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
 
-**Starting Models & Parameters**
+**Starting Models & hyperparameters**
 
 -   **cyto3**: trained on 100 flourescent images of cultured neurons, largely generalist model ***or*** **nuclei**: 1,139 images from various sets with largely stained nuclei
 -   learning rates: (0.001, 0.05, 0.02)
@@ -71,7 +71,7 @@ There are four parameters that were changed  throughout models
 ** Images Results **
 
 First, these models were highly inaccurate. The highest average training accuracy was -1237.500.
-Nonetheless, these initial models provide insights into which parameters do lead to improved models. Graphs below explore which parameters lead to higher test and training accuracy
+Nonetheless, these initial models provide insights into which hyperparameters do lead to improved models. Graphs below explore which hyperparameters lead to higher test and training accuracy
 
 ```{r low_res_initial_analysis.R, echo=FALSE}
 low_res_scatter_plots
@@ -96,7 +96,7 @@ low_res_scatter_plots
 -   `~/xavier_workspace/cellpose_r_modeling/python/opt_high_res_images_loop.py`
 -   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
 
-**Starting Models & Parameters**
+**Starting Models & hyperparameters**
 
 -   **cyto3**: ***or*** **nuclei** ***or*** [**tissue net**](https://deepcell.readthedocs.io/en/master/data-gallery/tissuenet.html) over 3,000 fluorescent images -- only cell segmentations (no nuclei)
 -   learning rates: (0.001, 0.05, 0.02)
@@ -107,10 +107,11 @@ low_res_scatter_plots
 **Images Results **
 
 The only displayed models are those where the average accuracy for the test and train data were both above -500 for an epoch.
-Some models have extremely high testing accuracy (= 88%) but extremely low training accuracy (= - 16826%).
+Some models have extremely high testing accuracy (= 88%) but extremely low training accuracy (= - 16826%).  
 
-Note: Some graphs may not have all epochs due to extremely high inaccuracies. 
-Note: \textcolor{red}{Red text} for cellpose's default perameters
+For these higher performing models, I then ran these same hyperparameters to get models from all even numbers for 2-40 epochs.  
+These graphs below showcase the average accuracy for each model over these epochs, with some epochs not shown with extremely high inaccuracies.  
+Note: \textcolor{red}{Red text} for cellpose's default hyperparameters.  
 
 ```{r high_res_initial_analysis.R, echo=FALSE}
 high_res_line_plots

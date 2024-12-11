@@ -16,7 +16,7 @@ if (file.exists("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Ima
 ## should be 720x9
 training_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_cellpose_opt_loop_results.csv")
 
-## factorizing certain parameters
+## factorizing certain hyperparameters
 training_results$starting_model <- as.factor(training_results$starting_model)
 training_results$cellprob_threshold <- as.factor(training_results$cellprob_threshold)
 training_results$learning_rate <- as.factor(training_results$learning_rate)
@@ -24,7 +24,7 @@ training_results$epoch <- as.factor(training_results$epoch)
 training_results$flow_threshold <- as.factor(training_results$flow_threshold)
 
 
-## filtering only those parameters with accuracy above -500 for both train and test data
+## filtering only those hyperparameters with accuracy above -500 for both train and test data
 training_results_epoch <- training_results |>
   filter(
     !is.infinite(avg_accuracy_train) &
@@ -41,11 +41,24 @@ training_results_epoch <- training_results |>
   filter(max_avg_acc_test >= -500 & max_avg_acc_train >= -500) |>
   distinct(starting_model, learning_rate, flow_threshold, cellprob_threshold)
 
+## from 12/11 -- adding in those models that were ran to gain all even values from 2-40 epochs for each hyperparamater
+further_training_hyper <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_cellpose_performing_model_results.csv")
+
+## factorizing certain hyperparameters
+further_training_hyper$starting_model <- as.factor(further_training_hyper$starting_model)
+further_training_hyper$cellprob_threshold <- as.factor(further_training_hyper$cellprob_threshold)
+further_training_hyper$learning_rate <- as.factor(further_training_hyper$learning_rate)
+further_training_hyper$epoch <- as.factor(further_training_hyper$epoch)
+further_training_hyper$flow_threshold <- as.factor(further_training_hyper$flow_threshold)
+
+## putting together into one df -- all epochs ran for given model
+all_epochs_training <- rbind(training_results,further_training_hyper)
+
 default_lr <- .01
 default_ft <- 0.4
 default_cp <- 0
 
-## A function that for each unique set of parameters, filters based on those parameters, and creates lineplot of both train and test accuracies
+## A function that for each unique set of hyperparameters, filters based on those hyperparameters, and creates lineplot of both train and test accuracies
 create_epoch_graph <- function(starting_model, learning_rate, flow_threshold, cellprob_threshold) {
   # Filter logic
   sr <- starting_model
@@ -53,7 +66,7 @@ create_epoch_graph <- function(starting_model, learning_rate, flow_threshold, ce
   ft <- flow_threshold
   cp <- cellprob_threshold
 
-  # Determine colors for each parameter
+  # Determine colors for each hyperparameter
   lr_color <- if (lr == default_lr) "red" else "black"
   ft_color <- if (ft == default_ft) "red" else "black"
   cp_color <- if (cp == default_cp) "red" else "black"
@@ -67,7 +80,7 @@ create_epoch_graph <- function(starting_model, learning_rate, flow_threshold, ce
   )
 
 
-  filtered <- training_results %>%
+  filtered <- all_epochs_training %>%
     filter(starting_model == sr, flow_threshold == ft, learning_rate == lr, cellprob_threshold == cp) |>
     pivot_longer(cols = c(avg_accuracy_train, avg_accuracy_test),
                  names_to = "measure",
