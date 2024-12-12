@@ -26,15 +26,16 @@ source(here::here("R/high_res_initial_analysis.R"))
 ```
 
 ## Introduction
-This is a quick report that outlines initial use of cell pose to train models on both high resolution and lower resolution data sets of zebra fish tail images. First, all images' cells were tagged with mCherry, although each model was trained with [0,0], as to use grey scale as future images may utilize GFP-tagged cells. 
-All models were trained using the GUI the in-lab computer with python scripts found in this project 
+  This is a quick report that outlines initial use of cellpose2 to train models on both high resolution and lower resolution data sets of zebra fish tail images. First, all images' cells were tagged with mCherry, although each model was trained with [0,0], as to use grey scale as future images may utilize GFP-tagged cells.  
+
+  All models were trained using the GUI the in-lab computer with python scripts found in this project 
 More information will be provided about how each model was trained and the chosen hyperparameters in the respective sections for high-resolution and low-resolution images
 
-**hyperparameters**
+**Hyperparameters**
 
 Look to see if certain hyperparameters would yield more accurate models for this data. Utilizing these hyperparameters was described by [Cellpose Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and [Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
 
-There are four hyperparameters that were changed  throughout models
+There are four hyperparameters that were changed  throughout models:
 
 1.  *Starting Model*: Pre-trained model provided by cellpose
 2.  *Learning Rate*: Model default is 0.01
@@ -62,7 +63,7 @@ There are four hyperparameters that were changed  throughout models
 
 **Starting Models & hyperparameters**
 
--   **cyto3**: trained on 100 flourescent images of cultured neurons, largely generalist model ***or*** **nuclei**: 1,139 images from various sets with largely stained nuclei
+-   **cyto3**: trained on 100 fluorescent images of cultured neurons, largely generalist model ***or*** **nuclei**: 1,139 images from various sets with largely stained nuclei
 -   learning rates: (0.001, 0.05, 0.02)
 -   number of epochs: (1 - 10)
 -   flow thresholds: (0.5, 0, 1, 2)
@@ -113,8 +114,45 @@ For these higher performing models, I then ran these same hyperparameters to get
 These graphs below showcase the average accuracy for each model over these epochs, with some epochs not shown with extremely high inaccuracies.  
 Note: \textcolor{red}{Red text} for cellpose's default hyperparameters.  
 
-```{r high_res_initial_analysis.R, echo=FALSE}
-high_res_line_plots
-```
+## Visualization of the "Most Accurate for Tests" Model ##
+
+-   script for creating visualization:`~/xavier_workspace/cellpose_r_modeling/python/visualizing_high_perform_model.py`
+
+This is visualization of the model with most accurate to test data These are the following hyperparameters:  
+
+-   starting model: nuclei
+-   number of epochs: learning_rate
+-   flow thresholds: 0.4
+-   cell probability thresholds: -2
+-   epoch: 14
+-   Testing Accuracy: 88.368 %
+-   Training Accuracy: -16826.9854 %  
+
+Please note these images are jpgs. The pngs for the masks can only be read into imageJ and I was struggling to load the multi-channel PNGs into Rmd.  
+
+The images are copies and PNGs, as the Latex distribution was struggling with tifs. and I added some contrasts to the images so it was easier to see these images cells' in a PDF.  
+
+On the following pages are examples from the test images for the high-resolution data utilizing this model.  
+
+
+![High Res (Image 13) Image]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/runx_mcherry_40x_stitched_11132024_red_13.png")
+
+![High Res (Image 13) Mask]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/screenshots/runx_mcherry_40x_stitched_11132024_red_13_cp_masks.jpg")
+
+![High Res (Image 15) Image]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/runx_mcherry_40x_stitched_11132024_red_15.png")
+
+![High Res (Image 15) Mask]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/screenshots/runx_mcherry_40x_stitched_11132024_red_15_cp_masks.jpg")
+
+![High Res (Image 10) Image]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/runx_mcherry_40x_stitched_11132024_red_10.png")
+
+![High Res (Image 10) Mask]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/screenshots/runx_mcherry_40x_stitched_11132024_red_10_cp_masks.jpg")
+
+
+![High Res (Image 5) Image]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/runx_mcherry_40x_stitched_11132024_red_05.png")
+
+![High Res (Image 5) Mask]("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test/screenshots/runx_mcherry_40x_stitched_11132024_red_05_cp_masks.jpg")
+
+
+
 
 

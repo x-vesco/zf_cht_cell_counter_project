@@ -1,4 +1,4 @@
-
+## PURPOSE: VISUALIZE THE ROIS OF THE MOST ACCURATE MODEL
 ## importing necessary packages 
 import os 
 import numpy as np
@@ -27,7 +27,7 @@ high_res_train_df = pd.read_csv("~/network/X/Labs/Blaser/share/shared_projects/A
 #3 find maximum for average accuracy test
 max_hyper_param = high_res_train_df.loc[high_res_train_df["avg_accuracy_test"].idxmax()]
 
-## defining  flow_threshold and cellprob_threshold
+## defining  hyperperameters for high perforing model
 starting_model = max_hyper_param['starting_model']
 flow_threshold = max_hyper_param['flow_threshold']
 cellprob_threshold = max_hyper_param['cellprob_threshold']
@@ -49,6 +49,7 @@ files = io.get_image_files(test_dir, '_seg.npy')
 
 print(files)
 
+# reading in images
 images = [io.imread(f) for f in files]
  
  # declare model
@@ -57,14 +58,17 @@ model = models.CellposeModel(gpu=True,
 
 print("Code is still running after the warning")
 
+## extracting masks, flows, and styles from model 
 masks, flows, styles = model.eval(images, 
                                   channels=[0, 0],
-                                  diameter=20, ## this was average diameter - .4
+                                  diameter=20, ## this was average diameter -.4
                                   flow_threshold=flow_threshold,
                                   cellprob_threshold=cellprob_threshold)
 
 from cellpose import io
 
+
+## saving masks in folders
 io.save_masks(images, 
               masks, 
               flows, 
