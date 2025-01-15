@@ -1,0 +1,139 @@
+## working in progress -- needs to be looped/commented etc. 
+
+
+loading necessary packages
+```{r}
+library(tidyverse)
+library(RColorBrewer)
+
+```
+
+adding an output file from ~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.npy
+```{r}
+file.exists("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")
+
+## should be 720x9
+training_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")
+```
+
+Adding in log - transformations for visualization - factorizing variables 
+
+```{r pressure, echo=FALSE}
+# to log transform data negatives need to be conv to positive for log conversion then back to negative -- NO LONGER IN USE IN FIGURES -- Kept as struggled to explain in meeting
+log_transform <- function(x) {
+  ifelse(x >= 0, log(x + 1e-9), -log(-x))
+}
+## adding on log transformation
+training_results_append <- training_results |>
+  filter(!is.infinite(avg_accuracy_train) & !is.infinite(avg_accuracy_test)) |> ## taking out any with infinity -- messes with log_transformation
+  mutate(log_avg_acc_train = log_transform(avg_accuracy_train), 
+        log_avg_acc_test = log_transform(avg_accuracy_test),
+        log_plus_min_acc_train = log(avg_accuracy_train + abs(min(avg_accuracy_train) +1)), ## this is the addition by abs(min) and then log transformation
+        log_plus_min_acc_test = log(avg_accuracy_train + abs(min(avg_accuracy_test) +1)))
+
+## factorizing certain parameters
+training_results_append$starting_model <- as.factor(training_results_append$starting_model)
+training_results_append$cellprob_threshold <- as.factor(training_results_append$cellprob_threshold)
+training_results_append$learning_rate <- as.factor(training_results_append$learning_rate)
+training_results_append$epoch <- as.factor(training_results_append$epoch)
+training_results_append$flow_threshold <- as.factor(training_results_append$flow_threshold)
+
+## creating different variables to facet -- just makes easier for me with loop  
+labeled_training_results <- training_results_append |>
+  mutate(label_cp_lr = paste0("CP:", cellprob_threshold, "  LR: ", learning_rate)) |>
+  mutate(label_cp_flow = paste0("CP: ", cellprob_threshold, "  Flow: ", flow_threshold)) |>
+  mutate(label_lr_flow = paste0("LR: ", learning_rate, "  Flow: ", flow_threshold)) |>
+  mutate(label_cp_lr = as.factor(label_cp_lr),
+         label_cp_flow = as.factor(label_cp_flow),
+         label_lr_flow = as.factor(label_lr_flow)) 
+```
+
+```{r}
+#df to interate through to get multiple plots
+labels_df_loop <- tibble(
+  label = c("label_cp_lr", "label_cp_flow", "label_lr_flow", "label_cp_lr", "label_cp_flow", "label_lr_flow"),
+  name = c("Cell Threshold Probability and Learning Rate",
+           "Cell Threshold Probability and Flow Threshold",
+           "Learning Rate and Flow Threshold", "Cell Threshold Probability and Learning Rate",
+           "Cell Threshold Probability and Flow Threshold",
+           "Learning Rate and Flow Threshold"),
+  starting_model = c("cyto3", "cyto3", "cyto3", "nuclei", "nuclei", "nuclei")
+)
+
+```
+
+```{r}
+## My absolute file -- saving weirdly with relative path -- will have to revisit later
+parent_directory = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/figures/R_init_analysis"
+
+```
+
+
+
+```{r}
+map2(.x = c(rep("nuclei", times = 3), rep("cyto3", times = 3)),
+     .y = rep(c("0.001", "0.005", "0.01"), times = 2),
+     .f = \(x, y, dat = labeled_training_results) {
+       yrange <- range(dat$log_plus_min_acc_test)
+       xrange <- range(dat$log_plus_min_acc_train)
+       dat |>
+         filter(starting_model == x,
+                learning_rate == y) |>
+         mutate(cellprob_threshold = paste0("cp_", cellprob_threshold)) |>
+         mutate(flow_threshold = paste0("ft_", flow_threshold)) |>
+         mutate(cellprob_threshold = fct_relevel(cellprob_threshold, c("cp_-3", "cp_-1", "cp_0"))) |>
+         ggplot(aes(x = log_plus_min_acc_train, y = log_plus_min_acc_test, col = epoch)) +
+         geom_point() +
+         facet_grid(cellprob_threshold ~ flow_threshold, scales = "fixed") +
+         labs(title = paste0("Starting model = ", x), 
+              subtitle = paste0("learning rate = ", y),
+              x = "Ln(Average Train Accuracy + Min)",
+              y = "Ln(Average Test Accuracy + Min") + 
+         lims(x = xrange,
+              y = yrange)
+     })
+
+
+  
+```
+
+
+
+```{r}
+## Iterating through df of different facets and models to create new plots 
+labeled_training_results
+
+for (i in 1:nrow(labels_df_loop)) {
+  label <- as.character(labels_df_loop[i,1]) ## saving facet 
+  label_clean <- gsub('"', '', label)
+  name <- as.character(labels_df_loop[i,2]) ## saving name that goes into title 
+  model_comp <- as.character(labels_df_loop[i,3]) ## saving starting model to call upon 
+  
+  spec_training_results <- labeled_training_results |>
+    mutate(starting_model = as.character(starting_model)) |> ## keep only nuclei, or cyto3
+    filter(starting_model == model_comp)
+  
+  loop_title = paste0(model_comp, " Accuracy Low-Res Images:
+    ",name)
+  
+  short_name <- sub("^[^_]*_", "", as.character(label))
+  
+  file_name = paste0("low_res_",model_comp,"_",short_name,".png")
+  
+  #  distinct colors for the epoch variable
+  n_epochs <- length(unique(labeled_training_results$epoch))
+  epoch_colors <- colorRampPalette(brewer.pal(8, "Set1"))(n_epochs)
+  
+  p <- ggplot(spec_training_results, aes(x = log_plus_min_acc_train, y = log_plus_min_acc_test, col = epoch)) +
+    geom_point(size = 2) +
+    theme_minimal() +
+    facet_wrap(~.data[[label]], scales = "fixed") +
+    labs(x = "log10(Average Accuracy Train + Minimum)",
+    y = "log10(Average Accuracy Train + Minimum)",
+    color = "Epoch 1-10", 
+    title = loop_title) +
+    scale_color_manual(values = epoch_colors)  
+
+  ggsave(filename = file.path(parent_directory, file_name), plot = p, bg = "white") ## all saved in one file -- in shared X drive 
+}
+```
