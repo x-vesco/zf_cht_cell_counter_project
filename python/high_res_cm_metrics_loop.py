@@ -52,6 +52,11 @@ def resolve_path(path):
 ## save path for csvs with summary data of metrics
 output_path = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
+if os.path.exists(output_path):
+  print(f"The file {output_path} exists")
+else:
+  print("Output path for csv does not exist ")
+
 ## Training/Testing Images were assigned in loading_high_res_annot_files_cellpose.R Training images created in loading_annot_files_cellpose.ipynb 
 ##  15 training images and 4 testing images
 ## file paths for metric directory -- root directory is 11122024_training_images_masks

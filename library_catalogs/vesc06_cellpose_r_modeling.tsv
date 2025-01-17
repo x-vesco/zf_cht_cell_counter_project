@@ -1671,7 +1671,7 @@ R_version	name	version	date_time	hash	binary_location	status
 4.4.0	plyr	1.8.9	2024-05-05T20:17:07Z	846d90f18a2e4e06b445178bed2c3386	/workspace/rst/cache_R-4.4.0/library/plyr/1.8.9/846d90f18a2e4e06b445178bed2c3386/plyr	available
 4.4.0	plyranges	1.26.0	2024-11-02T07:46:46Z	c4ee50a4e8fa1264f70e2e540b443c62	/workspace/rst/cache_R-4.4.0/library/plyranges/1.26.0/c4ee50a4e8fa1264f70e2e540b443c62/plyranges	available
 4.4.0	pmml	2.5.2	2024-07-20T05:15:34Z	d9bed0da1df4f913d7a42f2d166d8b4c	/workspace/rst/cache_R-4.4.0/library/pmml/2.5.2/d9bed0da1df4f913d7a42f2d166d8b4c/pmml	available
-4.4.0	png	0.1.8	2024-05-05T20:17:07Z	c842c14c333c7ad21e5006ceffd19bb3	/workspace/rst/cache_R-4.4.0/library/png/0.1-8/c842c14c333c7ad21e5006ceffd19bb3/png	available
+4.4.0	png	0.1.8	2024-05-05T20:17:07Z	c842c14c333c7ad21e5006ceffd19bb3	/workspace/rst/cache_R-4.4.0/library/png/0.1-8/c842c14c333c7ad21e5006ceffd19bb3/png	active
 4.4.0	poLCA	1.6.0.1	2024-05-19T05:07:41Z	5bed095cc56cddf86ccad69a49eb7308	/workspace/rst/cache_R-4.4.0/library/poLCA/1.6.0.1/5bed095cc56cddf86ccad69a49eb7308/poLCA	available
 4.4.0	polina.datapkg	0.0.0.9008	2024-05-06T13:26:18Z	1f32a7beedfa6d248e5ec5e94e6a400a	/workspace/rst/cache_R-4.4.0/library/polina.datapkg/0.0.0.9008/1f32a7beedfa6d248e5ec5e94e6a400a/polina.datapkg	available
 4.4.0	polspline	1.1.25	2024-05-12T05:07:54Z	539dd2e5d14f814b708fa85d0005502d	/workspace/rst/cache_R-4.4.0/library/polspline/1.1.25/539dd2e5d14f814b708fa85d0005502d/polspline	available

@@ -66,8 +66,6 @@ masks, flows, styles = model.eval(images,
                                   cellprob_threshold=cellprob_threshold)
 
 from cellpose import io
-
-
 ## saving masks in folders
 io.save_masks(images, 
               masks, 
