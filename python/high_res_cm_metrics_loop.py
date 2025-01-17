@@ -47,6 +47,7 @@ def flatten_average_precision(masks_true, masks_pred, threshold):
 
 # Define a function to replace ~ with the home directory
 def resolve_path(path):
+
     return os.path.expanduser(path)
 
 ## save path for csvs with summary data of metrics
@@ -60,8 +61,8 @@ else:
 ## Training/Testing Images were assigned in loading_high_res_annot_files_cellpose.R Training images created in loading_annot_files_cellpose.ipynb 
 ##  15 training images and 4 testing images
 ## file paths for metric directory -- root directory is 11122024_training_images_masks
-train_dir = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
-test_dir = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
+train_dir = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/train')
+test_dir = resolve_path('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks/test')
 ## where models will be saved 
 model_root_dir = resolve_path('/workspace/ai_imaging_models/models/models')
 ## where output csv is saved
