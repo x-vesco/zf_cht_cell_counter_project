@@ -109,17 +109,17 @@ for  model_name in os.listdir(model_root_dir):
 
 
     # run model on training images
-    try:
-        train_masks = model.eval(train_data, 
-                                    channels=[0,0],
-                                    min_size = 5,
-                                    flow_threshold=param_dict['flow_threshold'],
-                                    cellprob_threshold=param_dict['cellprob_threshold']
-                                    )
-    except Exception as error:
-        print(f"Train: Did Not Run for:{model_name}")
-        no_run_dict = {**param_dict, 'type': 'test', 'error': str(error)}
-        did_not_run_list.append(no_run_dict)
+    # try:
+    #     train_masks = model.eval(train_data, 
+    #                                 channels=[0,0],
+    #                                 min_size = 5,
+    #                                 flow_threshold=param_dict['flow_threshold'],
+    #                                 cellprob_threshold=param_dict['cellprob_threshold']
+    #                                 )
+    # except Exception as error:
+    #     print(f"Train: Did Not Run for:{model_name}")
+    #     no_run_dict = {**param_dict, 'type': 'test', 'error': str(error)}
+    #     did_not_run_list.append(no_run_dict)
     # run model on test images
     try:
         test_masks = model.eval(test_data, 
@@ -134,25 +134,25 @@ for  model_name in os.listdir(model_root_dir):
         did_not_run_list.append(no_run_dict)
 
     ## summary statistics, average precision, recall, tp, tn, fp for  train and test
-    prec_dict_train = flatten_average_precision(train_labels, train_masks[0], threshold=[0.3, 0.5, 0.6, 0.7, 0.8, 0.9])
+    # prec_dict_train = flatten_average_precision(train_labels, train_masks[0], threshold=[0.3, 0.5, 0.6, 0.7, 0.8, 0.9])
     prec_dict_test = flatten_average_precision(test_labels, test_masks[0], threshold=[0.3, 0.5, 0.6, 0.7, 0.8, 0.9])
 
     ## adding in param dictionaries for each 
-    train_dict_all_values = prec_dict_train | param_dict
+    # train_dict_all_values = prec_dict_train | param_dict
     test_dict_all_values = prec_dict_test | param_dict
     ## appending to list of dictionaries -- each with metrics + paramaters 
-    train_dict_list.append(train_dict_all_values)
+    # train_dict_list.append(train_dict_all_values)
     test_dict_list.append(test_dict_all_values)
 
     print(f"Completed: {model_name}")
 
 ## coverting list of dictionaries of metrics + parameters to df 
-df_train_metrics = pd.DataFrame(train_dict_list)
+# df_train_metrics = pd.DataFrame(train_dict_list)
 df_test_metrics = pd.DataFrame(test_dict_list)
 df_did_not_run = pd.DataFrame(did_not_run_list)
 
 # save results  + errors to CSV files
 df_train_metrics.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_train.csv'), index=False)
-df_train_metrics.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_test.csv'), index=False)
+df_test_metrics.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_test.csv'), index=False)
 df_did_not_run.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_did_not_run.csv'), index=False)
 

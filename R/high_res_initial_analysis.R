@@ -58,53 +58,50 @@ default_lr <- .01
 default_ft <- 0.4
 default_cp <- 0
 
-## A function that for each unique set of hyperparameters, filters based on those hyperparameters, and creates lineplot of both train and test accuracies
-create_epoch_graph <- function(starting_model, learning_rate, flow_threshold, cellprob_threshold) {
-  # Filter logic
-  sr <- starting_model
-  lr <- learning_rate
-  ft <- flow_threshold
-  cp <- cellprob_threshold
+create_epoch_graph <- function(df, threshold) {
 
-  # Determine colors for each hyperparameter
-  lr_color <- if (lr == default_lr) "red" else "black"
-  ft_color <- if (ft == default_ft) "red" else "black"
-  cp_color <- if (cp == default_cp) "red" else "black"
+  param_names = c("starting_model", "learning_rate", "flow_threshold", "cellprob_threshold", "epoch")
 
-  # Construct the title dynamically with colored parts
+  # Title
   title_text <- paste0(
-    "Model: ", sr, ", ",
-    "LR: <span style='color:", lr_color, "'>", lr, "</span>, ",
-    "F: <span style='color:", ft_color, "'>", ft, "</span>, ",
-    "CP: <span style='color:", cp_color, "'>", cp, "</span>"
+    "Model: ", substr(unique(df$starting_model), 1, 9),
+    " | LR: ", unique(df$learning_rate),
+    " | F1 Scores (At IOU Threshold = 0.5)"
   )
 
 
-  filtered <- all_epochs_training %>%
-    filter(starting_model == sr, flow_threshold == ft, learning_rate == lr, cellprob_threshold == cp) |>
-    pivot_longer(cols = c(avg_accuracy_train, avg_accuracy_test),
-                 names_to = "measure",
-                 values_to = "accuracy"
-    ) |>
-    ggplot(aes(x=epoch, y=accuracy, color=measure, group=measure)) +
-    geom_line(aes(linetype=measure)) +
-    scale_color_manual(values=c("avg_accuracy_train"="blue", "avg_accuracy_test"="red"),
-                       labels=c("Train", "Test")) +
-    scale_linetype_manual(values=c("avg_accuracy_train"="solid", "avg_accuracy_test"="dashed"),
-                          labels=c("Train", "Test")) +
+  # Pivot longer to reshape the data
+  df_long <- df |>
+    pivot_longer(
+      cols = c(f1_score_0.5_test, f1_score_0.5_train),
+      names_to = "measure",
+      values_to = "f1_score"
+    )
+
+  def_longer  <- df_long |>
+    drop_na(f1_score) |>
+    distinct(starting_model, learning_rate, flow_threshold, cellprob_threshold, epoch, measure, f1_score, .keep_all = TRUE) |>
+    mutate(ft_cb = paste0("Flow Thresh: ", flow_threshold, " Cell Prob: ", cellprob_threshold))
+
+
+  plot <- def_longer |>
+    ggplot(aes(x = epoch, y = f1_score, color = measure)) +
+    geom_point(size = 3, aes(shape = measure)) +
+    facet_wrap(~ ft_cb) +
+    scale_color_manual(
+      values = c("f1_score_0.5_test" = "blue", "f1_score_0.5_train" = "red"),
+      labels = c("Test", "Train")
+    ) +
     labs(
       title = title_text,
-      x="Epoch",
-      y="Accuracy",
-      color="Acuracy Measure",
-      linetype="Measure"
-    ) +
-    theme(
-      plot.title = ggtext::element_markdown(size = 14, face = "bold"), # Enable HTML rendering
-      axis.title = element_text(color = "black")
+      x = "Epoch",
+      y = "F1 Score",
+      color = "Measure",
+      shape = "Measure"
     )
 
 
+  return(plot)
 }
 
 
