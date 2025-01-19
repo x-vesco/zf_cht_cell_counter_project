@@ -152,7 +152,7 @@ df_test_metrics = pd.DataFrame(test_dict_list)
 df_did_not_run = pd.DataFrame(did_not_run_list)
 
 # save results  + errors to CSV files
-df_train_metrics.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_train.csv'), index=False)
+# df_train_metrics.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_train.csv'), index=False)
 df_test_metrics.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_test.csv'), index=False)
 df_did_not_run.to_csv(os.path.join(output_path, 'high_res_confusion_metrics_did_not_run.csv'), index=False)
 

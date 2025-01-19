@@ -113,7 +113,7 @@ There are four parameters that were changed throughout models
     faceting by the remaining parameters
 
 ```{r cm_metrics_analysis_high_res.R, echo=FALSE}
-epoch_f1_0.5_plots
+print(f1_over_epochs_train)
 ```
 
 Visualizing Model:
@@ -124,13 +124,22 @@ Visualizing Model:
 
 train_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
 test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
-model_path = ('/workspace/ai_imaging_models/models/models/high_res_cyto3_lr0.001_ft1.0_ct-2_ep38')
+model_path = ('/workspace/ai_imaging_models/models/models/high_res_tissuenet_lr0.005_ft0.4_ct0_ep8')
 
 
 x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
+print(x)
 ```
 
--   Thoughts on images
+-   Here – I think there are two major takeaways:
+
+    -   Cellpose is predicting way too large of Regions of Interest for
+        our images
+
+    -   Cellpose does have some ability to pick up on where the tail
+        region is, although it does not provide any meaningful
+        information on where cells actually are located, their size,
+        etc.
 
 -   One possible limitation: Cellpose "chops" images into 224x224 to
     train, and also predict masks after training – it then normalizes
@@ -138,7 +147,7 @@ x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
     interest) could be getting called because they are in the upper
     quartile of that given square of very low values
 
-**Precision (TP/(TP+FP):**
+**Precision (TP/(TP+FP)) & Recall (TP/(TP+FN))**
 
 -   All of the values seen below are average precision for each
     parameters for each epoch
@@ -148,53 +157,40 @@ x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
     relatively low rate of FP that aligns with less calls in the
     "non-tail" area
 
-```{r cm_metrics_analysis_high_res.R, echo=FALSE}
-INEEDTOMAKEYOU
+-   In the figure below, for all models I chose the epoch with the
+    highest F1 at IOU = 0.5 and plotted the recall, precision, and F1
+    values over the threshold values
+
+```{r cm_metrics_analysis_high_res.R_2, echo=FALSE}
+print(combined_graph_0.5_plots)
 ```
 
--   Visualizing Best Performer
+-   Visualizing nuclei LR: 0.01 FT1 CP -2 E:2
+    -   This model has a high recall, which is kind of a fragment of it
+        not having very many ROIs in general.
 
 ```{python}
 
 train_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
 test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
-model_path = ('/workspace/ai_imaging_models/models/models/high_res_cyto3_lr0.001_ft1.0_ct-2_ep38')
+model_path = ('/workspace/ai_imaging_models/models/models/high_res_nuclei_lr0.01_ft0.4_ct-2_ep2')
 
 
 x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
+print(x)
 ```
-
--   Thoughts on image
-
-**Precision (TP/(TP+FP):**
-
--   All of the values seen below are average precision for each
-    parameters for each epoch
-
--   My hope in visualizing the precision is to see if any models have
-    been able to "distinguish" the tail. A high precision would mean a
-    relatively low rate of FP that aligns with less calls in the
-    "non-tail" area
-
-```{r cm_metrics_analysis_high_res.R, echo=FALSE}
-INEEDTOMAKEYOU
-```
-
--   Visualizing Best Performer
-
-```{python}
-
-train_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
-test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
-model_path = ('/workspace/ai_imaging_models/models/models/high_res_cyto3_lr0.001_ft1.0_ct-2_ep38')
-
-
-x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
-```
-
--   Thoughts on image
 
 **Conclusions / Next Steps:**
+
+-   Precision and F1 score deteriorate with increasing epochs.
+
+<!-- -->
+
+-   This could indicate that the models are not learning meaningful
+    patterns or that the training setup has fundamental issues (e.g.,
+    unsuitable data, model configuration, or too great of weight decay).
+
+<!-- -->
 
 -   Talking with Konur, Dr. Blaser, Anika, and Wantong at the lab
     meeting, it seems like a model that is trained on the lower

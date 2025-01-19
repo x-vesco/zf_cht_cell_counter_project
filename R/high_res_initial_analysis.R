@@ -104,6 +104,52 @@ create_epoch_graph <- function(df, threshold) {
   return(plot)
 }
 
+create_epoch_graph_just_train <- function(df, threshold) {
+
+  param_names = c("starting_model", "learning_rate", "flow_threshold", "cellprob_threshold", "epoch")
+
+  # Title
+  title_text <- paste0(
+    "Model: ", substr(unique(df$starting_model), 1, 9),
+    " | LR: ", unique(df$learning_rate),
+    " | F1 Scores (At IOU Threshold = 0.5)"
+  )
+
+
+  # Pivot longer to reshape the data
+  df_long <- df |>
+    pivot_longer(
+      cols = c(f1_score_0.5_train),
+      names_to = "measure",
+      values_to = "f1_score"
+    )
+
+  def_longer  <- df_long |>
+    drop_na(f1_score) |>
+    distinct(starting_model, learning_rate, flow_threshold, cellprob_threshold, epoch, measure, f1_score, .keep_all = TRUE) |>
+    mutate(ft_cb = paste0("Flow Thresh: ", flow_threshold, " Cell Prob: ", cellprob_threshold))
+
+
+  plot <- def_longer |>
+    ggplot(aes(x = epoch, y = f1_score, color = measure)) +
+    geom_line() +
+    facet_wrap(~ ft_cb) +
+    scale_color_manual(
+      values = ("f1_score_0.5_train" = "red"),
+      labels = "Train")  +
+    labs(
+      title = title_text,
+      x = "Epoch",
+      y = "F1 Score",
+      color = "Measure",
+      shape = "Measure"
+    )
+
+
+  return(plot)
+}
+
+
 
 # Row-wise application of line-plot function to more highly accurate models
 high_res_line_plots <- pmap(training_results_epoch, create_epoch_graph)
