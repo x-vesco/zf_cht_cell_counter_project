@@ -3,6 +3,7 @@
 ## loading necessary packages
 library(tidyverse)
 library(ggtext)
+
 ## adding an output file from ~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.npy
 if (file.exists("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_cellpose_opt_loop_results.csv")) {
   print("Training Results are Found")
@@ -86,7 +87,7 @@ create_epoch_graph <- function(df, threshold) {
 
   plot <- def_longer |>
     ggplot(aes(x = epoch, y = f1_score, color = measure)) +
-    geom_point(size = 3, aes(shape = measure)) +
+    geom_line() +
     facet_wrap(~ ft_cb) +
     scale_color_manual(
       values = c("f1_score_0.5_test" = "blue", "f1_score_0.5_train" = "red"),
@@ -127,7 +128,7 @@ create_epoch_graph_just_train <- function(df, threshold) {
   def_longer  <- df_long |>
     drop_na(f1_score) |>
     distinct(starting_model, learning_rate, flow_threshold, cellprob_threshold, epoch, measure, f1_score, .keep_all = TRUE) |>
-    mutate(ft_cb = paste0("Flow Thresh: ", flow_threshold, " Cell Prob: ", cellprob_threshold))
+    mutate(ft_cb = paste0("FT", flow_threshold, " CP", cellprob_threshold))
 
 
   plot <- def_longer |>

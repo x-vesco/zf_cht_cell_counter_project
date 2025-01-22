@@ -21,7 +21,6 @@ knitr::opts_chunk$set(echo = FALSE,
                       message = FALSE,
                       warning = FALSE,
                       fig.align = "center", 
-                      dev = "cairo_pdf", 
                       dpi = 300,
                       fig.width = 6,   # Width of the plot in inches
                       fig.height = 4   # Height of the plot in inches
@@ -32,7 +31,7 @@ source(here::here("R/cm_metrics_analysis_high_res.R"))
 source_python(here::here("python/function_viz_3_images_test_+_test.py"))
 ```
 
-## Introduction
+### Introduction
 
 This is report reports confusion matrix metrics (such as F1 score,
 recall, precision) for cellpose models training on mCherry tagged images
@@ -60,7 +59,7 @@ There are four parameters that were changed throughout models
         -   learning rates: (0.001, 0.05, 0.02)
         -   number of epochs: (2, 6, 10, 14, 20)
 2.  *Learning Rate*: Model default is 0.01
-    1.  learning rates: (0.001, 0.05, 0.02)
+    1.  explored learning rates: (0.001, 0.05, 0.02)
 3.  *Flow Threshold*: Determines sensitivity to flow field predictions
     by comparing flow gradients of predicted ROI with MSE of network's
     predicted flow. Value is maximum allowed MSE for each mask. **Range
@@ -74,7 +73,7 @@ There are four parameters that were changed throughout models
     especially in dim areas.
     1.  cell probability thresholds: (-2, 0)
 
-## Image + Training Overview
+### Image + Training Overview
 
 **Images:**
 
@@ -102,10 +101,12 @@ There are four parameters that were changed throughout models
 
 -   Calculated for all models that were trained on high resolution data
 
--   Same train and testing images were used
+-   Same train and testing images split was used as when model was
+    trained
 
 -   When the models were ran again, the cell probability thresholds and
-    flow thresholds that the model was trained with were used
+    flow thresholds that the model on which the model was trained were
+    used when recomputing and visualizing masks
 
 -   Plots below show change in average F1 (at IOU = .5 threshold) across
     epochs on each train and test data for each unique model, with
@@ -113,22 +114,23 @@ There are four parameters that were changed throughout models
     faceting by the remaining parameters
 
 ```{r cm_metrics_analysis_high_res.R, echo=FALSE}
-print(f1_over_epochs_train)
+print(f1_over_epochs)
 ```
 
 Visualizing Model:
 
--   x model has the highest F1 score for the test data
+-   Visualized tissuenet (LR =0.005, FT=0.4, CB=0) model at epoch 8
+    -    Here we see a local peak in F1 score for both train and test
+        data
+    -   Note: F1 scores are still extremely low (\< 0.08)
 
-```{python}
+```{python viz_f1_high}
 
 train_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
 test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
 model_path = ('/workspace/ai_imaging_models/models/models/high_res_tissuenet_lr0.005_ft0.4_ct0_ep8')
 
-
 x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
-print(x)
 ```
 
 -   Here – I think there are two major takeaways:
@@ -147,10 +149,10 @@ print(x)
     interest) could be getting called because they are in the upper
     quartile of that given square of very low values
 
-**Precision (TP/(TP+FP)) & Recall (TP/(TP+FN))**
+    -   Maybe cellpose's models are not well suited for images without
+        ROIs in each sampled tile
 
--   All of the values seen below are average precision for each
-    parameters for each epoch
+**Precision (TP/(TP+FP)) & Recall (TP/(TP+FN))**
 
 -   My hope in visualizing the precision is to see if any models have
     been able to "distinguish" the tail. A high precision would mean a
@@ -159,7 +161,8 @@ print(x)
 
 -   In the figure below, for all models I chose the epoch with the
     highest F1 at IOU = 0.5 and plotted the recall, precision, and F1
-    values over the threshold values
+    values over the threshold values ( IOU = 0.3, 0.5, 0.6, 0.7, 0.8,
+    0.9)
 
 ```{r cm_metrics_analysis_high_res.R_2, echo=FALSE}
 print(combined_graph_0.5_plots)
@@ -169,28 +172,24 @@ print(combined_graph_0.5_plots)
     -   This model has a high recall, which is kind of a fragment of it
         not having very many ROIs in general.
 
-```{python}
+```{python viz_recall_high}
 
 train_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
 test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
-model_path = ('/workspace/ai_imaging_models/models/models/high_res_nuclei_lr0.01_ft0.4_ct-2_ep2')
+model_path = ('/workspace/ai_imaging_models/models/models/high_res_nuclei_lr0.01_ft1_ct0.5_ep2')
 
-
-x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
-print(x)
+y = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
 ```
+
+-   While these masks are not accurate, this model does showcase some
+    localization of predictions to the area of interest
 
 **Conclusions / Next Steps:**
 
--   Precision and F1 score deteriorate with increasing epochs.
-
-<!-- -->
-
+-   Precision and F1 score deteriorate with increasing epochs
 -   This could indicate that the models are not learning meaningful
     patterns or that the training setup has fundamental issues (e.g.,
     unsuitable data, model configuration, or too great of weight decay).
-
-<!-- -->
 
 -   Talking with Konur, Dr. Blaser, Anika, and Wantong at the lab
     meeting, it seems like a model that is trained on the lower
@@ -202,22 +201,22 @@ print(x)
 
     -   While from cursory estimates around .11% of these images are
         cells, I am certain that the images that cyto3 and cellpose's
-        models are trained on are at least 50% cells
+        models are trained on are at least 50% ROIs
 
-        -   This makes me think that I need to at least get down to the
-            region of interest here, the tail, before I try to use
-            generalist models or other tools to estimate the cells
+        -   Localizing to a region of interest, the tail, may be
+            beneficial before utilizing generalist models or other tools
+            to estimate the cells
 
--   My thought process right now is try to train a binary segmentation
-    model utilizing a UNet infrastructure to classify the tail out of
-    each of the images
+    One possible next step is to train a binary segmentation model
+    utilizing a UNet infrastructure to classify the tail out of each of
+    the images
 
-    -   Input: 640H vs 640W (multiple of 16) images by padding the
-        height with constant 0s
+    -   Input: 640H vs 640W ( possible multiple of 16) images by padding
+        the height with constant 0s
 
         -   Around 250 tail segmentations?
 
-            -   Geometric, intensity transformations, etc?
+            -   Then, geometric, intensity transformations, etc?
 
     -   Other thoughts:
 
