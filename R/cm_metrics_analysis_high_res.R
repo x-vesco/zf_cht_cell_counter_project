@@ -84,11 +84,18 @@ map_f1_0.5 <- recall |>
 
 combined_df <- bind_rows(ap, recall, map_f1_0.5)
 
+ggplot(hr_cm_epoch_df, aes(x = epoch, y = f1_))
 
 
 ## adding test and train label so can visualize into graphs
 hr_cm_test_labeled <- add_train_test_label(hr_cm_test, type = "test")
 hr_cm_train_labeled <- add_train_test_label(hr_cm_train, type = "train")
+
+# creating label with train and test
+hr_cm_test_label_simp <- hr_cm_test |> mutate(type = "test")
+hr_cm_train_label_simp <- hr_cm_train |> mutate(type = "train")
+
+hr_cm_epoch_no_label <- rbind(hr_cm_train_label_simp, hr_cm_test_label_simp)
 
 ## join into one df to visualize epoch over f1s
 hr_cm_epoch_df <- left_join(hr_cm_train_labeled, hr_cm_test_labeled, by = param_names)
@@ -153,3 +160,35 @@ f1_over_epochs <- map2(
     return(x)
   }
 )
+
+library(cowplot)
+
+## creating plot of pelotonia -- showcasing that model was not improving after training/test data
+
+ggplot(hr_cm_epoch_no_label, aes(x = epoch, y = f1_score_0.5)) +
+  geom_line(aes(
+    color = paste(cellprob_threshold, flow_threshold, sep = " : "),
+  ), size = 1.1,
+  alpha = 0.7 ) +
+  geom_point(aes(
+    color = paste(cellprob_threshold, flow_threshold, sep = " : "),
+    shape = factor(learning_rate)  # Use different shapes for learning_rate
+  ), size = 2) +  # Adjust point size
+  facet_grid(type ~ starting_model, labeller = label_value) +
+  theme_minimal_grid() +
+  theme(
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0, vjust = 0.5, face = "bold"),
+    strip.text.x = element_text(angle = 0, vjust = 0.5, face = "bold"),
+    legend.direction = "vertical",
+    legend.position = "bottom"
+  ) +
+  labs(
+    x = "Epoch",
+    y = "F1 Score at IOU ≥ 0.5",
+    color = "Cell Probability : Flow Threshold",
+    linetype = "Learning Rate",
+    shape = "Learning Rate"
+  )
+
+
