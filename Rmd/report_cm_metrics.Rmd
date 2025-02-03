@@ -27,7 +27,8 @@ knitr::opts_chunk$set(echo = FALSE,
                       )
 options(dplyr.summarise.inform = FALSE)
 source(here::here("R/high_res_initial_analysis.R"))
-source(here::here("R/cm_metrics_analysis_high_res.R"))
+##source(here::here("R/cm_metrics_analysis_high_res.R"))
+source_python(here::here("python/function_viz_1_image_test.py"))
 source_python(here::here("python/function_viz_3_images_test_+_test.py"))
 ```
 
@@ -131,6 +132,12 @@ test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Im
 model_path = ('/workspace/ai_imaging_models/models/models/high_res_tissuenet_lr0.005_ft0.4_ct0_ep8')
 
 x = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
+
+import random
+idx = random.randint(1, 6)
+
+y = images_test_1_image_idx(test_dir_path, model_path, idx)
+
 ```
 
 -   Here – I think there are two major takeaways:
