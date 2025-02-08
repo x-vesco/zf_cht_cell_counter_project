@@ -747,7 +747,7 @@ R_version	name	version	date_time	hash	binary_location	status
 4.4.0	corrr	0.4.4	2024-10-01T17:08:40Z	2f03de531c92ae520d15819321e8124a	/workspace/rst/cache_R-4.4.0/library/corrr/0.4.4/2f03de531c92ae520d15819321e8124a/corrr	available
 4.4.0	countrycode	1.6.0	2024-05-05T23:02:51Z	e12a5e87f6932b6136c7909e1e76f28d	/workspace/rst/cache_R-4.4.0/library/countrycode/1.6.0/e12a5e87f6932b6136c7909e1e76f28d/countrycode	available
 4.4.0	covr	3.6.4	2024-05-05T23:03:01Z	a1d5c41a8eb9ae12088e6101c9fa032f	/workspace/rst/cache_R-4.4.0/library/covr/3.6.4/a1d5c41a8eb9ae12088e6101c9fa032f/covr	available
-4.4.0	cowplot	1.1.3	2024-05-05T20:20:43Z	2d94d4e81ef81c5442aad24b4ddb63e9	/workspace/rst/cache_R-4.4.0/library/cowplot/1.1.3/2d94d4e81ef81c5442aad24b4ddb63e9/cowplot	available
+4.4.0	cowplot	1.1.3	2024-05-05T20:20:43Z	2d94d4e81ef81c5442aad24b4ddb63e9	/workspace/rst/cache_R-4.4.0/library/cowplot/1.1.3/2d94d4e81ef81c5442aad24b4ddb63e9/cowplot	active
 4.4.0	cowsay	0.9.0	2024-05-05T23:03:11Z	11ed004f65f998586d217c00da5b6ab6	/workspace/rst/cache_R-4.4.0/library/cowsay/0.9.0/11ed004f65f998586d217c00da5b6ab6/cowsay	available
 4.4.0	coxme	2.2.22	2024-10-29T19:01:22Z	87f66048106b7ade64e372b29150fe96	/workspace/rst/cache_R-4.4.0/library/coxme/2.2-22/87f66048106b7ade64e372b29150fe96/coxme	available
 4.4.0	cplm	0.7.12.1	2024-10-29T19:01:22Z	96f133fc275acde3c50b2c5177d818e1	/workspace/rst/cache_R-4.4.0/library/cplm/0.7-12.1/96f133fc275acde3c50b2c5177d818e1/cplm	available
@@ -1608,7 +1608,7 @@ R_version	name	version	date_time	hash	binary_location	status
 4.4.0	partykit	1.2.22	2024-08-27T15:53:12Z	01c406a6c1bf38919214103d3eef0f8f	/workspace/rst/cache_R-4.4.0/library/partykit/1.2-22/01c406a6c1bf38919214103d3eef0f8f/partykit	available
 4.4.0	pasilla	1.34.0	2024-11-07T06:33:31Z	de48767a74bb49ad728da196634df372	/workspace/rst/cache_R-4.4.0/library/pasilla/1.34.0/de48767a74bb49ad728da196634df372/pasilla	available
 4.4.0	pasillaBamSubset	0.43.0	2024-10-31T08:59:18Z	60e791449d501225ffa377f2c7e1b968	/workspace/rst/cache_R-4.4.0/library/pasillaBamSubset/0.43.0/60e791449d501225ffa377f2c7e1b968/pasillaBamSubset	available
-4.4.0	patchwork	1.3.0	2024-10-29T19:02:16Z	9cecf2db04bf893febf433edf53dd91d	/workspace/rst/cache_R-4.4.0/library/patchwork/1.3.0/9cecf2db04bf893febf433edf53dd91d/patchwork	available
+4.4.0	patchwork	1.3.0	2024-10-29T19:02:16Z	9cecf2db04bf893febf433edf53dd91d	/workspace/rst/cache_R-4.4.0/library/patchwork/1.3.0/9cecf2db04bf893febf433edf53dd91d/patchwork	active
 4.4.0	pathview	1.46.0	2024-11-12T06:35:38Z	c61bac38208a21e2dfa8081aead37702	/workspace/rst/cache_R-4.4.0/library/pathview/1.46.0/c61bac38208a21e2dfa8081aead37702/pathview	available
 4.4.0	patrick	0.2.0	2024-05-06T00:57:46Z	f197c7e7e9c9ab3d1002389147ad5cd6	/workspace/rst/cache_R-4.4.0/library/patrick/0.2.0/f197c7e7e9c9ab3d1002389147ad5cd6/patrick	available
 4.4.0	paws.common	0.7.7	2024-10-29T19:02:17Z	0e3b8a13b279b3aeb41b2b4b212a0d54	/workspace/rst/cache_R-4.4.0/library/paws.common/0.7.7/0e3b8a13b279b3aeb41b2b4b212a0d54/paws.common	available
