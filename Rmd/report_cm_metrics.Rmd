@@ -1,5 +1,5 @@
 ---
-title: "Running Cellpose On Limited Low and High Res Images: Initial Analysis"
+title: "CHT Segmentation Inital Figure: Different Augmentations + HSPCs Counting in CHT"
 author: "Xavier Vesco"
 date: "`r Sys.Date()`"
 output: 
@@ -11,129 +11,85 @@ editor_options:
 
 ```{r setup, include=FALSE}
 library(here)
-library(reticulate)
-Sys.unsetenv("RETICULATE_PYTHON")  # Unset RETICULATE_PYTHON
-library(reticulate)
-use_python("/workspace/python/anaconda3/envs/cellpose/bin/python", required = TRUE)
 
-
-knitr::opts_chunk$set(echo = FALSE, 
-                      message = FALSE,
-                      warning = FALSE,
-                      fig.align = "center", 
-                      dpi = 300,
-                      fig.width = 6,   # Width of the plot in inches
-                      fig.height = 4   # Height of the plot in inches
-                      )
-options(dplyr.summarise.inform = FALSE)
-source(here::here("R/high_res_initial_analysis.R"))
-##source(here::here("R/cm_metrics_analysis_high_res.R"))
-source_python(here::here("python/function_viz_1_image_test.py"))
-source_python(here::here("python/function_viz_3_images_test_+_test.py"))
-source_python(here::here("python/function_viz_1_image_test_overlay.py"))
 ```
 
 ### Introduction
 
-This is report reports confusion matrix metrics (such as F1 score,
-recall, precision) for cellpose models training on mCherry tagged images
-of zebra fish tails with higher resolution data.
+CHT segmentation across three augmentations with metrics of
+BCEWithLogitsLoss loss, DICE coefficient, and the percentage of HSPCs
+where \>=70% of the cell is contained within the predicted mask.
 
-**Note:**
+**Augmentation Types:**
 
--   [0,0] – or grey scale channels were used on cellpose as future
-    images may utilize GFP-tagged cells.
+For all augmentations:
 
--   All models were trained using the GUI the in-lab computer with
-    python scripts found in this Rproj
+1.  testing masks are (80,80) vertical paddings to create 640x640 images
 
-**Reminder – Parameters**
+2.  
 
-Utilizing these parameters was described by [Cellpose
-Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and
-[Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
+-   **`original:`**
 
-There are four parameters that were changed throughout models
+    -   training mask padding: random integer x=(0,160) y=160-x x&y are
+        vertical padding
 
-1.  *Starting Model*: Pre-trained model provided by cellpose
-    1.  **cyto3**: ***or*** **nuclei** ***or*** [**tissue
-        net**](https://deepcell.readthedocs.io/en/master/data-gallery/tissuenet.html)
-        -   learning rates: (0.001, 0.05, 0.02)
-        -   number of epochs: (2, 6, 10, 14, 20)
-2.  *Learning Rate*: Model default is 0.01
-    1.  explored learning rates: (0.001, 0.05, 0.02)
-3.  *Flow Threshold*: Determines sensitivity to flow field predictions
-    by comparing flow gradients of predicted ROI with MSE of network's
-    predicted flow. Value is maximum allowed MSE for each mask. **Range
-    = 0.1-3.0, 0 to turn off, higher allows more cells**
-    1.  flow thresholds: (0.4, 1)
-4.  *Cell Probability Threshold*: The network predicts three outputs: X
-    flows, Y flows, and cell probabilities. The probabilities are
-    sigmoid-transformed, **ranging from -6 to +6**. Pixels above the
-    cellprob_threshold are used to determine ROIs. Lower the threshold
-    if fewer ROIs are detected; increase it to reduce excess ROIs,
-    especially in dim areas.
-    1.  cell probability thresholds: (-2, 0)
+    -   
 
-### Image + Training Overview
+    -   
 
-**Images:**
+    -   
 
--   pixels: 5078 x 2467
--   col: all mCherry stain
--   number of train images: 19
--   number of test (validation) images: 4
+-   **`just_rotation`:**
 
-**Image Train/Test Split + Training**
+```{r viz_f1_high}
+#purpose - make condensed R plot of dice and loss scores from validation and training data on chts
 
--   images were moved to new directory and then split randomly into
-    train and test at:
--   `~/xavier_workspace/cellpose_r_modeling/R/loading_low_res_annot_files_cellpose.R`
--   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
--   *dest:* :
-    `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks`
--   images were trained with conda env and a running a python script at:
--   `~/xavier_workspace/cellpose_r_modeling/python/opt_high_res_images_loop.py`
--   found confusion metrics measures at:
-    `~/xavier_workspace/cellpose_r_modeling/python/high_res_cm_metrics_loop.py`
+library(tidyverse)
 
-## Measures
+df_just_rotation <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/just_rotation_03_06_25_metrics.csv") |>
+  mutate(aug_type = "just_rotation")
 
-**F1 Score (Across Epochs):**
+df_normalize_rotation <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/normalize_rotation_03_06_25_metrics.csv") |>
+  mutate(aug_type = "normalize_rotation")
 
--   Calculated for all models that were trained on high resolution data
+df_original <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/original_03_06_25_metrics.csv") |>
+  mutate(aug_type = "original") |>
+  select(-train_cell_perc)
 
--   Same train and testing images split was used as when model was
-    trained
+comb_wide <- rbind(df_just_rotation, df_normalize_rotation)
 
--   When the models were ran again, the cell probability thresholds and
-    flow thresholds that the model on which the model was trained were
-    used when recomputing and visualizing masks
+comb_long <- comb_wide |>
+  mutate(test_cell_prop = test_cell_perc/100) |>
+  pivot_longer(cols = c(train_loss,test_loss,train_dc,test_dc,test_cell_prop),
+               names_to = "metric",
+               values_to = "value") |>
+  mutate(
+    metric_type = case_when(
+      str_detect(metric, "loss") ~ "Loss",
+      str_detect(metric, "dc") ~ "DICE Score",
+      str_detect(metric, "cell_prop") ~ "Prop of 
+      HSPCS in CHT"
+    ),
+    dataset = case_when(
+      str_detect(metric, "train") ~ "Train",
+      str_detect(metric, "test") ~ "Test"
+    )
+  )
 
--   Plots below show change in average F1 (at IOU = .5 threshold) across
-    epochs on each train and test data for each unique model, with
-    separate graphs for unique learning rates and starting models, and
-    faceting by the remaining parameters
+ggplot(comb_long, aes(x = epochs_list, y = value, color = dataset)) +
+  facet_grid(cols = vars(aug_type), rows = vars(metric_type)) +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  theme(
+    axis.title.y = element_text(size = 12, face = "bold"),
+    axis.title.x = element_text(size = 12, face = "bold")
+  ) +
+  labs(x = "Augmentation Type",
+       y = "Metric",
+       color = "Dataset") +
+  scale_color_manual(values = c("Train" = "darkgreen", "Test" = "darkblue"))
 
-```{r cm_metrics_analysis_high_res.R, echo=FALSE}
-print(f1_over_epochs)
-```
-
-Visualizing Model:
-
--   Visualized tissuenet (LR =0.005, FT=0.4, CB=0) model at epoch 8
-    -    Here we see a local peak in F1 score for both train and test
-        data
-    -   Note: F1 scores are still extremely low (\< 0.08)
-
-```{python viz_f1_high}
-test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')
-model_path = ('/workspace/ai_imaging_models/models/models/high_res_tissuenet_lr0.005_ft0.4_ct0_ep8')
-
-import random
-idx = random.randint(1, 6)
-
-y = images_test_1_image_idx(test_dir_path, model_path, idx)
 
 ```
 
@@ -148,7 +104,6 @@ model_path = ('/workspace/ai_imaging_models/models/models/high_res_tissuenet_lr0
 b = images_test_1_image_idx_overlay(test_dir_path, model_path, idx)
 
 ```
-
 
 -   Here – I think there are two major takeaways:
 
@@ -204,6 +159,7 @@ y = images_train_test_3_examples(train_dir_path, test_dir_path, model_path)
 **Conclusions / Next Steps:**
 
 -   Precision and F1 score deteriorate with increasing epochs
+
 -   This could indicate that the models are not learning meaningful
     patterns or that the training setup has fundamental issues (e.g.,
     unsuitable data, model configuration, or too great of weight decay).
