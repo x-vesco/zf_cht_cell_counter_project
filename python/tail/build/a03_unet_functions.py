@@ -20,6 +20,11 @@ from torchvision import transforms
 from tqdm import tqdm
 from datetime import datetime
 
+
+## loading in TailDataset
+from python.tail.build.a02_dataset_transformations import TailDataset
+
+
 ## ALL THESE FUNCTIONS ARE FROM https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
 ##------------------------START OF SAID FUNCTIONS-------------------------------
 class DoubleConv(nn.Module):

@@ -123,47 +123,47 @@ class TailDataset(Dataset):
         """ Returns the adjusted dataset length for training. """
         return self.dataset_size
     
-   def correcting_dimensions(image_patch, type_data):
-        og_height,og_width = image_path.size
-        ## get limiting height
-        lim_dim = max(og_height,og_width)
-        if lim_dim <= 640:
-          add_height = 640-og_height
-          add_width = 640-og_width
-        else: 
-          new_dim = math.ceil((lim_dim // 16)*16) # finding lowest factor of 16 2^4
-          add_height = new_dim-og_height
-          add_width = new_dim-og_width
-        
-        random.seed(44303) ## set to AKR area code - 44303
-        if add_height != 0:
-          if type_data = "train":
-            rand_h = random.uniform(0.25,0.75) ## one cushion will represent 25%-75%
-            top_cushion = int(rand_h*add_height)
-            bottom_cushion = int(add_height - top_cushion) ## bottom cushion needs to get use to remaining
-          elif type_data = "test":
-            top_cushion = round(add_height/2)) ## bakers rounding
-            bottom_cushion = int(add_height-top_cushion) ## bottom cushion needs to get use to remaining pixals
-          else:
-            print("type_data not defined or not train or test")
+    def correcting_dimensions(image_patch, type_data):
+      og_height,og_width = image_path.size
+      ## get limiting height
+      lim_dim = max(og_height,og_width)
+      if lim_dim <= 640:
+        add_height = 640-og_height
+        add_width = 640-og_width
+      else: 
+        new_dim = math.ceil((lim_dim // 16)*16) # finding lowest factor of 16 2^4
+        add_height = new_dim-og_height
+        add_width = new_dim-og_width
+      
+      random.seed(44303) ## set to AKR area code - 44303
+      if add_height != 0:
+        if type_data == "train":
+          rand_h = random.uniform(0.25,0.75) ## one cushion will represent 25%-75%
+          top_cushion = int(rand_h*add_height)
+          bottom_cushion = int(add_height - top_cushion) ## bottom cushion needs to get use to remaining
+        elif type_data == "test":
+          top_cushion = round(add_height/2) ## bakers rounding
+          bottom_cushion = int(add_height-top_cushion) ## bottom cushion needs to get use to remaining pixals
         else:
-          top_cushion = int(0)
-          bottom_cushion = int(0)
+          print("type_data not defined or not train or test")
+      else:
+        top_cushion = int(0)
+        bottom_cushion = int(0)
+      
+      random.seed(43210) ## set to OSU area code - 43210
+      if add_width != 0:
+        rand_w = random.uniform(0.25,0.75) ## one cushion will represent 25%-75%
+        if type_data == "train":
+          left_cushion = int(rand_w*add_height)
+          right_cushion = int(add_width-left_cushion)  ## right cushion needs to get use to remaining pixals
+        elif type_data == "test":
+          left_cushion = round(add_width/2) ## bakers rounding
+          right_cushion = int(add_width-left_cushion) ## right cushion needs to get use to remaining pixals 
+      else:
+        left_cushion = int(0)
+        right_cushion = int(0)
         
-        random.seed(43210) ## set to OSU area code - 43210
-        if add_width != 0:
-          rand_w = random.uniform(0.25,0.75) ## one cushion will represent 25%-75%
-          if type_data = "train":
-            left_cushion = int(rand_w*add_height)
-            right_cushion = int(add_width-left_cushion)  ## right cushion needs to get use to remaining pixals
-          elif type_data = "test"
-            left_cushion = round(add_width/2)) ## bakers rounding
-            right_cushion = int(add_width-left_cushion) ## right cushion needs to get use to remaining pixals 
-        else:
-          left_cushion = int(0)
-          right_cushion = int(0)
-          
-        return([left_cushion, top_cushion, right_cushion, bottom_cushion])
+      return([left_cushion, top_cushion, right_cushion, bottom_cushion])
 
     def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch): 
         """

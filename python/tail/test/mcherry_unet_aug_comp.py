@@ -23,13 +23,12 @@ from tqdm import tqdm
 import polars as pl
 
 
-## getting to right directory for build file
-sys.path.append('~/xavier_workspace/cellpose_r_modeling/python/tail/build')
 
-## loading in all functions to complete pipeline 
-import a01_img_mask_preproc as prp
-import a02_dataset_transformations as tfm
-import a03_unet_functions as unf
+
+## loading in all functions to complete pipeline
+import python.tail.build.a01_img_mask_preproc as prp
+import python.tail.build.a02_dataset_transformations as tfm
+import python.tail.build.a03_unet_functions as unf
 
 
 # root directory
