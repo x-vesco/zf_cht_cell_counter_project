@@ -180,8 +180,8 @@ class TailDataset(Dataset):
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(image_patch, padding=padding, fill=0)  
       
-        ##saving the top_and_bottom cushion to line up with compute_detected_cell_percentage ((in unet_functions))
-        aug_cushions = (padding[1], padding[3])
+        ##saving the left top bottom right cushion to line up with compute_detected_cell_percentage ((in unet_functions))
+        aug_cushions = (padding[0], padding[1], padding[2], padding[3])
 
 
         if aug_type == "just_rotation":
@@ -242,8 +242,8 @@ class TailDataset(Dataset):
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
 
-        ##saving the top_and_bottom cushion to line up with compute_detected_cell_percentage ((in unet_functions))
-        aug_cushions = (padding[1], padding[3])
+        ##saving the left top bottom right cushion to line up with compute_detected_cell_percentage ((in unet_functions))
+        aug_cushions = (padding[0], padding[1], padding[2], padding[3])
 
         if aug_type == "normalize_rotation":
             image_patch_np = image_patch.cpu().numpy()

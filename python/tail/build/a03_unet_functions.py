@@ -4,7 +4,6 @@ import random
 import shutil
 import zipfile
 from math import atan2, cos, sin, sqrt, pi, log
-import pandas as pd
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,26 +18,161 @@ from torch.utils.data import DataLoader, random_split
 from torch.utils.data.dataset import Dataset
 from torchvision import transforms
 from tqdm import tqdm
-import polars as pl
+from datetime import datetime
 
-## loading in the old functions
-import dataset_transformations as dataset_transformations 
-from dataset_transformations import TailDataset
-import unet_functions as uf
+## ALL THESE FUNCTIONS ARE FROM https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
+##------------------------START OF SAID FUNCTIONS-------------------------------
+class DoubleConv(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.conv_op = nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True)
+        )
 
+    def forward(self, x):
+        return self.conv_op(x)
+    
 
-# root directory
-root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/pytorch_tail_raw_images')
+class DownSample(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.conv = DoubleConv(in_channels, out_channels)
+        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
 
-# where csv -- metrics will be saved
-output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+    def forward(self, x):
+        down = self.conv(x)
+        p = self.pool(down)
 
-# where model state directory will be saved
-model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+        return down, p
+    
+class UpSample(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.up = nn.ConvTranspose2d(in_channels, in_channels//2, kernel_size=2, stride=2)
+        self.conv = DoubleConv(in_channels, out_channels)
 
-## TRAIN UNET FUNCTION START --------------------------------------------
-def train_unet(root_dir, 
+    def forward(self, x1, x2):
+        x1 = self.up(x1)
+        x = torch.cat([x1, x2], 1)
+        return self.conv(x)
+    
+class UNet(nn.Module):
+    def __init__(self, in_channels, num_classes, rgb_grey_conv = True):
+        super().__init__()
+        
+        # rgb to greyscale conversion
+        self.rgb_grey_conv = rgb_grey_conv
+        if rgb_grey_conv == True:
+          self.rgb_to_grey = nn.Conv2d(in_channels, 1, kernel_size=1) 
+          in_channels = 1 ## has to equal 1 
+        
+        self.down_convolution_1 = DownSample(in_channels, 64)
+        self.down_convolution_2 = DownSample(64, 128)
+        self.down_convolution_3 = DownSample(128, 256)
+        self.down_convolution_4 = DownSample(256, 512)
+
+        self.bottle_neck = DoubleConv(512, 1024)
+
+        self.up_convolution_1 = UpSample(1024, 512)
+        self.up_convolution_2 = UpSample(512, 256)
+        self.up_convolution_3 = UpSample(256, 128)
+        self.up_convolution_4 = UpSample(128, 64)
+
+        self.out = nn.Conv2d(in_channels=64, out_channels=num_classes, kernel_size=1)
+
+    def forward(self, x):
+        if self.rgb_grey_conv: ## convert to greyscale
+          x = self.rgb_to_grey(x)
+          
+        down_1, p1 = self.down_convolution_1(x)
+        down_2, p2 = self.down_convolution_2(p1)
+        down_3, p3 = self.down_convolution_3(p2)
+        down_4, p4 = self.down_convolution_4(p3)
+
+        b = self.bottle_neck(p4)
+
+        up_1 = self.up_convolution_1(b, down_4)
+        up_2 = self.up_convolution_2(up_1, down_3)
+        up_3 = self.up_convolution_3(up_2, down_2)
+        up_4 = self.up_convolution_4(up_3, down_1)
+
+        out = self.out(up_4)
+        return out
+
+## function for dice coefficent 
+def dice_coefficient(prediction, target, epsilon=1e-07):
+    prediction_copy = prediction.clone()
+
+    prediction_copy[prediction_copy < 0] = 0
+    prediction_copy[prediction_copy > 0] = 1
+
+    intersection = abs(torch.sum(prediction_copy * target))
+    union = abs(torch.sum(prediction_copy) + torch.sum(target))
+    dice = (2. * intersection + epsilon) / (union + epsilon)
+    
+    return dice
+
+def compute_detected_cell_percentage(mask, image_path, aug_cushions, perc_threshold = 0.7):
+    """
+    Computes the % of cells in "_seg.npy" file that meet IoU threshold
+    Note: "seg_npy needs to be in same folder as those that created DatSet
+    Args:
+        mask: (as loaded by dataloader)
+        image_path: (str) path of images -- passed thorugh dataloader
+        aug_cushions(touple of 2 floats): tuple (top_cushion,bottom_cushion) for change in image height
+        perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+    Returns:
+    detect_percentage (float): the % of detected cells at threshold for mask
+    """
+    def cell_overlap(cell_mask, mask_pred):
+        if cell_mask.shape == mask_pred.shape: 
+            intersection = np.sum(np.logical_and(mask_pred, cell_mask)) ## intersection of binary 1s overlap
+            pred_size = np.sum(cell_mask) # number of 1s in cell mask
+            return intersection / pred_size if pred_size > 0 else 0 
+
+    pred_mask = mask.cpu().detach().squeeze().numpy()
+    pred_mask = (pred_mask > 0).astype(int)
+
+    seg_npy_path = str(image_path).replace(".png", "_seg.npy")
+
+    if os.path.exists(seg_npy_path):
+        seg_mask = np.load(seg_npy_path, allow_pickle=True)
+        seg_mask = seg_mask.item()
+        seg_mask_flat = seg_mask['masks']
+        seg_mask_resize = np.pad(seg_mask_flat, 
+                                ((aug_cushions[1], aug_cushions[3]),#(top, bottom)
+                                (aug_cushions[0], aug_cushions[2])), #(left,right)
+                                mode='constant',
+                                constant_values = 0)
+
+        max_cell = max(seg_mask_resize.max(), 1)
+
+        detected_cells = 0
+
+        for i in range(1, max_cell):
+            cell_mask = np.array(seg_mask_resize == i, dtype=int) ## binary mask
+            percentage_cell = cell_overlap(cell_mask, pred_mask)
+            if percentage_cell >= perc_threshold:
+                detected_cells += 1
+
+        detect_percentage = (detected_cells/max_cell)*100 
+        return detect_percentage 
+    else:
+        print(f"No seg_npy file for{image_path}")
+                
+## unique_model_path
+#model_path = os.path.join(output_path,save_pth)
+## unique output path for csv 
+#csv_output_path = os.path.join(output_path,save_csv)
+##---------------------TRAIN UNET FUNCTION START -------------------------------
+def train_unet(root_dir,
+               model_path,
+               output_path,
                aug_type,
+               rgb_grey_conv = False, 
                train_aug_multiply = 5, 
                batch_size = 16,
                learning_rate = 3e-4,
@@ -50,26 +184,36 @@ def train_unet(root_dir,
 
     input:
     root_dir(str): file locations for images -- should have train + test folders inside
+    model_path (str): directory for state directory of UNet models
+    output_path (str): directory for metrics' csvs
     aug_type (str): type of augmentation approach in Class of create_dataset_transformations.py
+    rgb_grey_conv (bool): 1x1 convolution network trained for greyscale conversion
+          **True = greyscale conversion (1 channel)
+        ---T!!!THINK THIS ONLY WORKS IF WE ARE WORKING WITH MULTIPLE CHANNELS
+        ---!!!!NEED TO TEST THIS
     train_aug_multiply(int): # of augmentations per given training image
     batch_size = # of training samples in one pass to update weights
     learning_rate = step size of moving towards loss function -- default taken from Carvana ex.
-    ** note ** -- output_path + model_dir are global variables that needs to be defined
 
     output:
     saved_model(.pth): state dictionary of Pytorch model at diff checkpoints
     df_metrics(df, polar): polar df saved as csv that has loss, dcs for train test at each epoch
     *** also outputs two plots 1. dice over epcohs, 2. loss over epochs
     """
+    
+    
+    # getting date to save in output names 
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+    
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
-    save_name = (f"{aug_type}_03_06_25")
-    save_pth = (f"{save_name}_checkpoint.pth")
-    save_csv = (f"{save_name}_metrics.csv")
-
-    # unique_model_path
-    model_path = os.path.join(output_path,save_pth)
-    # unique output path for csv 
-    csv_output_path = os.path.join(output_path,save_csv)
+    if rgb_grey_conv == True:
+      save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
+      save_pth = (f"{save_name}_ckpt.pth")
+      save_csv = (f"{save_name}_met.csv")
+    else:
+      save_name = (f"grey_{aug_type}_{date_mm_dd_yyyy}")
+      save_pth = (f"{save_name}_ckpt.pth")
+      save_csv = (f"{save_name}_met.csv")
 
     # init dataset for training
     train_dataset = TailDataset(
@@ -96,7 +240,7 @@ def train_unet(root_dir,
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # using Adam optomizer 
-    model = uf.UNet(in_channels=3, num_classes=1).to(device)
+    model = UNet(in_channels=3, num_classes=1, rgb_grey_conv=rgb_grey_conv).to(device)
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
     criterion = nn.BCEWithLogitsLoss()
 
@@ -123,13 +267,16 @@ def train_unet(root_dir,
             y_pred = model(img)
             optimizer.zero_grad()
             
-            dc = uf.dice_coefficient(y_pred, mask)
+            dc = dice_coefficient(y_pred, mask)
             loss = criterion(y_pred, mask)
 
             # unbind 2 tensors to separate values and pair them together
-            pair_cushions = list(zip(torch.unbind(aug_cushions[0]), torch.unbind(aug_cushions[1])))
+            quad_cushions =list(zip(torch.unbind(aug_cushions[0]),
+                                    torch.unbind(aug_cushions[1]),
+                                    torch.unbind(aug_cushions[2]),
+                                    torch.unbind(aug_cushions[3])))
             # convert to tuples of integers
-            ab_cushions = [(int(a), int(b)) for a, b in pair_cushions]
+            abcd_cushions = [(int(a), int(b), int(c), int(d)) for a, b, c, d in quad_cushions]
             
             if aug_type == "original":
                 # Compute cell detection percentage for each image in the batch
@@ -137,10 +284,10 @@ def train_unet(root_dir,
                     train_all_cell_perc = list()  
                     single_image_path = image_path[i]  # Extract individual file path
                     single_mask = y_pred[i]  # Extract corresponding mask
-                    one_pair_cushion = ab_cushions[i]# Ensure single_aug_cushion is a tensor and has the correct shape
+                    one_pair_cushion = abcd_cushions[i]# Ensure single_aug_cushion is a tensor and has the correct shape
                     ##DEBUG##print(f"{one_pair_cushion} one_pair_cushion")
 
-                    cell_perc = uf.compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=one_pair_cushion, perc_threshold=0.7)
+                    cell_perc = compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=one_pair_cushion, perc_threshold=0.7)
                         ## Only those that are floats -- calculated % are used
                     if isinstance(cell_perc, float):
                         train_all_cell_perc.append(cell_perc)
@@ -176,7 +323,7 @@ def train_unet(root_dir,
                 print(aug_cushions)
                 y_pred = model(img)
                 loss = criterion(y_pred, mask)
-                dc = uf.dice_coefficient(y_pred, mask)
+                dc = dice_coefficient(y_pred, mask)
 
                 # Compute cell detection percentage for each image in the batch
                 for i in range(len(image_path)):
@@ -184,7 +331,7 @@ def train_unet(root_dir,
                     single_image_path = image_path[i]  # Extract individual file path
                     single_mask = y_pred[i]  # Extract corresponding mask
 
-                    cell_perc = uf.compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=(80,80), perc_threshold=0.7)
+                    cell_perc = compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=(80,80), perc_threshold=0.7)
                     test_all_cell_perc.append(cell_perc)  
                 
                 test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
@@ -275,125 +422,6 @@ def train_unet(root_dir,
 
         plt.tight_layout()
         plt.show()
-
-def random_images_inference(image_tensors, mask_tensors, image_paths, model_pth, device):
-    model = UNet(in_channels=3, num_classes=1).to(device)
-    model.load_state_dict(torch.load(model_pth, map_location=torch.device(device)))
-
-    transform = transforms.Compose([
-        transforms.Resize((512, 512))
-    ])
-
-    # Iterate for the images, masks and paths
-    for image_pth, mask_pth, image_paths in zip(image_tensors, mask_tensors, image_paths):
-        # Load the image
-        img = transform(image_pth)
-        
-        # Predict the image with the model
-        pred_mask = model(img.unsqueeze(0))
-        pred_mask = pred_mask.squeeze(0).permute(1,2,0)
-        
-        # Load the mask to compare
-        mask = transform(mask_pth).permute(1, 2, 0).to(device)
-        
-        print(f"Image: {os.path.basename(image_paths)}, DICE coefficient: {round(float(dice_coefficient(pred_mask, mask)),5)}")
-        
-        # Show the images
-        img = img.cpu().detach().permute(1, 2, 0)
-        pred_mask = pred_mask.cpu().detach()
-        pred_mask[pred_mask < 0] = 0
-        pred_mask[pred_mask > 0] = 1
-        
-        plt.figure(figsize=(15, 16))
-        plt.subplot(131), plt.imshow(img), plt.title("original")
-        plt.subplot(132), plt.imshow(pred_mask, cmap="gray"), plt.title("predicted")
-        plt.subplot(133), plt.imshow(mask, cmap="gray"), plt.title("mask")
-        plt.show()
 ## TRAIN UNET FUNCTION END --------------------------------------------
 
-##--------------------RUNNING UNET ON EACH DATASET SETUP---------------
-# train_unet(root_dir = root_dir, aug_type = "normalize_rotation")
-## train_unet(root_dir = root_dir, aug_type = "just_rotation")
-train_unet(root_dir = root_dir, aug_type = "original")
 
-
-# import torch
-# import matplotlib.pyplot as plt
-# import numpy as np
-# from torchvision import transforms
-
-# def visualize_model_predictions(test_loader, model_pth, device="cpu", num_samples=5):
-#     """
-#     Visualize model predictions on test data.
-
-#     Args:
-#         test_loader (DataLoader): DataLoader for the test dataset.
-#         model_pth (str): Path to the trained model checkpoint.
-#         device (str): Device to run inference on ("cpu" or "cuda").
-#         num_samples (int): Number of samples to visualize.
-#     """
-#     # Load the model
-#     model = uf.UNet(in_channels=3, num_classes=1).to(device)  # Ensure UNet is imported
-#     model.load_state_dict(torch.load(model_pth, map_location=device))
-#     model.eval()  # Set to evaluation mode
-
-#     count = 0  # Initialize count to track the number of samples
-
-#     # Iterate over test_loader batches
-#     for img_batch, mask_batch in test_loader:
-#         batch_size = img_batch.size(0)  # Number of images in batch
-#         img_batch = img_batch.to(device)
-#         mask_batch = mask_batch.to(device)
-
-#         # Predict mask without gradients
-#         with torch.no_grad():
-#             pred_mask_batch = model(img_batch)  # Forward pass
-#             pred_mask_batch = torch.sigmoid(pred_mask_batch)  # Apply sigmoid activation
-#             pred_mask_batch = (pred_mask_batch > 0.5).float()  # Binarize predictions
-
-#         # Plot original image and mask overlay in the SAME figure
-#         for j in range(batch_size):
-#             if count >= num_samples:
-#                 return  # Stop when num_samples images have been visualized
-            
-#             count += 1  # Increment count
-
-#             # Convert tensors to numpy arrays
-#             image = img_batch[j].cpu().permute(1, 2, 0).numpy()  # Original Image
-#             pred_mask_np = pred_mask_batch[j].cpu().squeeze().numpy()  # Predicted Mask
-#             gt_mask_np = mask_batch[j].cpu().squeeze().numpy()  # Ground Truth Mask
-
-#             # Create an RGB overlay mask
-#             overlay = np.zeros((pred_mask_np.shape[0], pred_mask_np.shape[1], 3), dtype=np.uint8)
-
-#             # Define colors
-#             color_pred = [0, 0, 255]      # Blue for prediction only
-#             color_gt = [0, 255, 0]        # Green for ground truth only
-#             color_overlap = [255, 255, 0] # Yellow for overlap (both masks)
-
-#             # Apply colors based on mask values
-#             overlay[(pred_mask_np == 1) & (gt_mask_np == 1)] = color_overlap  # Overlap → Yellow
-#             overlay[(pred_mask_np == 1) & (gt_mask_np == 0)] = color_pred     # Prediction only → Red
-#             overlay[(pred_mask_np == 0) & (gt_mask_np == 1)] = color_gt       # Ground truth only → Green
-
-#             # PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
-#             fig, axes = plt.subplots(1, 2, figsize=(4, 2))  # Reduce width for tight layout
-            
-#             # Original Image (Left)
-#             axes[0].imshow(image)
-#             axes[0].set_title("Original Image")
-#             axes[0].axis("off")
-
-#             # Mask Overlay (Right)
-#             axes[1].imshow(image)  # Show original image underneath
-#             axes[1].imshow(overlay, alpha=0.5)  # Overlay the masks with transparency
-#             axes[1].set_title("Mask Overlap")
-#             axes[1].axis("off")
-
-#             # Reduce spacing for a tight layout
-#             plt.subplots_adjust(wspace=0.01, hspace=0.01)  # Reduce space between subplots
-#             plt.tight_layout(pad=0)  # Remove extra padding
-#             plt.show()
-
-# # Example usage
-# visualize_model_predictions(test_loader, model_path, device="cpu", num_samples=5)
