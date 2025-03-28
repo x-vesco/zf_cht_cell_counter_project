@@ -32,10 +32,33 @@ import python.tail.build.a03_unet_functions as unf
 
 
 # root directory
-root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/pytorch_tail_raw_images')
+root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations')
 
 # where csv -- metrics will be saved
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
 # where model state directory will be saved
 model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+
+# new image directory with pngs and /train /test
+new_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/train_test_split_test')
+
+## creating pngs for .json where black=bg 1(255,255,255)=ROT(CHT region)
+prp.gen_all_labelme(root_dir)
+
+## creating new train and test directories w/ split
+prp.png_train_test_part(root_dir, new_dir)
+
+unf.train_unet(new_dir,
+               model_dir,
+               output_path,
+               aug_type = "original",
+               rgb_grey_conv = False,
+               train_aug_multiply = 5, 
+               batch_size = 16,
+               learning_rate = 3e-4,
+               epochs = 20)
+               
+
+
+

@@ -129,10 +129,13 @@ def png_train_test_part(root_dir, new_dir):
 
         # Open the TIFF image
         tif_load_image = Image.open(tif_image)
+        
         # Convert the image to JPEG format
         png_image = tif_load_image.convert("RGB")
+        
         # Save the JPEG image
         png_image.save(png_path)
+        
         # ensure all have masks 
         if os.path.exists(mask_image):
             shutil.copy(png_path, os.path.join(new_dir,i+'.png'))

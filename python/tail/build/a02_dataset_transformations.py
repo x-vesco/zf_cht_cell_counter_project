@@ -77,8 +77,26 @@ class TailDataset(Dataset):
         self.train_transform = train_transform
         self.train_aug_multiply = train_aug_multiply
         
+  
+        
         # proccess directory to find input and mask file pairs
         self.file_pairs = self._find_file_pairs()
+
+        ## need to find maximum height for the dimensions
+        self.max_height = 0
+        self.max_width = 0
+        for img_path, _ in self.file_pairs:
+            img = Image.open(img_path)
+            width, height = img.size
+            self.max_height = max(self.max_height, height)
+            self.max_width = max(self.max_width, width)
+        
+        # Step 1: get the limiting square dimension rounded up to nearest multiple of 16
+        max_dim = max(self.max_height, self.max_width)
+        self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
+
+        print(f"All images will be padded/cropped to: {self.limiting_dim_16}x{self.limiting_dim_16}")
+
 
         # ensuring that training data is as large as needs to be for many augmentations 
         if self.dataset_type == "train":
@@ -123,67 +141,41 @@ class TailDataset(Dataset):
         """ Returns the adjusted dataset length for training. """
         return self.dataset_size
     
-    def correcting_dimensions(image_patch, type_data):
-      og_height,og_width = image_path.size
-      ## get limiting height
-      lim_dim = max(og_height,og_width)
-      if lim_dim <= 640:
-        add_height = 640-og_height
-        add_width = 640-og_width
-      else: 
-        new_dim = math.ceil((lim_dim // 16)*16) # finding lowest factor of 16 2^4
-        add_height = new_dim-og_height
-        add_width = new_dim-og_width
-      
-      random.seed(44303) ## set to AKR area code - 44303
-      if add_height != 0:
+    def correcting_dimensions(self, image, type_data):
+        width, height = image.size
+        add_height = self.limiting_dim_16 - height
+        add_width = self.limiting_dim_16 - width
+    
         if type_data == "train":
-          rand_h = random.uniform(0.25,0.75) ## one cushion will represent 25%-75%
-          top_cushion = int(rand_h*add_height)
-          bottom_cushion = int(add_height - top_cushion) ## bottom cushion needs to get use to remaining
+            top = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
+            left = int(random.uniform(0.25, 0.75) * add_width) if add_width > 0 else 0
         elif type_data == "test":
-          top_cushion = round(add_height/2) ## bakers rounding
-          bottom_cushion = int(add_height-top_cushion) ## bottom cushion needs to get use to remaining pixals
+            top = add_height // 2
+            left = add_width // 2
         else:
-          print("type_data not defined or not train or test")
-      else:
-        top_cushion = int(0)
-        bottom_cushion = int(0)
-      
-      random.seed(43210) ## set to OSU area code - 43210
-      if add_width != 0:
-        rand_w = random.uniform(0.25,0.75) ## one cushion will represent 25%-75%
-        if type_data == "train":
-          left_cushion = int(rand_w*add_height)
-          right_cushion = int(add_width-left_cushion)  ## right cushion needs to get use to remaining pixals
-        elif type_data == "test":
-          left_cushion = round(add_width/2) ## bakers rounding
-          right_cushion = int(add_width-left_cushion) ## right cushion needs to get use to remaining pixals 
-      else:
-        left_cushion = int(0)
-        right_cushion = int(0)
-        
-      return([left_cushion, top_cushion, right_cushion, bottom_cushion])
+            raise ValueError("type_data must be 'train' or 'test'")
+    
+        bottom = add_height - top if add_height > 0 else 0
+        right = add_width - left if add_width > 0 else 0
+    
+        return [left, top, right, bottom]
 
     def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch): 
         """
         Applies specific transformations to paired images/masks during training.
         """
+        
+        ## running function to find correct padding -- see above
+        padding = tuple(self.correcting_dimensions(image_patch, type_data = "train"))
 
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
         
-        ## running function to find correct padding -- see above
-        padding = correcting_dimensions(image_path, type = "train")
 
         ## adds necessary # of pixals -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
-        mask_patch = TF.pad(image_patch, padding=padding, fill=0)  
-      
-        ##saving the left top bottom right cushion to line up with compute_detected_cell_percentage ((in unet_functions))
-        aug_cushions = (padding[0], padding[1], padding[2], padding[3])
-
-
+        mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  
+    
         if aug_type == "just_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
@@ -217,7 +209,7 @@ class TailDataset(Dataset):
         ## if i go back in change the automatic cell counting paper used these ranges:
             # brightness (0.65, 1.35),  contrast (0.5, 1.5),  saturation factor: (0,2)
 
-        return image_patch, mask_patch, aug_cushions
+        return image_patch, mask_patch, padding
         
 
     def my_test_segmentation_transforms(self, aug_type, image_patch, mask_patch):
@@ -232,24 +224,23 @@ class TailDataset(Dataset):
             set of float 32 tensors: input and target patch (each 640x640 pixels)
         """
 
+        ## running function to find correct padding -- see above
+        padding = tuple(self.correcting_dimensions(image_patch, type_data = "test"))
+
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
 
-        ## running function to find correct padding -- see above
-        padding = correcting_dimensions(image_path, type = "test")
 
-        ## adds even # of pixels (80 bottom + top for og images) on each test image + mask
+        ## adds even # of pixels  on each test image + mask
+        ## saving padding later to use compute_cell_percentage function
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
-
-        ##saving the left top bottom right cushion to line up with compute_detected_cell_percentage ((in unet_functions))
-        aug_cushions = (padding[0], padding[1], padding[2], padding[3])
-
+        
         if aug_type == "normalize_rotation":
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
             image_patch = torch.from_numpy(image_patch_np)
-        return image_patch, mask_patch, aug_cushions
+        return image_patch, mask_patch, padding
 
     def __getitem__(self, idx):
         """
@@ -269,11 +260,11 @@ class TailDataset(Dataset):
 
         # Apply transformations
         if self.dataset_type == "train":
-            image, mask, aug_cushions = self.my_train_segmentation_transforms(self.aug_type, image, mask)
+            image, mask, padding_values = self.my_train_segmentation_transforms(self.aug_type, image, mask)
         elif self.dataset_type == "test":
-            image, mask, aug_cushions = self.my_test_segmentation_transforms(self.aug_type, image, mask)
+            image, mask, padding_values = self.my_test_segmentation_transforms(self.aug_type, image, mask)
         
         type(img_path)
-        return image, mask, img_path, aug_cushions
+        return image, mask, img_path, padding_values
 
 
