@@ -121,14 +121,14 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     
     return dice
 
-def compute_detected_cell_percentage(mask, image_path, padding, perc_threshold = 0.7):
+def compute_detected_cell_percentage(mask, image_path, aug_cushions, perc_threshold = 0.7):
     """
     Computes the % of cells in "_seg.npy" file that meet IoU threshold
     Note: "seg_npy needs to be in same folder as those that created DatSet
     Args:
         mask: (as loaded by dataloader)
         image_path: (str) path of images -- passed thorugh dataloader
-        padding(touple of 4 floats): tuple (left, top, right, bottom) for change in image height
+        aug_cushions(touple of 2 floats): tuple (top_cushion,bottom_cushion) for change in image height
         perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
     Returns:
     detect_percentage (float): the % of detected cells at threshold for mask
@@ -148,10 +148,9 @@ def compute_detected_cell_percentage(mask, image_path, padding, perc_threshold =
         seg_mask = np.load(seg_npy_path, allow_pickle=True)
         seg_mask = seg_mask.item()
         seg_mask_flat = seg_mask['masks']
-        left, top, right, bottom = padding
         seg_mask_resize = np.pad(seg_mask_flat, 
-                                ((top, bottom),#(top, bottom)
-                                (left, right)), #(left,right)
+                                ((aug_cushions[1], aug_cushions[3]),#(top, bottom)
+                                (aug_cushions[0], aug_cushions[2])), #(left,right)
                                 mode='constant',
                                 constant_values = 0)
 
@@ -170,10 +169,6 @@ def compute_detected_cell_percentage(mask, image_path, padding, perc_threshold =
     else:
         print(f"No seg_npy file for{image_path}")
                 
-## unique_model_path
-#model_path = os.path.join(output_path,save_pth)
-## unique output path for csv 
-#csv_output_path = os.path.join(output_path,save_csv)
 ##---------------------TRAIN UNET FUNCTION START -------------------------------
 def train_unet(root_dir,
                model_path,
@@ -209,18 +204,13 @@ def train_unet(root_dir,
     """
     
     
-    # getting date to save in output names 
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
-    # creating name, and filepaths for .pth(actual model), .csv(model metrics)
-    if rgb_grey_conv == True:
-      save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
-      save_pth = (f"{save_name}_ckpt.pth")
-      save_csv = (f"{save_name}_met.csv")
-    else:
-      save_name = (f"grey_{aug_type}_{date_mm_dd_yyyy}")
-      save_pth = (f"{save_name}_ckpt.pth")
-      save_csv = (f"{save_name}_met.csv")
+    ## diff prefix to rep diff training regimens 
+    prefix = "rgb" if rgb_grey_conv else "grey"
+    save_name = f"{prefix}_{aug_type}_{date_mm_dd_yyyy}"
+    save_pth = f"{save_name}_ckpt.pth"
+    save_csv = f"{save_name}_met.csv"
 
     # init dataset for training
     train_dataset = TailDataset(
@@ -268,7 +258,7 @@ def train_unet(root_dir,
         train_running_dc = 0
         train_running_cell_perc = 0
 
-        for idx, (img, mask, image_path, padding) in enumerate(tqdm(train_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, aug_cushions) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
             mask = mask.float().to(device)
             y_pred = model(img)
@@ -276,49 +266,43 @@ def train_unet(root_dir,
             
             dc = dice_coefficient(y_pred, mask)
             loss = criterion(y_pred, mask)
+
+            # unbind 2 tensors to separate values and pair them together
+            quad_cushions =list(zip(torch.unbind(aug_cushions[0]),
+                                    torch.unbind(aug_cushions[1]),
+                                    torch.unbind(aug_cushions[2]),
+                                    torch.unbind(aug_cushions[3])))
+            # convert to tuples of integers
+            abcd_cushions = [(int(a), int(b), int(c), int(d)) for a, b, c, d in quad_cushions]
             
             if aug_type == "original":
                 # Compute cell detection percentage for each image in the batch
-                # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-                lefts = padding[0]
-                tops = padding[1]
-                rights = padding[2]
-                bottoms = padding[3]
-          
-                train_all_cell_perc = []
-                for i in range(img.shape[0]):  # i in [0..batch_size-1]
-                    single_left = int(lefts[i].item())
-                    single_top = int(tops[i].item())
-                    single_right = int(rights[i].item())
-                    single_bottom = int(bottoms[i].item())
+                for i in range(len(image_path)):                
+                    train_all_cell_perc = list()  
+                    single_image_path = image_path[i]  # Extract individual file path
+                    single_mask = y_pred[i]  # Extract corresponding mask
+                    one_pair_cushion = abcd_cushions[i]# Ensure single_aug_cushion is a tensor and has the correct shape
+                    ##DEBUG##print(f"{one_pair_cushion} one_pair_cushion")
+
+                    cell_perc = compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=one_pair_cushion, perc_threshold=0.7)
+                        ## Only those that are floats -- calculated % are used
+                    if isinstance(cell_perc, float):
+                        train_all_cell_perc.append(cell_perc)
             
-                    #  have one sample's in the form of integers:
-                    single_padding = (single_left, single_top, single_right, single_bottom)
-        
-                    # pass  to 'compute_detected_cell_percentage'
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 perc_threshold=0.7)
-                    if cell_perc is None:
-                    # skip
-                      continue
-                    train_all_cell_perc.append(cell_perc)  
-            
-                train_avg_cell_perc = sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0                      
+            if aug_type == "original":
+                train_avg_cell_perc = torch.tensor(sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0)                      
 
             train_running_loss += loss.item()
             train_running_dc += dc.item()
             if aug_type == "original":
-                train_running_cell_perc += train_avg_cell_perc
+                train_running_cell_perc += train_avg_cell_perc.item()
 
             loss.backward()
             optimizer.step()
 
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
-        if aug_type == "original":
-          train_cell_perc = train_running_cell_perc / (idx + 1)
+        train_cell_perc = train_running_cell_perc / (idx + 1)
 
         train_losses.append(train_loss)
         train_dcs.append(train_dc)
@@ -330,44 +314,28 @@ def train_unet(root_dir,
         test_running_dc = 0
         test_running_cell_perc = 0
         with torch.no_grad():
-            for idx, (img, mask, image_path, padding) in enumerate(tqdm(test_loader, position=0, leave=True)):
+            for idx, (img, mask, image_path, aug_cushions) in enumerate(tqdm(test_loader, position=0, leave=True)):
                 img = img.float().to(device)
                 mask = mask.float().to(device)
+                print(aug_cushions)
                 y_pred = model(img)
                 loss = criterion(y_pred, mask)
                 dc = dice_coefficient(y_pred, mask)
-  
-                # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-                lefts = padding[0]
-                tops = padding[1]
-                rights = padding[2]
-                bottoms = padding[3]
-                
-                test_all_cell_perc = []
-                for i in range(img.shape[0]):  # i in [0..batch_size-1]
-                    single_left = int(lefts[i].item())
-                    single_top = int(tops[i].item())
-                    single_right = int(rights[i].item())
-                    single_bottom = int(bottoms[i].item())
-            
-                    #  have one sample's in the form of integers:
-                    single_padding = (single_left, single_top, single_right, single_bottom)
-        
-                    # pass  to 'compute_detected_cell_percentage'
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 perc_threshold=0.7)
-                    if cell_perc is None:
-                      # skip
-                      continue
+
+                # Compute cell detection percentage for each image in the batch
+                for i in range(len(image_path)):
+                    test_all_cell_perc = list()  
+                    single_image_path = image_path[i]  # Extract individual file path
+                    single_mask = y_pred[i]  # Extract corresponding mask
+
+                    cell_perc = compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=(80,80), perc_threshold=0.7)
                     test_all_cell_perc.append(cell_perc)  
                 
                 test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
                         
                 test_running_loss += loss.item()
                 test_running_dc += dc.item()
-                test_running_cell_perc += test_avg_cell_perc
+                test_running_cell_perc += test_avg_cell_perc.item()
 
     
             test_loss = test_running_loss / (idx + 1)
@@ -381,8 +349,7 @@ def train_unet(root_dir,
         print("-" * 30)
         print(f"Training Loss EPOCH {epoch + 1}: {train_loss:.4f}")
         print(f"Training DICE EPOCH {epoch + 1}: {train_dc:.4f}")
-        if aug_type == "original":
-          print(f"Training Cell % Cover {epoch + 1}: {train_cell_perc:.4f}")
+        print(f"Training Cell % Cover {epoch + 1}: {train_cell_perc:.4f}")
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
         print(f"Validation DICE EPOCH {epoch + 1}: {test_dc:.4f}")
@@ -408,7 +375,12 @@ def train_unet(root_dir,
     if train_cell_percs :  # only add these columns if they exist
         df_loss_dc_export["train_cell_perc"] = train_cell_percs
 
-
+    ## unique_model_path
+    model_path = os.path.join(output_path,save_pth)
+    
+    ## unique output path for csv 
+    csv_output_path = os.path.join(output_path,save_csv)
+    
     # save the polars df as a csv
     df_loss_dc_export.write_csv(csv_output_path)
 
@@ -454,4 +426,122 @@ def train_unet(root_dir,
         plt.show()
 ## TRAIN UNET FUNCTION END --------------------------------------------
 
+##---------------------TEST UNET FUNCTION START -------------------------------
 
+
+def test_unet(
+    model_path: str,
+    root_dir: str,
+    output_path: str,
+    batch_size: int(16),
+    perc_threshold: float(0.7)):
+    
+    """
+    Function to load in datasets created by Torchvision transformations,
+    And test already trained UNET model and print out metrics
+
+    input:
+    model_dir (str): directory for state directory of UNet models
+    model_name (str): name of model in directory 
+    output_path (str): path for csv of metrics on test images
+    root_dir(str): file locations for images -- should have train + test folders inside
+    batch_size (int): number of images/masks per batch
+    perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+    
+    output:
+    given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
+    """
+    
+    ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
+    model_name_list = model_name.split('_')
+    rgb_status, aug_type, month_train, day_train, year_train, end_path = model_name_list
+    
+    # expanding output path
+    spec_output_path = path.expanduser(output_path) 
+    
+    if rgb_status == "rgb":
+      rgb_grey_conv = False
+    elif rgb_status == "grey":
+      rgb_grey_conv = True
+    else: 
+      print("rgb_grey_conv status not specified in model's file path")
+    
+    # Create the test dataset / loader
+    test_dataset = TailDataset(
+        root_path=root_dir,
+        aug_type=aug_type,
+        dataset_type="test",  # specifically for test data
+        train_transform=False  # no augmentations for test
+    )
+
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False)
+  
+    model_dir = path.expanduser(model_dir)
+    model_path = os.path.join(model_dir, model_name)
+  
+    model = UNet(in_channels=3, num_classes=1, rgb_grey_conv=rgb_grey_conv).to(device)
+    model.load_state_dict(torch.load(model_path))
+
+    model.eval()
+    test_running_loss = 0
+    test_running_dc = 0
+    test_running_cell_perc = 0
+    with torch.no_grad():
+        for idx, (img, mask, image_path, aug_cushions) in enumerate(tqdm(test_loader, position=0, leave=True)):
+            img = img.float().to(device)
+            mask = mask.float().to(device)
+            print(aug_cushions)
+            y_pred = model(img)
+            loss = criterion(y_pred, mask)
+            dc = dice_coefficient(y_pred, mask)
+  
+            # Compute cell detection percentage for each image in the batch
+            for i in range(len(image_path)):
+                test_all_cell_perc = list()  
+                single_image_path = image_path[i]  # Extract individual file path
+                single_mask = y_pred[i]  # Extract corresponding mask
+  
+                cell_perc = compute_detected_cell_percentage(mask=single_mask, image_path=single_image_path, aug_cushions=(80,80), perc_threshold=0.7)
+                test_all_cell_perc.append(cell_perc)  
+            
+            test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
+                    
+            test_running_loss += loss.item()
+            test_running_dc += dc.item()
+            test_running_cell_perc += test_avg_cell_perc.item()
+  
+  
+        test_loss = test_running_loss / (idx + 1)
+        test_dc = test_running_dc / (idx + 1)
+        test_cell_perc = test_running_cell_perc / (idx + 1)
+  
+    print("-" * 30)
+    print(f"test EPOCH {epoch + 1}: {test_loss:.4f}")
+    print(f"test DICE EPOCH {epoch + 1}: {test_dc:.4f}")
+    print(f"test % Cover {epoch + 1}: {test_cell_perc:.4f}")
+    print("-" * 30)
+    
+        # creating polar structure 
+    test_export_df = pl.DataFrame({
+        "img_source": model_dir,
+        "aug_type": aug_type,
+        "color_transform": rgb_grey_conv,
+        "month_train": month_train, 
+        "day_train": day_train, 
+        "year_train": year_train,
+        "train_loss": train_losses,
+        "test_loss": test_loss,
+        "train_dc": test_dc,
+        "test_dc": test_cell_perc,
+        "test_cell_perc": test_cell_percs,
+    })
+    # save the polars df as a csv
+    test_export_df.write_csv(spec_output_path)
+    
+
+
+  
+  

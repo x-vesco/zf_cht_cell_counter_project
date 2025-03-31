@@ -93,15 +93,32 @@ def png_train_test_part(root_dir, new_dir):
           hspc_annot_names.append(root_name)
       else:
           hspc_no_annot_names.append(root_name)
-  
-  ## 70% clean goes to train_data 
-  train_roots_w_hspcs = random.sample(hspc_annot_names, k = round(len(hspc_annot_names)*.7))
-  ## 30% goes to test_data 
-  test_roots_w_hspcs = list(set(hspc_annot_names) - set(train_roots_w_hspcs))
-  
-  ## adding in all no hspcs annotation to training data
-  train_roots_all = train_roots_w_hspcs + hspc_no_annot_names
 
+  # getting length of each groups 
+  len_hspcs_annot = len(hspc_annot_names)
+  len_no_hspcs_annot = len(hspc_no_annot_names)
+  
+  # Shuffle for randomness
+  random.shuffle(hspc_annot_names)
+  random.shuffle(hspc_no_annot_names)
+
+  ## target legnths 
+  total_count = len(root_names)
+  test_target = round(0.2 * total_count)  # 20% of total data
+  
+  if len_hspcs_annot <= test_target:
+    test_roots_hspcs = hspc_annot_names
+    test_roots_no_hspcs = random.sample(hspc_no_annot_names, k = round(test_target-len(test_roots_hspcs)))
+    test_roots_all = test_roots_hspcs + test_roots_no_hspcs
+  else:
+    test_roots_hspcs = random.sample(hspc_annot_names, k = test_target)
+    test_roots_all = test_roots_hspcs
+    
+  ## if not test sample, will be used as training image
+  train_roots_all = list(set(root_names) - set(test_roots_all))
+  
+  print(f"There are {len(test_roots_all)} test images with {len(test_roots_hspcs)} HSPC annotations")
+  
   ## creating train and test directories
   train_dir = os.path.join(new_dir,"train")
   test_dir = os.path.join(new_dir,"test")
@@ -145,5 +162,5 @@ def png_train_test_part(root_dir, new_dir):
               
   ## creating train and test subdirectories with png images + masks 
   convert_png_file_path_change(train_roots_all, root_dir, train_dir)
-  convert_png_file_path_change(test_roots_w_hspcs, root_dir, test_dir)
+  convert_png_file_path_change(test_roots_all, root_dir, test_dir)
   
