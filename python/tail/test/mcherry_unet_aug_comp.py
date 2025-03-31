@@ -43,7 +43,7 @@ model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI
 # new image directory with pngs and /train /test
 new_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/train_test_split_test')
 
-## creating pngs for .json where black=bg 1(255,255,255)=ROT(CHT region)
+## creating pngs for .json where black=bg 1(255,255,255)=ROI (CHT region)
 prp.gen_all_labelme(root_dir)
 
 ## creating new train and test directories w/ split
