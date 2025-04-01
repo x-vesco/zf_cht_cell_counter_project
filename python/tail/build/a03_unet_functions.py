@@ -66,15 +66,19 @@ class UpSample(nn.Module):
         return self.conv(x)
     
 class UNet(nn.Module):
-    def __init__(self, in_channels, num_classes, rgb_grey_conv = True):
+    def __init__(self, in_channels, num_classes, rgb_to_grey: str):
         super().__init__()
         
-        # rgb to greyscale conversion
-        self.rgb_grey_conv = rgb_grey_conv
-        if rgb_grey_conv == True:
-          self.rgb_to_grey = nn.Conv2d(in_channels, 1, kernel_size=1) 
-          in_channels = 1 ## has to equal 1 
-        
+        self.rgb_to_grey = rgb_to_grey
+        # Handle the two grayscale modes:
+        if self.rgb_to_grey == 'learn_grey':
+            # Learned grayscale
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            in_channels = 1  # after conversion, the network sees only 1 channel
+        elif self.rgb_to_grey == 'std_grey_conv':
+            # No learnable layer, but we will do a fixed grayscale in forward()
+            in_channels = 1
+            
         self.down_convolution_1 = DownSample(in_channels, 64)
         self.down_convolution_2 = DownSample(64, 128)
         self.down_convolution_3 = DownSample(128, 256)
@@ -90,8 +94,13 @@ class UNet(nn.Module):
         self.out = nn.Conv2d(in_channels=64, out_channels=num_classes, kernel_size=1)
 
     def forward(self, x):
-        if self.rgb_grey_conv: ## convert to greyscale
-          x = self.rgb_to_grey(x)
+
+        # If we have learned grayscale, pass through the learnable conv
+        if self.rgb_to_grey == 'learn_grey':
+            x = self.conv_rgb_fluid(x)
+        # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
+        elif self.rgb_to_grey == 'std_grey_conv':
+           x = F.rgb_to_grayscale(x,num_output_channels= int(1))
           
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
@@ -179,7 +188,7 @@ def train_unet(root_dir,
                model_path,
                output_path,
                aug_type,
-               rgb_grey_conv = False, 
+               rgb_to_grey = 'rgb', 
                train_aug_multiply = 5, 
                batch_size = 16,
                learning_rate = 3e-4,
@@ -194,8 +203,10 @@ def train_unet(root_dir,
     model_path (str): directory for state directory of UNet models
     output_path (str): directory for metrics' csvs
     aug_type (str): type of augmentation approach in Class of create_dataset_transformations.py
-    rgb_grey_conv (bool): 1x1 convolution network trained for greyscale conversion
-          **True = greyscale conversion (1 channel)
+    rgb_grey_conv (str): fixed grayscale weighting (e.g., 0.299 R + 0.587 G + 0.114 B)
+      "learn_grey" = 1x1 convolution network trained for greyscale conversion
+      "std_grey_conv" = fixed grayscale weighting (e.g., 0.299 R + 0.587 G + 0.114 B)
+      "rgb" = keep rgb 3 channels
         ---T!!!THINK THIS ONLY WORKS IF WE ARE WORKING WITH MULTIPLE CHANNELS
         ---!!!!NEED TO TEST THIS
     train_aug_multiply(int): # of augmentations per given training image
@@ -217,10 +228,12 @@ def train_unet(root_dir,
       save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
       save_pth = (f"{save_name}_ckpt.pth")
       save_csv = (f"{save_name}_met.csv")
+      num_channels = 1
     else:
       save_name = (f"grey_{aug_type}_{date_mm_dd_yyyy}")
       save_pth = (f"{save_name}_ckpt.pth")
       save_csv = (f"{save_name}_met.csv")
+      num_channels = 3
 
     # init dataset for training
     train_dataset = TailDataset(
@@ -245,9 +258,10 @@ def train_unet(root_dir,
 
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
+  
 
     # using Adam optomizer 
-    model = UNet(in_channels=3, num_classes=1, rgb_grey_conv=rgb_grey_conv).to(device)
+    model = UNet(in_channels=num_channels, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
     criterion = nn.BCEWithLogitsLoss()
 
