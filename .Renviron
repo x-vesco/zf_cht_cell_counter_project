@@ -1,1 +1,3 @@
 RETICULATE_PYTHON="/workspace/python/anaconda3/envs/tail_label/bin/python"
+
+GITHUB_PAT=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
