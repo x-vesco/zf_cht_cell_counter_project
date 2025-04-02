@@ -62,7 +62,7 @@ class TailDataset(Dataset):
             aug_type (str): Type of augmentations: 3 options:
                 original(default): .20 chance of vertical and horizontal flip, no normalization
                 just_rotation: random -30 - 30 degree rotation of training data, no normalization
-                rotation_normalize: random -30 - 30 degree rotation of training data, normalization 
+                normalize_rotation: random -30 - 30 degree rotation of training data, normalization 
                                     of local min + max of training and test image flouresence 
 
             dataset_type (str): Type of dataset, either "train" or "test".

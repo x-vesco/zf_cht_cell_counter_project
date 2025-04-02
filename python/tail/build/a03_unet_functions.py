@@ -500,9 +500,13 @@ def test_unet(
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
+    ## root name 
+    root_samples_name = os.path.basename(root_dir)
+    
+    
     # expanding output path
     spec_output_path = os.path.expanduser(output_path) 
-    csv_save_name = (f"{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
+    csv_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
     spec_output_csv = os.path.join(spec_output_path,csv_save_name)
     
     # Create the test dataset / loader
@@ -524,18 +528,24 @@ def test_unet(
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
+    ## setting up what model is first
     model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    model.load_state_dict(torch.load(model_path))
 
+    ## loading in state dict -- this rn will be epoch 20
+    model.load_state_dict(torch.load(model_path))
+    
+    # i do not know if i need optomizer 
+    criterion = nn.BCEWithLogitsLoss()
+    
     model.eval()
+    
     test_running_loss = 0
     test_running_dc = 0
     test_running_cell_perc = 0
     with torch.no_grad():
-        for idx, (img, mask, image_path, aug_cushions) in enumerate(tqdm(test_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding) in enumerate(tqdm(test_loader, position=0, leave=True)):
             img = img.float().to(device)
             mask = mask.float().to(device)
-            print(aug_cushions)
             y_pred = model(img)
             loss = criterion(y_pred, mask)
             dc = dice_coefficient(y_pred, mask)
@@ -546,41 +556,43 @@ def test_unet(
             rights = padding[2]
             bottoms = padding[3]
             
-            test_all_cell_perc = []
-            for i in range(img.shape[0]):  # i in [0..batch_size-1]
-                single_left = int(lefts[i].item())
-                single_top = int(tops[i].item())
-                single_right = int(rights[i].item())
-                single_bottom = int(bottoms[i].item())
-        
-                #  have one sample's in the form of integers:
-                single_padding = (single_left, single_top, single_right, single_bottom)
-    
-                # pass  to 'compute_detected_cell_percentage'
-                cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                             image_path=image_path[i],
-                                                             padding=single_padding,
-                                                             perc_threshold=0.7)
-                if cell_perc is None:
-                  # skip
-                  continue
-                test_all_cell_perc.append(cell_perc)  
-            
-            test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
+            # test_all_cell_perc = []
+            # for i in range(img.shape[0]):  # i in [0..batch_size-1]
+            #     single_left = int(lefts[i].item())
+            #     single_top = int(tops[i].item())
+            #     single_right = int(rights[i].item())
+            #     single_bottom = int(bottoms[i].item())
+            # 
+            #     #  have one sample's in the form of integers:
+            #     single_padding = (single_left, single_top, single_right, single_bottom)
+            # 
+            #     # pass  to 'compute_detected_cell_percentage'
+            #     cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+            #                                                  image_path=image_path[i],
+            #                                                  padding=single_padding,
+            #                                                  perc_threshold=0.7)
+            #     if cell_perc is None:
+            #       # skip
+            #       continue
+            #     test_all_cell_perc.append(cell_perc)  
+            # if len(test_all_cell_perc) > 1:
+            # test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
            
             test_running_loss += loss.item()
             test_running_dc += dc.item()
-            test_running_cell_perc += test_avg_cell_perc.item()
-  
+            # if type(test_avg_cell_perc) == float: 
+            #   test_running_cell_perc += test_avg_cell_perc.item()
+
   
         test_loss = test_running_loss / (idx + 1)
         test_dc = test_running_dc / (idx + 1)
-        test_cell_perc = test_running_cell_perc / (idx + 1)
+        # if len(test_running_cell_perc) > 1:
+        #   test_cell_perc = test_running_cell_perc / (idx + 1)
   
     print("-" * 30)
-    print(f"test EPOCH {epoch + 1}: {test_loss:.4f}")
-    print(f"test DICE EPOCH {epoch + 1}: {test_dc:.4f}")
-    print(f"test % Cover {epoch + 1}: {test_cell_perc:.4f}")
+    print(f"test loss: {test_loss:.4f}")
+    print(f"test DICE: {test_dc:.4f}")
+    # print(f"test % Cover: {test_cell_perc:.4f}")
     print("-" * 30)
     
         # creating polar structure 
@@ -591,11 +603,8 @@ def test_unet(
         "month_train": month_train, 
         "day_train": day_train, 
         "year_train": year_train,
-        "train_loss": train_losses,
         "test_loss": test_loss,
-        "train_dc": test_dc,
-        "test_dc": test_cell_perc,
-        "test_cell_perc": test_cell_percs,
+        "test_dc": test_dc,
     })
     # save the polars df as a csv
     test_export_df.write_csv(spec_output_csv)

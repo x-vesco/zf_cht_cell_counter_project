@@ -65,7 +65,7 @@ def gen_all_labelme(root_dir):
                 pass
               
 ###---------------------------TRAIN AND TEST PARTITION-----------------------###
-def png_train_test_part(root_dir, new_dir):
+def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
   """
   Creates a train and test directory with PNG images for custom dataset, with only
   those with seg_npy files added to test directory
@@ -74,6 +74,7 @@ def png_train_test_part(root_dir, new_dir):
   Arguements:
   root_dir (str): Dir where original images are located
   new_dir (str): Dir where new image pairs under /train and /test will be located
+  perc_test (float): the percentage of the data that should be test data 
   """
   # Collect unique root names
   all_files = os.listdir(root_dir)
@@ -104,7 +105,7 @@ def png_train_test_part(root_dir, new_dir):
 
   ## target legnths 
   total_count = len(root_names)
-  test_target = round(0.2 * total_count)  # 20% of total data
+  test_target = round(perc_test * total_count)  # 20% of total data
   
   if len_hspcs_annot <= test_target:
     test_roots_hspcs = hspc_annot_names
