@@ -75,7 +75,7 @@ class UNet(nn.Module):
             # Learned grayscale
             self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
             in_channels = 1  # after conversion, the network sees only 1 channel
-        elif self.rgb_to_grey == 'std_grey_conv':
+        elif self.rgb_to_grey == 'stdgreyconv':
             # No learnable layer, but we will do a fixed grayscale in forward()
             in_channels = 1
             
@@ -99,8 +99,8 @@ class UNet(nn.Module):
         if self.rgb_to_grey == 'learn_grey':
             x = self.conv_rgb_fluid(x)
         # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
-        elif self.rgb_to_grey == 'std_grey_conv':
-           x = F.rgb_to_grayscale(x,num_output_channels= int(1))
+        elif self.rgb_to_grey == 'stdgreyconv':
+           x = transforms.functional.rgb_to_grayscale(x,num_output_channels= int(1))
           
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
@@ -203,9 +203,9 @@ def train_unet(root_dir,
     model_path (str): directory for state directory of UNet models
     output_path (str): directory for metrics' csvs
     aug_type (str): type of augmentation approach in Class of create_dataset_transformations.py
-    rgb_grey_conv (str): fixed grayscale weighting (e.g., 0.299 R + 0.587 G + 0.114 B)
+    rgb_to_grey (str): fixed grayscale weighting (e.g., 0.299 R + 0.587 G + 0.114 B)
       "learn_grey" = 1x1 convolution network trained for greyscale conversion
-      "std_grey_conv" = fixed grayscale weighting (e.g., 0.299 R + 0.587 G + 0.114 B)
+      "stdgreyconv" = fixed grayscale weighting (e.g., 0.299 R + 0.587 G + 0.114 B)
       "rgb" = keep rgb 3 channels
         ---T!!!THINK THIS ONLY WORKS IF WE ARE WORKING WITH MULTIPLE CHANNELS
         ---!!!!NEED TO TEST THIS
@@ -224,16 +224,10 @@ def train_unet(root_dir,
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
-    if rgb_grey_conv == True:
-      save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
-      save_pth = (f"{save_name}_ckpt.pth")
-      save_csv = (f"{save_name}_met.csv")
-      num_channels = 1
-    else:
-      save_name = (f"grey_{aug_type}_{date_mm_dd_yyyy}")
-      save_pth = (f"{save_name}_ckpt.pth")
-      save_csv = (f"{save_name}_met.csv")
-      num_channels = 3
+    save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}")
+    save_pth = (f"{save_name}_ckpt.pth")
+    save_csv = (f"{save_name}_met.csv")
+
 
     # init dataset for training
     train_dataset = TailDataset(
@@ -261,7 +255,7 @@ def train_unet(root_dir,
   
 
     # using Adam optomizer 
-    model = UNet(in_channels=num_channels, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
     criterion = nn.BCEWithLogitsLoss()
 
@@ -416,9 +410,10 @@ def train_unet(root_dir,
     })
 
 
-    if train_cell_percs :  # only add these columns if they exist
-        df_loss_dc_export["train_cell_perc"] = train_cell_percs
-
+    if train_cell_percs:  # only add these columns if they exist
+      df_loss_dc_export = df_loss_dc_export.with_columns(
+          pl.Series("train_cell_perc", train_cell_percs)
+      )
   
     ## unique_model_path
     model_path = os.path.join(output_path,save_pth)
@@ -489,8 +484,8 @@ def test_unet(
     input:
     model_dir (str): directory for state directory of UNet models
     model_name (str): name of model in directory 
+    root_dir (str): file locations for images -- should have train + test folders inside
     output_path (str): path for csv of metrics on test images
-    root_dir(str): file locations for images -- should have train + test folders inside
     batch_size (int): number of images/masks per batch
     perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
     
@@ -500,17 +495,15 @@ def test_unet(
     
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
     model_name_list = model_name.split('_')
-    rgb_status, aug_type, month_train, day_train, year_train, end_path = model_name_list
+    rgb_to_grey, aug_type, month_train, day_train, year_train, end_path = model_name_list
+    
+    ## saving date of testing
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
     # expanding output path
-    spec_output_path = path.expanduser(output_path) 
-    
-    if rgb_status == "rgb":
-      rgb_grey_conv = False
-    elif rgb_status == "grey":
-      rgb_grey_conv = True
-    else: 
-      print("rgb_grey_conv status not specified in model's file path")
+    spec_output_path = os.path.expanduser(output_path) 
+    csv_save_name = (f"{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
+    spec_output_csv = os.path.join(spec_output_path,csv_save_name)
     
     # Create the test dataset / loader
     test_dataset = TailDataset(
@@ -525,10 +518,13 @@ def test_unet(
         batch_size=batch_size,
         shuffle=False)
   
-    model_dir = path.expanduser(model_dir)
+    model_dir = os.path.expanduser(model_dir)
     model_path = os.path.join(model_dir, model_name)
   
-    model = UNet(in_channels=3, num_classes=1, rgb_grey_conv=rgb_grey_conv).to(device)
+    # device should be cuda 
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     model.load_state_dict(torch.load(model_path))
 
     model.eval()
@@ -591,7 +587,7 @@ def test_unet(
     test_export_df = pl.DataFrame({
         "img_source": model_dir,
         "aug_type": aug_type,
-        "color_transform": rgb_grey_conv,
+        "color_transform": rgb_to_grey,
         "month_train": month_train, 
         "day_train": day_train, 
         "year_train": year_train,
@@ -602,7 +598,7 @@ def test_unet(
         "test_cell_perc": test_cell_percs,
     })
     # save the polars df as a csv
-    test_export_df.write_csv(spec_output_path)
+    test_export_df.write_csv(spec_output_csv)
     
 
 
