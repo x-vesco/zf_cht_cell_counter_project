@@ -47,17 +47,17 @@ new_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_M
 prp.gen_all_labelme(root_dir)
 
 ## creating new train and test directories w/ split
-prp.png_train_test_part(root_dir, new_dir)
+prp.png_train_test_part(root_dir, new_dir, perc_test = 0.2)
 
-# unf.train_unet(new_dir,
-#                model_dir,
-#                output_path,
-#                aug_type = "original",
-#                rgb_to_grey = 'stdgreyconv',
-#                train_aug_multiply = 5, 
-#                batch_size = 16,
-#                learning_rate = 3e-4,
-#                epochs = 20)
+unf.train_unet(new_dir,
+               model_dir,
+               output_path,
+               aug_type = "original",
+               rgb_to_grey = 'stdgreyconv',
+               train_aug_multiply = 5,
+               batch_size = 16,
+               learning_rate = 3e-4,
+               epochs = 20)
 
 unf.train_unet(new_dir,
                model_dir,

@@ -86,14 +86,22 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
       for f in all_files
       if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
   ))
-  hspc_annot_names = list() 
-  hspc_no_annot_names = list()
+  hspc_annot_names = []
+  hspc_no_annot_names = []
   
+  checked_root_names = []
   for root_name in root_names:
-      if os.path.exists(os.path.join(root_dir,root_name+'_seg.npy')): 
-          hspc_annot_names.append(root_name)
-      else:
-          hspc_no_annot_names.append(root_name)
+      fp_check = os.path.join(root_dir,root_name+'.tif')
+      image_dim_check = Image.open(fp_check)
+      check_w, check_h = image_dim_check.size
+      if check_h <= 2048 and check_w <= 2048:
+          checked_root_names.append(root_name)
+
+  for checked_name in checked_root_names:
+    if os.path.exists(os.path.join(root_dir,checked_name+'_seg.npy')): 
+        hspc_annot_names.append(checked_name)
+    else:
+        hspc_no_annot_names.append(checked_name)
 
   # getting length of each groups 
   len_hspcs_annot = len(hspc_annot_names)
@@ -104,7 +112,7 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
   random.shuffle(hspc_no_annot_names)
 
   ## target legnths 
-  total_count = len(root_names)
+  total_count = len(checked_root_names)
   test_target = round(perc_test * total_count)  # 20% of total data
   
   if len_hspcs_annot <= test_target:
@@ -116,7 +124,7 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
     test_roots_all = test_roots_hspcs
     
   ## if not test sample, will be used as training image
-  train_roots_all = list(set(root_names) - set(test_roots_all))
+  train_roots_all = list(set(checked_root_names) - set(test_roots_all))
   
   print(f"There are {len(test_roots_all)} test images with {len(test_roots_hspcs)} HSPC annotations")
   

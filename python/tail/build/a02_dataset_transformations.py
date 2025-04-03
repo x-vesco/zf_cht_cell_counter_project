@@ -1,12 +1,16 @@
 ## Purpose: loading a DataSet and creating transformations for training data
 import torch
 import torchvision.transforms.functional as TF
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 import numpy as np
 from PIL import Image
 import random
 import os
 import math
+import cv2
+import matplotlib.pyplot as plt
+
 
 ## normalizing flouresence data to low = 0.01 high = 99.99
 def normalize9999(Y, lower=0.01, upper=99.99, downsample=False):
@@ -167,15 +171,27 @@ class TailDataset(Dataset):
         
         ## running function to find correct padding -- see above
         padding = tuple(self.correcting_dimensions(image_patch, type_data = "train"))
-
+        
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
         
 
         ## adds necessary # of pixals -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
-        mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  
-    
+        mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
+
+
+        if self.limiting_dim_16 >= 1024:
+            target_size = math.ceil(self.limiting_dim_16 / 32) * 16
+            image_patch = image_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
+            mask_patch = mask_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
+            image_patch = F.interpolate(image_patch, size = target_size)
+            mask_patch = F.interpolate(mask_patch, size = target_size)
+            image_patch = image_patch.squeeze(0)
+            mask_patch = mask_patch.squeeze(0)
+            print(f"New interpolated dimensions for masks are {TF.get_dimensions(image_patch)}")
+          
+        
         if aug_type == "just_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
@@ -230,12 +246,21 @@ class TailDataset(Dataset):
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
 
-
         ## adds even # of pixels  on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
         
+        if self.limiting_dim_16 >= 1024:
+            target_size = math.ceil(self.limiting_dim_16 / 32) * 16
+            image_patch = image_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
+            mask_patch = mask_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
+            image_patch = F.interpolate(image_patch, size = target_size)
+            mask_patch = F.interpolate(mask_patch, size = target_size)
+            image_patch = image_patch.squeeze(0)
+            mask_patch = mask_patch.squeeze(0)
+            print(f"New interpolated dimensions for masks are {TF.get_dimensions(image_patch)}")
+
         if aug_type == "normalize_rotation":
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
