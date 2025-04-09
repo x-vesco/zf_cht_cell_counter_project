@@ -219,14 +219,20 @@ def train_unet(root_dir,
     *** also outputs two plots 1. dice over epcohs, 2. loss over epochs
     """
     
+    ## loading in pandas for csv of hspcs counts
+    hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
     
     # getting date to save in output names 
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
+    ## basename of root_dir 
+    root_base = os.path.basename(root_dir)
+    
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
-    save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}")
+    save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}")
     save_pth = (f"{save_name}_ckpt.pth")
-    save_csv = (f"{save_name}_met.csv")
+    metric_csv = (f"{save_name}_met.csv")
+    hspcs_csv = (f"{save_name}_hspcs_dice.csv")
 
 
     # init dataset for training
@@ -268,6 +274,7 @@ def train_unet(root_dir,
     test_losses = []
     test_dcs = []
     test_cell_percs = []
+    hspcs_counts_df_list = []
 
     for epoch in tqdm(range(epochs)):
         model.train()
@@ -294,7 +301,30 @@ def train_unet(root_dir,
                 bottoms = padding[3]
           
                 train_all_cell_perc = []
+                
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
+        
+                    # computing single image dice -- connecting to csv of counts
+                    single_dice = dice_coefficient(y_pred[i], mask[i])
+                    single_image_path = os.path.basename(image_path[i])
+                    # check if the current image exists in the DataFrame's "real_path" column
+                    df_check = hspcs_count_df.with_columns(
+                        pl.col("real_path").is_in([single_image_path]).alias("contains")
+                    )
+                    
+                    if df_check.select(pl.col("contains").any()).item():
+                      hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
+                      hspcs_comb = hspcs_row.with_columns([
+                            pl.lit(single_dice).alias("single_dice"),
+                            pl.lit(epoch).alias("epoch"),
+                            pl.lit(idx).alias("batch_idx"),
+                            pl.lit(i).alias("term_idx"),
+                            pl.lit("train").alias("train_test_type")
+                      ])
+                      hspcs_counts_df_list.append(hspcs_comb)
+                    else:
+                        print("No HSPCs annotation")
+
                     single_left = int(lefts[i].item())
                     single_top = int(tops[i].item())
                     single_right = int(rights[i].item())
@@ -351,8 +381,31 @@ def train_unet(root_dir,
                 rights = padding[2]
                 bottoms = padding[3]
                 
+                
                 test_all_cell_perc = []
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
+                  
+                    # computing single image dice -- connecting to csv of counts
+                    single_dice = dice_coefficient(y_pred[i], mask[i])
+                    single_image_path = os.path.basename(image_path[i])
+                    # check if the current image exists in the DataFrame's "real_path" column
+                    df_check = hspcs_count_df.with_columns(
+                        pl.col("real_path").is_in([single_image_path]).alias("contains")
+                    )
+                    
+                    if df_check.select(pl.col("contains").any()).item():
+                      hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
+                      hspcs_comb = hspcs_row.with_columns([
+                            pl.lit(single_dice).alias("single_dice"),
+                            pl.lit(epoch).alias("epoch"),
+                            pl.lit(idx).alias("batch_idx"),
+                            pl.lit(i).alias("term_idx"),
+                            pl.lit("test").alias("train_test_type")
+                      ])
+                      hspcs_counts_df_list.append(hspcs_comb)
+                    else:
+                        print("No HSPCs annotation")
+                    
                     single_left = int(lefts[i].item())
                     single_top = int(tops[i].item())
                     single_right = int(rights[i].item())
@@ -422,10 +475,15 @@ def train_unet(root_dir,
     torch.save(model.state_dict(), model_path)
     
     ## unique output path for csv 
-    csv_output_path = os.path.join(output_path,save_csv)
+    metric_output_path = os.path.join(output_path,metric_csv)
+    hspcs_count_output_path = os.path.join(output_path,hspcs_csv)
     
     # save the polars df as a csv
-    df_loss_dc_export.write_csv(csv_output_path)
+    df_loss_dc_export.write_csv(metric_output_path)
+    
+    ## concentrate and then save hspcs count as csv
+    hspcs_counts_df = pl.concat(hspcs_counts_df_list, how = "vertical")
+    hspcs_counts_df.write_csv(hspcs_count_output_path)
 
     plt.figure(figsize=(12, 5))
     plt.subplot(1, 2, 1)

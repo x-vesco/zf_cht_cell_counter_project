@@ -1241,7 +1241,7 @@ R_version	name	version	date_time	hash	binary_location	status
 4.4.0	ivprobit	1.1	2024-05-06T13:19:11Z	467f262fbd046bf5ab50802d45fbdf7e	/workspace/rst/cache_R-4.4.0/library/ivprobit/1.1/467f262fbd046bf5ab50802d45fbdf7e/ivprobit	available
 4.4.0	ivreg	0.6.4	2024-10-29T19:01:53Z	13ba0f1186d26dce50254ace788b40f9	/workspace/rst/cache_R-4.4.0/library/ivreg/0.6-4/13ba0f1186d26dce50254ace788b40f9/ivreg	available
 4.4.0	janeaustenr	1.0.0	2024-05-05T21:52:49Z	c7318ae7b0459c632fe9cb220d5e415b	/workspace/rst/cache_R-4.4.0/library/janeaustenr/1.0.0/c7318ae7b0459c632fe9cb220d5e415b/janeaustenr	available
-4.4.0	janitor	2.2.0	2024-05-05T21:46:50Z	11a1e237b7a9efd33d9beff51d64ad20	/workspace/rst/cache_R-4.4.0/library/janitor/2.2.0/11a1e237b7a9efd33d9beff51d64ad20/janitor	available
+4.4.0	janitor	2.2.0	2024-05-05T21:46:50Z	11a1e237b7a9efd33d9beff51d64ad20	/workspace/rst/cache_R-4.4.0/library/janitor/2.2.0/11a1e237b7a9efd33d9beff51d64ad20/janitor	active
 4.4.0	job	0.3.1	2024-08-19T05:22:44Z	d6b10dc0fce1f5ebe84696ddb708be76	/workspace/rst/cache_R-4.4.0/library/job/0.3.1/d6b10dc0fce1f5ebe84696ddb708be76/job	available
 4.4.0	joineRML	0.4.6	2024-05-19T05:07:38Z	a145cbe708302ae0b7a7f82bfb7b56d2	/workspace/rst/cache_R-4.4.0/library/joineRML/0.4.6/a145cbe708302ae0b7a7f82bfb7b56d2/joineRML	available
 4.4.0	jomo	2.7.6	2024-05-05T21:43:03Z	2f480233ce89b075c7d1993011de2867	/workspace/rst/cache_R-4.4.0/library/jomo/2.7-6/2f480233ce89b075c7d1993011de2867/jomo	available
