@@ -13,7 +13,7 @@ from skimage.transform import rotate
 from skimage.io import imread
 
 
-def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040):
+def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_img = False):
   """
   image_path (str): image that will be rotated and cropped for cht segmentation
   mask_path (str): mask used to find cht and cropping
@@ -77,8 +77,6 @@ def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040):
     
     ## getting height and width for new image
     height_img, width_img, chan_img = img_np_rot.shape
-    
-    ## 
 
 
     # label connected components in the binary image
@@ -124,26 +122,36 @@ def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040):
     else:
       pad_maxc = 0
     
+    ## creating bounding box crop images and masks
     crop_img = img_np_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
     crop_mask = mask_image_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
     
+    ##pad_width=((2, 1), (3, 2)) specifies padding:
+    ##2 rows at the top, 1 at the bottom.
+    ##3 columns on the left, 2 on the right.
+    ## adding on padding if do not fit desired dimensions 
+    crop_mask = np.pad(crop_mask, ((pad_maxr, pad_minr), (pad_minc, pad_maxc)), mode = 'constant')
+    
+    
     print(f"BOX is going to be {bb_minr}, {bb_maxr}, {bb_minc}, {bb_maxc}")
     
-    ## printing out max size to see what greatest dim needs to be 
-    gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
-    gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
-    bx = (minc, maxc, maxc, minc, minc)
-    by = (minr, minr, maxr, maxr, minr)
     diff_column_cht = maxc-minc
     print(f"The diff col is {diff_column_cht}")
+    
+    if print_img == True:
+      ## printing out max size to see what greatest dim needs to be 
+      gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
+      gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
+      bx = (minc, maxc, maxc, minc, minc)
+      by = (minr, minr, maxr, maxr, minr)
 
-    ## print if want to see masks and corresponding images
-    fig, ax = plt.subplots()
-    ax.plot(bx, by, '-b', linewidth=2.5)
-    ax.plot(gx, gy, '-g', linewidth=2.5)
-    ax.imshow(img_np_rot)
-    plt.show()
-    plt.close()
+      ## print if want to see masks and corresponding images
+      fig, ax = plt.subplots()
+      ax.plot(bx, by, '-b', linewidth=2.5)
+      ax.plot(gx, gy, '-g', linewidth=2.5)
+      ax.imshow(img_np_rot)
+      plt.show()
+      plt.close()
   
 root_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_all_label_images'
 
@@ -165,7 +173,7 @@ for root_name in root_names:
     # Check if both files exist
     if os.path.exists(img_path) and os.path.exists(mask_path):
         # Only run the function if both the image and mask exist
-        image_proc_for_cht_seg(img_path, mask_path, cht_final_dim = 1200)
+        image_proc_for_cht_seg(img_path, mask_path, cht_final_dim = 1200, print_img)
     else:
         # Inform the user about which file is missing
         if not os.path.exists(img_path):
