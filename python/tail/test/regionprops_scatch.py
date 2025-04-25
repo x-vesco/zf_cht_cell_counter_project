@@ -144,6 +144,20 @@ def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_im
       gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
       bx = (minc, maxc, maxc, minc, minc)
       by = (minr, minr, maxr, maxr, minr)
+      
+      ## print if want to see masks and corresponding images
+      fig, ax = plt.subplots()
+      ax.imshow(img_np)
+      plt.show()
+      plt.close()
+      
+      ## print if want to see masks and corresponding images
+      fig, ax = plt.subplots()
+      ax.plot(x_fish, y_fish, '-r+')
+      ax.plot(x_mask, y_mask, 'bo')
+      ax.imshow(bw, cmap = "gray")
+      plt.show()
+      plt.close()
 
       ## print if want to see masks and corresponding images
       fig, ax = plt.subplots()
@@ -153,7 +167,7 @@ def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_im
       plt.show()
       plt.close()
   
-root_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_all_label_images'
+root_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root'
 
 all_files = os.listdir(root_dir)
 root_names = list(set(
@@ -173,7 +187,7 @@ for root_name in root_names:
     # Check if both files exist
     if os.path.exists(img_path) and os.path.exists(mask_path):
         # Only run the function if both the image and mask exist
-        image_proc_for_cht_seg(img_path, mask_path, cht_final_dim = 1200, print_img)
+        image_proc_for_cht_seg(img_path, mask_path, cht_final_dim = 1200, print_img = True)
     else:
         # Inform the user about which file is missing
         if not os.path.exists(img_path):

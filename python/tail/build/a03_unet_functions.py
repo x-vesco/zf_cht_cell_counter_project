@@ -76,7 +76,7 @@ class UNet(nn.Module):
             self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
             in_channels = 1  # after conversion, the network sees only 1 channel
         elif self.rgb_to_grey == 'stdgreyconv':
-            # No learnable layer, but we will do a fixed grayscale in forward()
+            # no learnable layer, but we will do a fixed grayscale in forward()
             in_channels = 1
             
         self.down_convolution_1 = DownSample(in_channels, 64)
@@ -130,7 +130,7 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     
     return dice
 
-def compute_detected_cell_percentage(mask, image_path, padding, perc_threshold = 0.7):
+def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_threshold = 0.7):
     """
     Computes the % of cells in "_seg.npy" file that meet IoU threshold
     Note: "seg_npy needs to be in same folder as those that created DatSet
@@ -138,12 +138,15 @@ def compute_detected_cell_percentage(mask, image_path, padding, perc_threshold =
         mask: (as loaded by dataloader)
         image_path: (str) path of images -- passed thorugh dataloader
         padding(touple of 4 floats): tuple (left, top, right, bottom) for change in image height
-        perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+        fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
     Returns:
     detect_percentage (float): the % of detected cells at threshold for mask
     """
     def cell_overlap(cell_mask, mask_pred):
-        if cell_mask.shape == mask_pred.shape: 
+        height, width = cell_mask.shape
+        if cell_mask.shape == mask_pred.shape and height < 1024 and width < 1024: 
+            print(cell_mask.shape)
+            print(mask_pred.shape)
             intersection = np.sum(np.logical_and(mask_pred, cell_mask)) ## intersection of binary 1s overlap
             pred_size = np.sum(cell_mask) # number of 1s in cell mask
             return intersection / pred_size if pred_size > 0 else 0 
@@ -170,12 +173,12 @@ def compute_detected_cell_percentage(mask, image_path, padding, perc_threshold =
 
         for i in range(1, max_cell):
             cell_mask = np.array(seg_mask_resize == i, dtype=int) ## binary mask
-            percentage_cell = cell_overlap(cell_mask, pred_mask)
-            if percentage_cell >= perc_threshold:
+            fract_cell = cell_overlap(cell_mask, pred_mask)
+            if fract_cell >= fract_cell_threshold:
                 detected_cells += 1
 
-        detect_percentage = (detected_cells/max_cell)*100 
-        return detect_percentage 
+        fractional_cells = (detected_cells/max_cell)
+        return fractional_cells 
     else:
         print(f"No seg_npy file for{image_path}")
                 
@@ -188,11 +191,13 @@ def train_unet(root_dir,
                model_path,
                output_path,
                aug_type,
-               rgb_to_grey = 'rgb', 
+               rgb_to_grey='rgb', 
                train_aug_multiply = 5, 
                batch_size = 16,
                learning_rate = 3e-4,
-               epochs = 20):
+               epochs = 20,
+               fract_cell_threshold = 0.7,
+               needs_interpol = True):
 
     """
     Function to load in datasets created by Torchvision transformations,
@@ -212,6 +217,8 @@ def train_unet(root_dir,
     train_aug_multiply(int): # of augmentations per given training image
     batch_size = # of training samples in one pass to update weights
     learning_rate = step size of moving towards loss function -- default taken from Carvana ex.
+    epochs (int): # of epochs or training iterations
+    fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
 
     output:
     saved_model(.pth): state dictionary of Pytorch model at diff checkpoints
@@ -233,12 +240,13 @@ def train_unet(root_dir,
     save_pth = (f"{save_name}_ckpt.pth")
     metric_csv = (f"{save_name}_met.csv")
     hspcs_csv = (f"{save_name}_hspcs_dice.csv")
-
+    
+    print(f"aug_type = {aug_type}")
 
     # init dataset for training
     train_dataset = TailDataset(
         root_path=root_dir,
-        aug_type = aug_type,
+        aug_type=aug_type,
         dataset_type="train",
         train_transform=True,  # Use training transformations
         train_aug_multiply=train_aug_multiply   # Multiply dataset size with augmentations
@@ -247,7 +255,7 @@ def train_unet(root_dir,
     # init dataset for testing
     test_dataset = TailDataset(
         root_path=root_dir,
-        aug_type = aug_type,
+        aug_type=aug_type,
         dataset_type="test",
         train_transform=False  # No augmentations for test set
     )
@@ -337,7 +345,7 @@ def train_unet(root_dir,
                     cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
                                                                  image_path=image_path[i],
                                                                  padding=single_padding,
-                                                                 perc_threshold=0.7)
+                                                                 fract_cell_threshold=0.7)
                     if cell_perc is None:
                     # skip
                       continue
@@ -347,8 +355,6 @@ def train_unet(root_dir,
 
             train_running_loss += loss.item()
             train_running_dc += dc.item()
-            if aug_type == "original":
-                train_running_cell_perc += train_avg_cell_perc
 
             loss.backward()
             optimizer.step()
@@ -413,31 +419,41 @@ def train_unet(root_dir,
             
                     #  have one sample's in the form of integers:
                     single_padding = (single_left, single_top, single_right, single_bottom)
-        
-                    # pass  to 'compute_detected_cell_percentage'
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 perc_threshold=0.7)
-                    if cell_perc is None:
-                      # skip
-                      continue
-                    test_all_cell_perc.append(cell_perc)  
+                    
+                    print(f"image_path::: {image_path[i]}")
+                    print(f"single_padding::: {single_padding}")
+                    
+                    if needs_interpol == True:
+                      # pass  to 'compute_detected_cell_percentage'
+                        cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+                                                                     image_path=image_path[i],
+                                                                     padding=single_padding,
+                                                                     fract_cell_threshold=0.7)
+                        if cell_perc is None:
+                          # skip
+                          continue
+                        test_all_cell_perc.append(cell_perc)  
                 
-                test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
+                if needs_interpol == True:
+                    test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
                         
                 test_running_loss += loss.item()
                 test_running_dc += dc.item()
-                test_running_cell_perc += test_avg_cell_perc
+                
+                if needs_interpol == True:
+                    test_running_cell_perc += test_avg_cell_perc
 
     
             test_loss = test_running_loss / (idx + 1)
             test_dc = test_running_dc / (idx + 1)
-            test_cell_perc = test_running_cell_perc / (idx + 1)
+            
+            if needs_interpol == True:
+                test_cell_perc = test_running_cell_perc / (idx + 1)
 
         test_losses.append(test_loss)
         test_dcs.append(test_dc)
-        test_cell_percs.append(test_cell_perc)
+        if needs_interpol == True:
+            test_cell_percs.append(test_cell_perc)
 
         print("-" * 30)
         print(f"Training Loss EPOCH {epoch + 1}: {train_loss:.4f}")
@@ -447,8 +463,9 @@ def train_unet(root_dir,
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
         print(f"Validation DICE EPOCH {epoch + 1}: {test_dc:.4f}")
-        print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
-        print("-" * 30)
+        if needs_interpol == True:
+          print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
+          print("-" * 30)
 
     epochs_list = list(range(1, epochs + 1))
     
@@ -458,14 +475,18 @@ def train_unet(root_dir,
         "train_loss": train_losses,
         "test_loss": test_losses,
         "train_dc": train_dcs,
-        "test_dc": test_dcs,
-        "test_cell_perc": test_cell_percs,
+        "test_dc": test_dcs
     })
 
 
     if train_cell_percs:  # only add these columns if they exist
       df_loss_dc_export = df_loss_dc_export.with_columns(
           pl.Series("train_cell_perc", train_cell_percs)
+      )
+    
+    if test_cell_percs:  # only add these columns if they exist
+      df_loss_dc_export = df_loss_dc_export.with_columns(
+          pl.Series("test_cell_perc", test_cell_perc)
       )
   
     ## unique_model_path

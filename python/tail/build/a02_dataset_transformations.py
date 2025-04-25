@@ -1,6 +1,7 @@
 ## Purpose: loading a DataSet and creating transformations for training data
 import torch
 import torchvision.transforms.functional as TF
+import torchvision.transforms as T
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 import numpy as np
@@ -10,6 +11,7 @@ import os
 import math
 import cv2
 import matplotlib.pyplot as plt
+from torchvision.transforms import InterpolationMode
 
 
 ## normalizing flouresence data to low = 0.01 high = 99.99
@@ -56,7 +58,7 @@ class TailDataset(Dataset):
         
     """
 
-    def __init__(self, root_path, aug_type = "original", dataset_type="train", train_transform=None, train_aug_multiply=5):
+    def __init__(self, root_path, aug_type, dataset_type, train_transform=None, train_aug_multiply=5):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
         https://pytorch.org/tutorials/beginner/basics/data_tutorial.html
@@ -168,28 +170,30 @@ class TailDataset(Dataset):
         """
         Applies specific transformations to paired images/masks during training.
         """
-        
+ 
         ## running function to find correct padding -- see above
         padding = tuple(self.correcting_dimensions(image_patch, type_data = "train"))
         
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
-        
 
         ## adds necessary # of pixals -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
 
-
         if self.limiting_dim_16 >= 1024:
-            target_size = math.ceil(self.limiting_dim_16 / 32) * 16
-            image_patch = image_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
-            mask_patch = mask_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
-            image_patch = F.interpolate(image_patch, size = target_size)
-            mask_patch = F.interpolate(mask_patch, size = target_size)
-            image_patch = image_patch.squeeze(0)
-            mask_patch = mask_patch.squeeze(0)
-            print(f"New interpolated dimensions for masks are {TF.get_dimensions(image_patch)}")
+            # 1) compute the new height/width
+            target = math.ceil(self.limiting_dim_16 / 32) * 16
+            
+            # at top‐level, define your resize transforms:
+            resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
+            resize_mask = T.Resize((target, target), interpolation=InterpolationMode.NEAREST)
+          
+            # if image_patch is already a Tensor (C,H,W) in [0..1]:
+            image_patch = resize_img(image_patch)
+            mask_patch  = resize_mask(mask_patch)
+            print("  image:", image_patch.shape, 
+                  "  mask:", mask_patch.shape)
           
         
         if aug_type == "just_rotation":
@@ -203,6 +207,18 @@ class TailDataset(Dataset):
             image_patch = TF.rotate(image_patch, rot_angle)
             mask_patch = TF.rotate(mask_patch, rot_angle)
             
+            ## apply above rotation function -- taken from cellpose normalize99
+            image_patch_np = image_patch.cpu().numpy()
+            image_patch_np = normalize9999(image_patch_np)
+            image_patch = torch.from_numpy(image_patch_np)
+        elif aug_type == "normalize_original":
+            # chose 1/5 of time as train data should reflect common data structure where there is a certain orientation
+            if random.random() > 0.20:
+                image_patch = TF.hflip(image_patch)
+                mask_patch = TF.hflip(mask_patch)
+            if random.random() > 0.20:
+                image_patch = TF.vflip(image_patch)
+                mask_patch = TF.vflip(mask_patch)
             ## apply above rotation function -- taken from cellpose normalize99
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
@@ -252,16 +268,20 @@ class TailDataset(Dataset):
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
         
         if self.limiting_dim_16 >= 1024:
-            target_size = math.ceil(self.limiting_dim_16 / 32) * 16
-            image_patch = image_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
-            mask_patch = mask_patch.unsqueeze(0)  # Now shape is [1, C, H, W]
-            image_patch = F.interpolate(image_patch, size = target_size)
-            mask_patch = F.interpolate(mask_patch, size = target_size)
-            image_patch = image_patch.squeeze(0)
-            mask_patch = mask_patch.squeeze(0)
-            print(f"New interpolated dimensions for masks are {TF.get_dimensions(image_patch)}")
+            # 1) compute the new height/width
+            target = math.ceil(self.limiting_dim_16 / 32) * 16
+            
+            # at top‐level, define your resize transforms:
+            resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
+            resize_mask = T.Resize((target, target), interpolation=InterpolationMode.NEAREST)
+          
+            # if image_patch is already a Tensor (C,H,W) in [0..1]:
+            image_patch = resize_img(image_patch)
+            mask_patch  = resize_mask(mask_patch)
+            print("  image:", image_patch.shape, 
+                  "  mask:", mask_patch.shape)
 
-        if aug_type == "normalize_rotation":
+        if aug_type in ("normalize_rotation", "normalize_original"):
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
             image_patch = torch.from_numpy(image_patch_np)
@@ -288,8 +308,8 @@ class TailDataset(Dataset):
             image, mask, padding_values = self.my_train_segmentation_transforms(self.aug_type, image, mask)
         elif self.dataset_type == "test":
             image, mask, padding_values = self.my_test_segmentation_transforms(self.aug_type, image, mask)
-        
-        type(img_path)
+
+        print(padding_values)
         return image, mask, img_path, padding_values
 
 

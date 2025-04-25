@@ -38,7 +38,7 @@ def gen_mask_img(root_dir, json_filename):
     mask = np.zeros_like(image, dtype=np.uint8)
     
     # fill the contour with 255
-    cv2.fillPoly(mask, [points], (255, 255, 255))
+    cv2.fillPoly(mask, [points], (256, 256, 256))
     
     json_filename_noex = Path(json_filename).stem
     mask_img_filename = target_dirname + '/' + json_filename_noex + "_mask.png"
@@ -48,8 +48,7 @@ def gen_mask_img(root_dir, json_filename):
 
 def gen_all_labelme(root_dir):
     """
-  Creates png image of .json with mask, where (0,0,0)=bg and (255,255,255)=ROI (white)
-  Returns: .png(np.uint8) in directory BG=(0,0,0) ROI=(256,256,256) 
+  Creates png image of .json with mask, where (0)=bg and (256)=ROI (white)
   Arguements:
   root_dir (str): Dir where original images and corresponding .jsons are located
     """
