@@ -174,6 +174,10 @@ class TailDataset(Dataset):
         ## running function to find correct padding -- see above
         padding = tuple(self.correcting_dimensions(image_patch, type_data = "train"))
         
+        ## finding (HeightxWidth for previous )
+        hw_og_dim = image_patch.size
+        
+        ## converting to tensor
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
 
@@ -241,7 +245,7 @@ class TailDataset(Dataset):
         ## if i go back in change the automatic cell counting paper used these ranges:
             # brightness (0.65, 1.35),  contrast (0.5, 1.5),  saturation factor: (0,2)
 
-        return image_patch, mask_patch, padding
+        return image_patch, mask_patch, padding, hw_og_dim
         
 
     def my_test_segmentation_transforms(self, aug_type, image_patch, mask_patch):
@@ -258,6 +262,10 @@ class TailDataset(Dataset):
 
         ## running function to find correct padding -- see above
         padding = tuple(self.correcting_dimensions(image_patch, type_data = "test"))
+        
+        ## finding (HeightxWidth for previous )
+        hw_og_dim = image_patch.size
+        print(f"Height Width value is {hw_og_dim}")
 
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
@@ -285,7 +293,7 @@ class TailDataset(Dataset):
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
             image_patch = torch.from_numpy(image_patch_np)
-        return image_patch, mask_patch, padding
+        return image_patch, mask_patch, padding, hw_og_dim
 
     def __getitem__(self, idx):
         """
@@ -305,11 +313,11 @@ class TailDataset(Dataset):
 
         # Apply transformations
         if self.dataset_type == "train":
-            image, mask, padding_values = self.my_train_segmentation_transforms(self.aug_type, image, mask)
+            image, mask, padding_values, hw_og_dim = self.my_train_segmentation_transforms(self.aug_type, image, mask)
         elif self.dataset_type == "test":
-            image, mask, padding_values = self.my_test_segmentation_transforms(self.aug_type, image, mask)
+            image, mask, padding_values, hw_og_dim = self.my_test_segmentation_transforms(self.aug_type, image, mask)
 
         print(padding_values)
-        return image, mask, img_path, padding_values
+        return image, mask, img_path, padding_values, hw_og_dim
 
 

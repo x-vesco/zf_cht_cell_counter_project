@@ -12,7 +12,6 @@ from skimage.morphology import area_opening, area_closing, remove_small_objects
 from skimage.transform import rotate
 from skimage.io import imread
 
-
 def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_img = False):
   """
   image_path (str): image that will be rotated and cropped for cht segmentation

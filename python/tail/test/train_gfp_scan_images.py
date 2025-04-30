@@ -57,16 +57,18 @@ prp.gen_all_labelme(chem_screen_root_dir)
 ## prp.png_train_test_part(gfp_root_dir, gfp_new_dir, perc_test = 1.0)
 prp.png_train_test_part(chem_screen_root_dir, chem_screen_new_dir, perc_test = 0.2)
 
-unf.train_unet(chem_screen_new_dir,
-               model_dir,
-               output_path,
-               aug_type='original',
-               rgb_to_grey='rgb',
-               train_aug_multiply = 5,
-               batch_size = 8,
-               learning_rate = 3e-4,
-               epochs = 40,
-               fract_cell_threshold=0.7, 
-               needs_interpol = False)
+# unf.train_unet(chem_screen_new_dir,
+#                model_dir,
+#                output_path,
+#                aug_type='original',
+#                rgb_to_grey='rgb',
+#                train_aug_multiply = 5,
+#                batch_size = 8,
+#                learning_rate = 3e-4,
+#                epochs = 40,
+#                fract_cell_threshold=0.7, 
+#                needs_interpol = False)
+
+chem_screen_root_dir
 
 

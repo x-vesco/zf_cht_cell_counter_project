@@ -12,6 +12,7 @@ import torch.nn as nn
 import polars as pl
 import torch.nn.functional as F
 import torchvision.transforms as transforms
+from torchvision.transforms import InterpolationMode
 from PIL import Image
 from numpy import linalg as LA
 from torch import optim, nn
@@ -181,6 +182,45 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
         return fractional_cells 
     else:
         print(f"No seg_npy file for{image_path}")
+
+def gen_original_dimension_mask(pred_mask, og_dimensions, padding):
+  '''
+  pred_mask(np_array) : predicted mask for interpolated, resized (shrunk) images
+  og_dimensions(tuple of 2 integers): should by WidthXHeight of original image
+  padding(tuple: 4 of two integers): padding that created original larger, square image that was subsequently interpolated
+  '''
+  ## previous padding that created large square image before OG interpolation
+  prev_left_pad = padding[0]
+  prev_top_pad = padding[1]
+  prev_right_pad = padding[2]
+  prev_bottom_pad = padding[3]
+  
+  large_square_height = int(prev_top_pad + prev_bottom_pad +og_dimensions[1])
+  large_square_width = int(prev_left_pad + prev_right_pad + og_dimensions[0])
+  
+  if large_square_width != large_square_height:
+    print(f"Height ({large_square_height}) and Width ({large_square_width}) are not equal")
+    return None
+  
+  ## calculate cutoff points
+  right_slice_dim = large_square_height-prev_right_pad
+  top_slice_dim = large_square_height-prev_top_pad
+  
+  pred_mask_copy = pred_mask
+  pred_mask_copy[pred_mask_copy < 0] = 0
+  pred_mask_copy[pred_mask_copy > 0] = 1
+  
+  pil = Image.fromarray((pred_mask_copy * 255).astype(np.uint8))
+  
+  resize_square_mask = transforms.Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
+  large_square_pred_mask = resize_square_mask(pil)
+  
+  # back to numpy, and restore 0/1
+  large_square_pred_mask_np = np.array(large_square_pred_mask)
+    
+  og_image = large_square_pred_mask_np[prev_bottom_pad:top_slice_dim, prev_left_pad:right_slice_dim]
+  return(og_image)
+
                 
 ## unique_model_path
 #model_path = os.path.join(output_path,save_pth)
@@ -232,8 +272,6 @@ def train_unet(root_dir,
     # getting date to save in output names 
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
-    ## basename of root_dir 
-    root_base = os.path.basename(root_dir)
     
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}")
@@ -374,13 +412,14 @@ def train_unet(root_dir,
         test_running_dc = 0
         test_running_cell_perc = 0
         with torch.no_grad():
-            for idx, (img, mask, image_path, padding) in enumerate(tqdm(test_loader, position=0, leave=True)):
+            for idx, (img, mask, image_path, padding, hw_og_dim) in enumerate(tqdm(test_loader, position=0, leave=True)):
                 img = img.float().to(device)
                 mask = mask.float().to(device)
                 y_pred = model(img)
                 loss = criterion(y_pred, mask)
                 dc = dice_coefficient(y_pred, mask)
-  
+
+
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
                 tops = padding[1]
@@ -574,7 +613,10 @@ def test_unet(
     
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
     model_name_list = model_name.split('_')
-    rgb_to_grey, aug_type, month_train, day_train, year_train, end_path = model_name_list
+    rgb_to_grey, aug_type, month_train, day_train, year_train, *rest = model_name_list
+    root_dir_with_pth = '_'.join(rest)
+    root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
+
     
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
@@ -582,6 +624,10 @@ def test_unet(
     ## root name 
     root_samples_name = os.path.basename(root_dir)
     
+    ## ammended root for the new masks 
+    new_masks_root = os.path.join(root_dir+'_original_size_masks')
+    if not os.path.exists(new_masks_root):
+        os.makedirs(new_masks_root)
     
     # expanding output path
     spec_output_path = os.path.expanduser(output_path) 
@@ -622,12 +668,33 @@ def test_unet(
     test_running_dc = 0
     test_running_cell_perc = 0
     with torch.no_grad():
-        for idx, (img, mask, image_path, padding) in enumerate(tqdm(test_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding, hw_og_dim) in enumerate(tqdm(test_loader, position=0, leave=True)):
             img = img.float().to(device)
             mask = mask.float().to(device)
             y_pred = model(img)
             loss = criterion(y_pred, mask)
             dc = dice_coefficient(y_pred, mask)
+            
+            ## for use with gen_original_dimension
+            y_pred_np = y_pred.cpu().detach().squeeze().numpy()
+
+            
+            # basename of root_dir
+            img_name = os.path.basename(image_path[0])
+            img_root_name = img_name.split('.', 1)[0]
+
+            ## run function that converts mask back to og image size
+            y_pred_og_size = gen_original_dimension_mask(y_pred_np, hw_og_dim, padding)
+
+            new_mask_image_path = os.path.join(new_masks_root,img_root_name+'_pred_mask.png')
+            new_image_path = os.path.join(new_masks_root,img_root_name+'.png')
+
+            y_pred_og_mask = Image.fromarray(y_pred_og_size, mode="L")
+            
+            ## saving mask as image
+            y_pred_og_mask.save(new_mask_image_path)
+            ## copying over eq image
+            shutil.copy(image_path[0], new_image_path)
   
             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]

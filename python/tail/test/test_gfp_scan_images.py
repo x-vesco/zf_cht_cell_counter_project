@@ -36,37 +36,29 @@ root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_
 model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
 # model name -- should end with .pth
-model_name = 'stdgreyconv_original_04_02_2025_ckpt.pth'
+model_name = 'rgb_original_04_30_2025_chem_screen_test_images_ckpt.pth'
 
 # where csv -- metrics will be saved
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
 # new image directory for gfp images !!
-gfp_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx_wnt3a_26april19_tail_annotation')
+## gfp_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx_wnt3a_26april19_tail_annotation')
 gfp_new_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/gfp_train_test_split')
 
 # directory for chem_screen images
-chem_screen_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_all_label_images')
+chem_screen_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root')
 chem_screen_new_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images')
 ## creating pngs for .json where black=bg 1(255,255,255)=ROI (CHT region)
 
 
 ## json to png conv for masks 
-prp.gen_all_labelme(gfp_root_dir)
+## prp.gen_all_labelme(gfp_root_dir)
 prp.gen_all_labelme(chem_screen_root_dir)
 
 ## all images should be test images 
-prp.png_train_test_part(gfp_root_dir, gfp_new_dir, perc_test = 1.0)
+## prp.png_train_test_part(gfp_root_dir, gfp_new_dir, perc_test = 1.0)
 prp.png_train_test_part(chem_screen_root_dir, chem_screen_new_dir, perc_test = 1.0)
 
-unf.test_unet(
-  model_dir = model_dir,
-  model_name = model_name,
-  root_dir = gfp_new_dir,
-  output_path = output_path,
-  batch_size = int(1),
-  perc_threshold = float(0.7))
-  
 unf.test_unet(
   model_dir = model_dir,
   model_name = model_name,
