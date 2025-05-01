@@ -1,0 +1,243 @@
+---
+title: "Running Cellpose On Limited Low and High Res Images: Initial Analysis"
+author: "Xavier Vesco"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+library(reticulate)
+knitr::opts_chunk$set(echo = FALSE, 
+                      message = FALSE,
+                      warning = FALSE,
+                      fig.align = "center", 
+                      dev = "pdf", 
+                      dpi = 300,
+                      fig.width = 6,   # Width of the plot in inches
+                      fig.height = 4   # Height of the plot in inches
+                      )
+options(dplyr.summarise.inform = FALSE)
+source(here::here("R/visualizing_cht_region_unet.R"))
+source(here::here("R/scratch_visualize_hspcs_counts_dice.R"))
+reticulate::use_python("/workspace/python/anaconda3/envs/skimage_env/bin/python", required = TRUE)
+reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/tail/test/regionprops_scratch.py")
+```
+
+## Introduction
+
+Hi Dr. Blaser and Dr. Srisuwananukorn, this is a report that I am
+putting together as a checkpoint until I resume work on May 24th, after
+I complete the MCAT. This report just shows the pipeline that exists
+right now. Dr. Srisuwananukorn, it may be unclear but these are actually
+different images than I originally trained upon that were discussed in
+the Pelotonia proposal. Those images in the proposal were captured at
+our laboratory from fixed zebrafish, while these images are from the
+chemical phenotype screening we are completing at the core laboratory,
+and due to the large nature of this screen, there is more variability in
+these images.
+
+Right now, the overall pre-segmentation pipeline that has been built
+looks like this:
+
+1.  Segments the CHT region of chem screening images using ground-truth
+    CHT images
+
+2.  Processes the images for eventual CHT segmentation training by:
+
+    1.  Calculating the center of mean and major axis for the predicted
+        CHT region
+
+    2.  Using a threshold approach to find the largest area on the zebra
+        fish body and then using this predicted body mask's center of
+        mass to rotate the image to fit two criteria
+
+        1.  the major axis of zebra fish CHT region is on the x-axis,
+            rotated around the CHT center of mass
+
+        2.  the predicted body center of mass is to the left of the CHT
+
+            1.  This approach provides fairly "consistent" images that
+                can be reproduced, allowing for more consistent images
+                when training for cell segmentation
+
+**Parameters**
+
+I did not try to tweak the parameters when training this model, but kept
+the original provided hyper-parameters that was trained on the fixed,
+CHT-region photos.
+
+1.  *Starting Model*: Standard U-Net infrastructure
+2.  *Learning Rate*: 3e\^-4
+3.  *Loss*: BCEWithLogitsLoss w/ Sigmoid Function
+4.  *Optimizer*: AdamW
+
+**Images:**
+
+1.  pixels: range from 1200-3200 pixels – those with any dimensions
+    above 2048 pixels were excluded from training
+2.  number of test images: 41
+3.  number of training images: 9
+
+**Image Train/Test Split + Training**
+
+-   images were moved to new directory and then split randomly into
+    train and test at:
+-   `~/xavier_workspace/cellpose_r_modeling/R/loading_high_res_annot_files_cellpose.R`
+-   *dest:* :
+    `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images`
+-   images were trained with conda env and a running a python script at:
+-   `~/xavier_workspace/cellpose_r_modeling/python/train_gfp_scan_images.py`
+    -   dependencies: a01 a02 and a03 in python/tail/build
+-   *conda env:*
+    `/workspace/python/anaconda3/envs/tail_label/bin/python`
+
+**Image Augmentations and Interpolation**
+
+-   The test images were not augmented
+
+-   The training images underwent the same augmentations as the original
+    CHT model, with variable intensity, brightness, and random flips
+
+-   The images had to be converted to a standard size that was suitable
+    for U-Net architecture so the script calculates the largest
+    dimension
+
+    -   Each image is then padded with 0s to create a square of said
+        largest dimension
+
+        -   In our case for this batch it was 2032x2032
+
+    -   Next, the images alongside the masks were interpolated down to
+        1024x1024 dimensions
+
+    -   Interpolation Methods
+
+        -   Masks: Nearest – we did not want any "smoothing" of binary
+            1/0 masks
+
+        -   Images: Bi-linear – to provide local context when
+            "shrinking" image
+
+    -   Therefore, this model was trained on 1024x1024 images and masks
+
+**Dice and Loss Metrics**
+
+First, by visualizing the train and test DICE scores and Loss scores
+over 40 epochs in the model improves at predicting the CHT region. One
+possible consideration is to weigh FP more than FN, as the CHT region
+takes up a relatively small part of these images so the Loss score gets
+very, very small without this penalty.
+
+```{r}
+dice_loss <- comb_loss_dc_plotting("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_04_30_2025_chem_screen_test_images_met.csv")
+print(dice_loss)
+```
+
+We also wanted to see if training was consistent across different drug
+treatments and the number of HSPCs in the cell. Since these CHT regions
+have less structural cues, we hypothesized that the model would perform
+worse for images with a lower mCherry interval, or predicted HSPC cells,
+which was partly the case, although inference improved on these images
+over epochs.
+
+```{r single dice, echo=FALSE}
+single_dice <- hspcs_count_by_drug_sdice_plot("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_04_30_2025_chem_screen_test_images_hspcs_dice.csv")
+print(single_dice)
+```
+
+**Preparing Images for CHT cell segmentation:**
+
+The nine testing images were visualized, alongside their rescaled (to
+image-specific original dimensions) with their predicted center of body,
+and predicted CHT center.
+
+1.  *Left Image*: Original test image with no augmentations
+2.  *Middle Image*: The "thresholding" that showcases the major areas of
+    fluorescence within the fish
+    1.  Blue Spot: Predicted center of mass of largest area of
+        fluorescence
+        1.  Rough estimate of the "body"
+    2.  Red Cross: Center of mass of the CHT prediction
+    3.  All the white areas: Meets a fluorescence threshold  - **Does
+        not correspond to CHT prediction**
+3.  *Right Image*: This image showcases a rough estimate of what are
+    training images will look like
+    1.  Blue box: Bounding box around the model-predicted CHT region
+    2.  Green box: Bounding box centered on the CHT that corresponds to
+        the highest possible max dimension of the CHT in a given sample
+        1.  In this case it was 1024, as one image had a very long CHT
+            region
+        2.  Not seen here, images that do not have complete sides (cut
+            off due to rotation) are padded with 0s to create consistent
+            1024x1024 images
+        3.  The green box right now is the proposed training images for
+            the CHT segmentation, as it provides dimensions that fits
+            all of the samples' CHTs
+4.  *Note*: I did not visualize the actual CHT segmentation in this
+    report, but the overall accuracy can be seen in the blue bounding
+    boxes.
+
+```{python viz image pre-proc, echo=FALSE}
+# add this import so we can explicitly display figures
+from IPython.display import display
+
+root_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images/test'
+
+all_files = os.listdir(root_dir)
+root_names = list(set(
+    f.split("_mask.png")[0] if f.endswith("_mask.png") 
+    else f.split(".json")[0] if f.endswith(".json") 
+    else f.split(".tif")[0] if f.endswith(".tif") 
+    else None
+    for f in all_files
+    if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
+))
+
+
+for root_name in root_names:
+    img_path  = os.path.join(root_dir, f"{root_name}.png")
+    mask_path = os.path.join(root_dir, f"{root_name}_mask.png")
+    if os.path.exists(img_path) and os.path.exists(mask_path):
+        # **capture** the returned Figure…
+        fig = image_proc_for_cht_seg(
+            img_path,
+            mask_path,
+            cht_final_dim=1200,
+            print_img=True
+        )
+        # …and **display** it immediately
+        display(fig)
+    else:
+        print(f"Missing: {img_path if not os.path.exists(img_path) else mask_path}")
+
+```
+
+**Next Steps / Conclusions:**
+
+-   This initial model provides a fairly accurate and consistent method
+    to obtain a large image in a chemical screening of a zebra fish and
+    extract a consistent, both in rotation of the major axis of the CHT,
+    and the position of the rest of the tail, image for training to
+    segment the individual cells
+
+-   This model most likely needs some improvement, which could come
+    from:
+
+    -   More training images
+
+    -   Utilizing a weighted loss function as discussed above
+
+    -   Tuning the hyper perameters
+
+    -   And other methods
+
+-   This pipeline is ready to employing new architectures to actually
+    segment the original cells and as of this moment, 45 of these images
+    have pixel-wise cell segmentation
+
+    -   When I am back May 25th, I will provide an update on cell
+        segmentation methods I will be exploring over break!

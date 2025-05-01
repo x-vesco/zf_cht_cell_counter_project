@@ -132,12 +132,13 @@ def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_im
     crop_mask = np.pad(crop_mask, ((pad_maxr, pad_minr), (pad_minc, pad_maxc)), mode = 'constant')
     
     
-    print(f"BOX is going to be {bb_minr}, {bb_maxr}, {bb_minc}, {bb_maxc}")
+    print(f"BOX is going to be ROW{bb_minr}:{bb_maxr} COL{bb_minc}:{bb_maxc}")
     
     diff_column_cht = maxc-minc
-    print(f"The diff col is {diff_column_cht}")
-    
+
     if print_img == True:
+      fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)
+
       ## printing out max size to see what greatest dim needs to be 
       gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
       gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
@@ -145,54 +146,25 @@ def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_im
       by = (minr, minr, maxr, maxr, minr)
       
       ## print if want to see masks and corresponding images
-      fig, ax = plt.subplots()
-      ax.imshow(img_np)
-      plt.show()
-      plt.close()
+      plt.subplot(1,3,1)
+      plt.imshow(img_np)
       
       ## print if want to see masks and corresponding images
-      fig, ax = plt.subplots()
-      ax.plot(x_fish, y_fish, '-r+')
-      ax.plot(x_mask, y_mask, 'bo')
-      ax.imshow(bw, cmap = "gray")
-      plt.show()
-      plt.close()
+      plt.subplot(1,3,2)
+      plt.plot(x_fish, y_fish, '-r+')
+      plt.plot(x_mask, y_mask, 'bo')
+      plt.imshow(bw, cmap = "gray")
 
       ## print if want to see masks and corresponding images
-      fig, ax = plt.subplots()
-      ax.plot(bx, by, '-b', linewidth=2.5)
-      ax.plot(gx, gy, '-g', linewidth=2.5)
-      ax.imshow(img_np_rot)
-      plt.show()
-      plt.close()
+      plt.subplot(1,3,3)
+      plt.plot(bx, by, '-b', linewidth=2.5)
+      plt.plot(gx, gy, '-g', linewidth=2.5)
+      plt.imshow(img_np_rot)
+      plt.show()    
+      return(fig)
   
-root_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root'
 
-all_files = os.listdir(root_dir)
-root_names = list(set(
-    f.split("_mask.png")[0] if f.endswith("_mask.png") 
-    else f.split(".json")[0] if f.endswith(".json") 
-    else f.split(".tif")[0] if f.endswith(".tif") 
-    else None
-    for f in all_files
-    if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
-))
 
-for root_name in root_names:
-    # Build full paths for the image and mask
-    img_path = os.path.join(root_dir, f"{root_name}.png")
-    mask_path = os.path.join(root_dir, f"{root_name}_mask.png")
-    
-    # Check if both files exist
-    if os.path.exists(img_path) and os.path.exists(mask_path):
-        # Only run the function if both the image and mask exist
-        image_proc_for_cht_seg(img_path, mask_path, cht_final_dim = 1200, print_img = True)
-    else:
-        # Inform the user about which file is missing
-        if not os.path.exists(img_path):
-            print(f"Image does not exist: {img_path}")
-        if not os.path.exists(mask_path):
-            print(f"Mask does not exist: {mask_path}")
 
 
 

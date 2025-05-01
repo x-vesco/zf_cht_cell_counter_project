@@ -130,3 +130,57 @@ def visualize_model_predictions(root_dir, model_pth, device="cpu", num_samples=2
 chem_screen_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images'
 chem_screen_model = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_04_03_2025_ckpt.pth'
 visualize_model_predictions(chem_screen_dir, chem_screen_model, device="cpu", num_samples=20, batch_size = 4)
+
+
+def visualize_printed_model_predictions(root_dir, device="cpu", num_samples=20, batch_size = 4):
+ """
+ Visualize model predictions on test data.
+
+ Args:
+     root_dir (DataLoader): root_dir where test images will be taken from
+      *** root_dir/test is where images are from****
+     model_pth (str): Path to the trained model checkpoint.
+     device (str): Device to run inference on ("cpu" or "cuda").
+     num_samples (int): Number of samples to visualize.
+ """
+ # need expanded path
+
+ for img_batch, mask_batch, image_path, padding in test_loader:
+
+         # convert tensors to numpy arrays
+         image = img_batch[j].cpu().permute(1, 2, 0).numpy()  # Original Image
+         pred_mask_np = pred_mask_batch[j].cpu().squeeze().numpy()  # Predicted Mask
+         gt_mask_np = mask_batch[j].cpu().squeeze().numpy()  # Ground Truth Mask
+
+         # create an RGB overlay mask
+         overlay = np.zeros((pred_mask_np.shape[0], pred_mask_np.shape[1], 3), dtype=np.uint8)
+
+         # define colors
+         color_pred = [0, 0, 255]      # Blue for prediction only
+         color_gt = [0, 255, 0]        # Green for ground truth only
+         color_overlap = [255, 255, 0] # Yellow for overlap (both masks)
+
+         # apply colors based on mask values
+         overlay[(pred_mask_np == 1) & (gt_mask_np == 1)] = color_overlap  # Overlap → Yellow
+         overlay[(pred_mask_np == 1) & (gt_mask_np == 0)] = color_pred     # Prediction only → Blue
+         overlay[(pred_mask_np == 0) & (gt_mask_np == 1)] = color_gt       # Ground truth only → Green
+
+         # PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
+         fig, axes = plt.subplots(1, 2, figsize=(4, 2))  # Reduce width for tight layout
+
+         # Original Image (Left)
+         axes[0].imshow(image)
+         axes[0].set_title("Original Image")
+         axes[0].axis("off")
+
+         # Mask Overlay (Right)
+         axes[1].imshow(image)  # Show original image underneath
+         axes[1].imshow(overlay, alpha=0.5)  # Overlay the masks with transparency
+         axes[1].set_title("Mask Overlap")
+         axes[1].axis("off")
+
+         # Reduce spacing for a tight layout
+         plt.subplots_adjust(wspace=0.01, hspace=0.01)  # Reduce space between subplots
+         plt.tight_layout(pad=0)  # Remove extra padding
+         plt.show()
+
