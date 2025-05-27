@@ -162,8 +162,8 @@ and predicted CHT center.
         fluorescence
         1.  Rough estimate of the "body"
     2.  Red Cross: Center of mass of the CHT prediction
-    3.  All the white areas: Meets a fluorescence threshold  - **Does
-        not correspond to CHT prediction**
+    3.  All the white areas: Meets a fluorescence threshold - **Does not
+        correspond to CHT prediction**
 3.  *Right Image*: This image showcases a rough estimate of what are
     training images will look like
     1.  Blue box: Bounding box around the model-predicted CHT region

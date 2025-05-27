@@ -237,7 +237,8 @@ def train_unet(root_dir,
                learning_rate = 3e-4,
                epochs = 20,
                fract_cell_threshold = 0.7,
-               needs_interpol = True):
+               needs_interpol = True,
+               weighted_BCEWithLogitsLoss = False):
 
     """
     Function to load in datasets created by Torchvision transformations,
@@ -259,6 +260,8 @@ def train_unet(root_dir,
     learning_rate = step size of moving towards loss function -- default taken from Carvana ex.
     epochs (int): # of epochs or training iterations
     fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
+    
+    weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
 
     output:
     saved_model(.pth): state dictionary of Pytorch model at diff checkpoints
@@ -309,7 +312,35 @@ def train_unet(root_dir,
     # using Adam optomizer 
     model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
-    criterion = nn.BCEWithLogitsLoss()
+
+    # calculating average weight for class imbalence
+    all_weights_poss = []
+    root_dir_terms = os.listdir(root_dir)
+    threshold = 128 # You can adjust this threshold as needed
+    for filename in root_dir_terms:
+      if filename.endswith("_mask.png"):
+        mask_path = os.path.join(root_dir, filename)
+        mask = Image.open(mask_path).convert('L')
+        mask_array = np.array(image)
+        binary_mask_array = (image_array > threshold).astype(np.uint8)
+        pos_pixels = np.count_nonzero(binary_image_array)
+        total_pixels = np.size(binary_image_array)
+        if pos_pixels == 0:
+          print(f"Warning: no positive pixels in {filename}")
+          continue
+        weight_pos_one = total_pixels/(pos_pixels * 2)
+    if all_weights_poss:
+        average_weight_val = sum(all_weights_poss.values()) / len(all_weights_poss)
+        average_weight_pos = torch.tensor([average_weight_val], dtype=torch.float32)
+    else:
+        print("No valid masks found — falling back to pos_weight = 1")
+        average_weight_pos = torch.tensor([1.0], dtype=torch.float32)
+
+    # i do not know if i need optomizer 
+    if weighted_BCEWithLogitsLoss:
+          criterion = nn.BCEWithLogitsLoss(pos_weight = average_weight_pos)
+    else:
+          criterion = nn.BCEWithLogitsLoss()
 
     # emptying cache 
     torch.cuda.empty_cache()
@@ -593,7 +624,8 @@ def test_unet(
     root_dir: str,
     output_path: str,
     batch_size: int(16),
-    perc_threshold: float(0.7)):
+    perc_threshold: float(0.7), 
+    weighted_BCEWithLogitsLoss = False):
     
     """
     Function to load in datasets created by Torchvision transformations,
@@ -606,7 +638,8 @@ def test_unet(
     output_path (str): path for csv of metrics on test images
     batch_size (int): number of images/masks per batch
     perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
-    
+    weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
+
     output:
     given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
     """
@@ -625,7 +658,7 @@ def test_unet(
     root_samples_name = os.path.basename(root_dir)
     
     ## ammended root for the new masks 
-    new_masks_root = os.path.join(root_dir+'_original_size_masks')
+    new_masks_root = os.path.join(root_dir+'_original_size_pred_masks')
     if not os.path.exists(new_masks_root):
         os.makedirs(new_masks_root)
     
@@ -659,9 +692,34 @@ def test_unet(
     ## loading in state dict -- this rn will be epoch 20
     model.load_state_dict(torch.load(model_path))
     
+    all_weights_poss = []
+    root_dir_terms = os.listdir(root_dir)
+    threshold = 128 # You can adjust this threshold as needed
+    for filename in root_dir_terms:
+      if filename.endswith("_mask.png"):
+        mask_path = os.path.join(root_dir, filename)
+        mask = Image.open(mask_path).convert('L')
+        mask_array = np.array(image)
+        binary_mask_array = (image_array > threshold).astype(np.uint8)
+        pos_pixels = np.count_nonzero(binary_image_array)
+        total_pixels = np.size(binary_image_array)
+        if pos_pixels == 0:
+          print(f"Warning: no positive pixels in {filename}")
+          continue
+        weight_pos_one = total_pixels/(pos_pixels * 2)
+    if all_weights_poss:
+        average_weight_val = sum(all_weights_poss.values()) / len(all_weights_poss)
+        average_weight_pos = torch.tensor([average_weight_val], dtype=torch.float32)
+    else:
+        print("No valid masks found — falling back to pos_weight = 1")
+        average_weight_pos = torch.tensor([1.0], dtype=torch.float32)
+
     # i do not know if i need optomizer 
-    criterion = nn.BCEWithLogitsLoss()
-    
+    if weighted_BCEWithLogitsLoss:
+          criterion = nn.BCEWithLogitsLoss(pos_weight = average_weight_pos)
+    else:
+          criterion = nn.BCEWithLogitsLoss()
+
     model.eval()
     
     test_running_loss = 0
@@ -681,20 +739,24 @@ def test_unet(
             
             # basename of root_dir
             img_name = os.path.basename(image_path[0])
-            img_root_name = img_name.split('.', 1)[0]
+            img_root_name = img_name.removesuffix(".png")
+            image_path_wo_png = (image_path[0]).removesuffix(".png")
+            seg_npy_path = image_path_wo_png+"_seg.npy"
 
             ## run function that converts mask back to og image size
             y_pred_og_size = gen_original_dimension_mask(y_pred_np, hw_og_dim, padding)
 
-            new_mask_image_path = os.path.join(new_masks_root,img_root_name+'_pred_mask.png')
+            new_mask_image_path = os.path.join(new_masks_root,img_root_name+'_mask.png')
             new_image_path = os.path.join(new_masks_root,img_root_name+'.png')
+            new_seg_npy_path = os.path.join(new_masks_root,img_root_name+'_seg.npy')
 
-            y_pred_og_mask = Image.fromarray(y_pred_og_size, mode="L")
-            
             ## saving mask as image
+            y_pred_og_mask = Image.fromarray(y_pred_og_size, mode="L")
             y_pred_og_mask.save(new_mask_image_path)
             ## copying over eq image
             shutil.copy(image_path[0], new_image_path)
+            ## copying over seg_npy HSPCs file
+            shutil.copy(seg_npy_path, new_seg_npy_path)
   
             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]

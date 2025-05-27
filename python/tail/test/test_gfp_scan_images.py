@@ -65,5 +65,6 @@ unf.test_unet(
   root_dir = chem_screen_new_dir,
   output_path = output_path,
   batch_size = int(1),
-  perc_threshold = float(0.7))
+  perc_threshold = float(0.7), 
+  weighted_BCEWithLogitsLoss = True)
 
