@@ -145,45 +145,56 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     """
     def cell_overlap(cell_mask, mask_pred):
         height, width = cell_mask.shape
-        if cell_mask.shape == mask_pred.shape and height < 1024 and width < 1024: 
-            print(cell_mask.shape)
-            print(mask_pred.shape)
-            intersection = np.sum(np.logical_and(mask_pred, cell_mask)) ## intersection of binary 1s overlap
-            pred_size = np.sum(cell_mask) # number of 1s in cell mask
-            return intersection / pred_size if pred_size > 0 else 0 
+        if cell_mask.shape != mask_pred.shape: 
+          print("Mismatch between cell and prediction shape")
+          return 0
+        bool_cell_mask = (cell_mask > 0)
+        bool_mask_pred = (mask_pred > 0)
+        intersection = np.sum(np.logical_and(bool_mask_pred, bool_cell_mask)) ## intersection of binary 1s overlap
+        pred_size = np.sum(bool_cell_mask) # number of 1s in cell mask
+        return intersection / pred_size if pred_size > 0 else 0 
+
 
     pred_mask = mask.cpu().detach().squeeze().numpy()
-    pred_mask = (pred_mask > 0).astype(int)
+    pred_mask = (pred_mask > 0).astype(np.uint8)
+    target_h, target_w = pred_mask.shape
 
     seg_npy_path = str(image_path).replace(".png", "_seg.npy")
 
-    if os.path.exists(seg_npy_path):
-        seg_mask = np.load(seg_npy_path, allow_pickle=True)
-        seg_mask = seg_mask.item()
-        seg_mask_flat = seg_mask['masks']
-        left, top, right, bottom = padding
-        seg_mask_resize = np.pad(seg_mask_flat, 
-                                ((top, bottom),#(top, bottom)
-                                (left, right)), #(left,right)
-                                mode='constant',
-                                constant_values = 0)
+    if not os.path.exists(seg_npy_path):
+        print(f"No seg_npy file for {image_path}")
+        return None
+    seg_mask = np.load(seg_npy_path, allow_pickle=True).item()
+    seg_mask_flat = seg_mask['masks']
+    left, top, right, bottom = padding
+    seg_mask_resize = np.pad(seg_mask_flat, 
+                            ((top, bottom),#(top, bottom)
+                            (left, right)), #(left,right)
+                            mode='constant',
+                            constant_values = 0)
+    if seg_mask_resize.shape != pred_mask.shape:
+        seg_mask_resize_img = Image.fromarray(seg_mask_resize.astype(np.uint8))
+        shrink_mask = transforms.Resize((target_h, target_w), interpolation=InterpolationMode.NEAREST)
+        seg_mask_resize_img_shrunk = shrink_mask(seg_mask_resize_img)
+        seg_mask_resize_np = np.array(seg_mask_resize_img_shrunk)
+        seg_mask_resize = np.rint(seg_mask_resize_np).astype(np.uint8)
+        print(f"seg_mask_resize: {seg_mask_resize.shape} pred_mask {pred_mask.shape}")
+        print(f"{target_h} - height {target_w} - width")
+                                
+    max_cell = max(1, seg_mask_resize.max())
 
-        max_cell = max(seg_mask_resize.max(), 1)
+    detected_cells = 0
+    for i in range(1, max_cell + 1):
+        cell_mask = np.array(seg_mask_resize == i).astype(np.uint8)## binary mask
+        fract_cell = cell_overlap(cell_mask, pred_mask)
+        if fract_cell >= fract_cell_threshold:
+            detected_cells += 1
 
-        detected_cells = 0
+    fractional_cells = detected_cells/max_cell
+    return fractional_cells 
 
-        for i in range(1, max_cell):
-            cell_mask = np.array(seg_mask_resize == i, dtype=int) ## binary mask
-            fract_cell = cell_overlap(cell_mask, pred_mask)
-            if fract_cell >= fract_cell_threshold:
-                detected_cells += 1
 
-        fractional_cells = (detected_cells/max_cell)
-        return fractional_cells 
-    else:
-        print(f"No seg_npy file for{image_path}")
-
-def gen_original_dimension_mask(pred_mask, og_dimensions, padding):
+def gen_original_dimension_mask(pred_mask, og_dimensions, padding, mask = True):
   '''
   pred_mask(np_array) : predicted mask for interpolated, resized (shrunk) images
   og_dimensions(tuple of 2 integers): should by WidthXHeight of original image
@@ -206,16 +217,19 @@ def gen_original_dimension_mask(pred_mask, og_dimensions, padding):
   right_slice_dim = large_square_height-prev_right_pad
   top_slice_dim = large_square_height-prev_top_pad
   
-  pred_mask_copy = pred_mask
-  pred_mask_copy[pred_mask_copy < 0] = 0
-  pred_mask_copy[pred_mask_copy > 0] = 1
-  
-  pil = Image.fromarray((pred_mask_copy * 255).astype(np.uint8))
+  if mask == True:
+    pred_mask_copy = pred_mask
+    pred_mask_copy[pred_mask_copy < 0] = 0
+    pred_mask_copy[pred_mask_copy > 0] = 1
+    pil = Image.fromarray((pred_mask_copy * 255).astype(np.uint8))
+  else:
+    pil = Image.fromarray(pred_mask_copy.astype(np.uint8))
+
   
   resize_square_mask = transforms.Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
   large_square_pred_mask = resize_square_mask(pil)
   
-  # back to numpy, and restore 0/1
+  # back to numpy, and restore 0/1 or 0/1/2/3/4/...N for cells
   large_square_pred_mask_np = np.array(large_square_pred_mask)
     
   og_image = large_square_pred_mask_np[prev_bottom_pad:top_slice_dim, prev_left_pad:right_slice_dim]
@@ -277,6 +291,11 @@ def train_unet(root_dir,
     
     
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
+    root_base = os.path.basename(root_dir)
+    if weighted_BCEWithLogitsLoss:
+      weighted_tf = "weighttrue"
+    else:
+      weighted_tf = "weightfalse"
     save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}")
     save_pth = (f"{save_name}_ckpt.pth")
     metric_csv = (f"{save_name}_met.csv")
@@ -314,31 +333,37 @@ def train_unet(root_dir,
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
 
     # calculating average weight for class imbalence
-    all_weights_poss = []
-    root_dir_terms = os.listdir(root_dir)
-    threshold = 128 # You can adjust this threshold as needed
-    for filename in root_dir_terms:
+    all_weights = []
+    train_dir = os.path.join(root_dir, "train")
+    train_dir_terms = os.listdir(train_dir)
+    threshold = 124 # 
+    for filename in train_dir_terms:
       if filename.endswith("_mask.png"):
-        mask_path = os.path.join(root_dir, filename)
-        mask = Image.open(mask_path).convert('L')
-        mask_array = np.array(image)
-        binary_mask_array = (image_array > threshold).astype(np.uint8)
-        pos_pixels = np.count_nonzero(binary_image_array)
-        total_pixels = np.size(binary_image_array)
-        if pos_pixels == 0:
-          print(f"Warning: no positive pixels in {filename}")
-          continue
-        weight_pos_one = total_pixels/(pos_pixels * 2)
-    if all_weights_poss:
-        average_weight_val = sum(all_weights_poss.values()) / len(all_weights_poss)
-        average_weight_pos = torch.tensor([average_weight_val], dtype=torch.float32)
+          mask_path = os.path.join(train_dir, filename)
+          mask = Image.open(mask_path).convert('L')
+          mask_array = np.array(mask)
+          binary_mask_array = (mask_array > threshold).astype(np.uint8)
+          pos_pixels = np.count_nonzero(binary_mask_array)
+          neg_pixels = (np.size(binary_mask_array))-pos_pixels
+          print(f"Pos pixels {pos_pixels}")
+          if pos_pixels == 0:
+              print(f"Warning: no positive pixels in {filename}")
+              continue
+          all_weights.append(neg_pixels/(pos_pixels*2))
+          
+    if all_weights:
+        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
+        print(f"The weight of the is sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
+        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
     else:
-        print("No valid masks found — falling back to pos_weight = 1")
-        average_weight_pos = torch.tensor([1.0], dtype=torch.float32)
+        print("No valid masks found — using pos_weight = 1")
+        chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
+
+
 
     # i do not know if i need optomizer 
     if weighted_BCEWithLogitsLoss:
-          criterion = nn.BCEWithLogitsLoss(pos_weight = average_weight_pos)
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
     else:
           criterion = nn.BCEWithLogitsLoss()
 
@@ -360,7 +385,7 @@ def train_unet(root_dir,
         train_running_dc = 0
         train_running_cell_perc = 0
 
-        for idx, (img, mask, image_path, padding) in enumerate(tqdm(train_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding, hw_og_dim) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
             mask = mask.float().to(device)
             y_pred = model(img)
@@ -646,9 +671,16 @@ def test_unet(
     
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
     model_name_list = model_name.split('_')
-    rgb_to_grey, aug_type, month_train, day_train, year_train, *rest = model_name_list
+    rgb_to_grey, aug_type, weight_string, month_train, day_train, year_train, *rest = model_name_list
     root_dir_with_pth = '_'.join(rest)
     root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
+    
+    if weighted_tf == "weighttrue":
+        weighted_BCEWithLogitsLoss = True
+    elif weighted_tf == "weightfalse":
+        weighted_BCEWithLogitsLoss = False
+    else:
+      print("Error: Not correct variable (weighttrue or weightfalse) unloading for weighted_BCEWithLogsitsLoss")
 
     
     ## saving date of testing
@@ -744,7 +776,7 @@ def test_unet(
             seg_npy_path = image_path_wo_png+"_seg.npy"
 
             ## run function that converts mask back to og image size
-            y_pred_og_size = gen_original_dimension_mask(y_pred_np, hw_og_dim, padding)
+            y_pred_og_size = gen_original_dimension_mask(y_pred_np, hw_og_dim, padding, mask = True)
 
             new_mask_image_path = os.path.join(new_masks_root,img_root_name+'_mask.png')
             new_image_path = os.path.join(new_masks_root,img_root_name+'.png')

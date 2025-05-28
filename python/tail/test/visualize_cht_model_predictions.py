@@ -46,7 +46,7 @@ def visualize_model_predictions(root_dir, model_pth, device="cpu", num_samples=2
 
  model_name = os.path.basename(model_pth)
  model_name_list = model_name.split('_')
- rgb_to_grey, aug_type, month_train, day_train, year_train, end_path = model_name_list
+ rgb_to_grey, aug_type, month_train, day_train, year_train, *end_path = model_name_list
  
  # create the test dataset / loader
  test_dataset = TailDataset(
@@ -68,17 +68,22 @@ def visualize_model_predictions(root_dir, model_pth, device="cpu", num_samples=2
  model.eval()  # set to evaluation mode
 
  count = 0  # initialize count to track the number of samples
-
+ probs_np = []
+ mask_true_np = []
  # iterate over test_loader batches
- for img_batch, mask_batch, image_path, padding in test_loader:
+ for img_batch, mask_batch, image_path, padding, hw in test_loader:
      batch_size = img_batch.size(0)  # Number of images in batch
      img_batch = img_batch.to(device)
      mask_batch = mask_batch.to(device)
+     
 
      # predict mask without gradients
      with torch.no_grad():
          pred_mask_batch = model(img_batch)  # Forward pass
          pred_mask_batch = torch.sigmoid(pred_mask_batch)  # Apply sigmoid activation
+         prob = pred_mask_batch.cpu().numpy().ravel()
+         probs_np.extend(prob)
+         mask_true_np.extend(mask_batch.cpu().numpy().ravel())
          pred_mask_batch = (pred_mask_batch > 0.5).float()  # Binarize predictions
 
      # plot original image and mask overlay in the SAME figure
@@ -115,8 +120,8 @@ def visualize_model_predictions(root_dir, model_pth, device="cpu", num_samples=2
          axes[0].axis("off")
 
          # Mask Overlay (Right)
-         axes[1].imshow(image)  # Show original image underneath
-         axes[1].imshow(overlay, alpha=0.5)  # Overlay the masks with transparency
+         axes[1].imshow(image)  # show  original image underneath
+         axes[1].imshow(overlay, alpha=0.5)  # overlay the masks with transparency
          axes[1].set_title("Mask Overlap")
          axes[1].axis("off")
 
@@ -125,10 +130,11 @@ def visualize_model_predictions(root_dir, model_pth, device="cpu", num_samples=2
          plt.tight_layout(pad=0)  # Remove extra padding
          plt.show()
 
+
 # using on our test images for chem screen
 
 chem_screen_dir = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images'
-chem_screen_model = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_04_03_2025_ckpt.pth'
+chem_screen_model = '/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_05_28_2025_chem_screen_test_images_ckpt.pth'
 visualize_model_predictions(chem_screen_dir, chem_screen_model, device="cpu", num_samples=20, batch_size = 4)
 
 
