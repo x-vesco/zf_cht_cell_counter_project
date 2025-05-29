@@ -58,7 +58,7 @@ class TailDataset(Dataset):
         
     """
 
-    def __init__(self, root_path, aug_type, dataset_type, train_transform=None, train_aug_multiply=5):
+    def __init__(self, root_path, aug_type, dataset_type, train_transform=None, mask_type="tail", train_aug_multiply=5):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
         https://pytorch.org/tutorials/beginner/basics/data_tutorial.html
@@ -73,6 +73,7 @@ class TailDataset(Dataset):
 
             dataset_type (str): Type of dataset, either "train" or "test".
             train_transform (bool, optional): Applies the defined data transformations used in training
+            mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
             train_aug_multiply (int): the number of augmented samples per train image 
         """ 
         super(TailDataset, self).__init__()
@@ -81,9 +82,8 @@ class TailDataset(Dataset):
         self.dataset_type = dataset_type  # "train" or "test"
         self.aug_type = aug_type ## adding in augmentation type 
         self.train_transform = train_transform
+        self.mask_type = mask_type
         self.train_aug_multiply = train_aug_multiply
-        
-  
         
         # proccess directory to find input and mask file pairs
         self.file_pairs = self._find_file_pairs()
@@ -122,6 +122,9 @@ class TailDataset(Dataset):
         """
         # define the paths for images and masks
         full_dir = os.path.join(self.root_path, self.dataset_type)
+        
+        ## loading in mask_type
+        mask_type = self.mask_type
 
         # ensure both directories exist
         if not os.path.exists(full_dir):
@@ -129,12 +132,20 @@ class TailDataset(Dataset):
 
         # list files in each directory
         input_files = {f for f in os.listdir(full_dir) if f.endswith(".png")}
-        mask_files = {f for f in os.listdir(full_dir) if f.endswith("_mask.png")}
+        if mask_type == "tail":
+            mask_files = {f for f in os.listdir(full_dir) if f.endswith("_mask.png")}
+        elif mask_type == "hspc":
+            mask_files = {f for f in os.listdir(full_dir) if f.endswith("_seg.npy")}
+        else:
+            raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
 
         file_pairs = []
         for input_file in input_files:
             base_name = input_file[:-4]  # remove ".png"
-            mask_file = f"{base_name}_mask.png"
+            if mask_type == "tail":
+                mask_file = f"{base_name}_mask.png"
+            elif mask_type == "hspc":
+                mask_file = f"{base_name}_seg.npy"
             if mask_file in mask_files:
                 file_pairs.append((os.path.join(full_dir, input_file), os.path.join(full_dir, mask_file)))
 
@@ -306,10 +317,19 @@ class TailDataset(Dataset):
             original_idx = idx  # Test data is not augmented
         
         img_path, mask_path = self.file_pairs[original_idx]
-
+        mask_type = self.mask_type ## getting mask_type from class
+        
         # Load images
         image = Image.open(img_path).convert("RGB")
-        mask = Image.open(mask_path).convert("L")
+        
+        if mask_type == "tail":
+            mask = Image.open(mask_path).convert("L")
+        elif mask_type == "hspc":
+            mask_np = np.load(mask_path, allow_pickle=True)
+            mask_np_binary = (mask_np > 0).astype(int)
+            mask = Image.fromarray(mask_np_binary * 255)
+        else:
+            raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
 
         # Apply transformations
         if self.dataset_type == "train":

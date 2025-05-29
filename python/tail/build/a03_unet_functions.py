@@ -252,6 +252,7 @@ def train_unet(root_dir,
                epochs = 20,
                fract_cell_threshold = 0.7,
                needs_interpol = True,
+               mask_type = "tail",
                weighted_BCEWithLogitsLoss = False):
 
     """
@@ -274,7 +275,7 @@ def train_unet(root_dir,
     learning_rate = step size of moving towards loss function -- default taken from Carvana ex.
     epochs (int): # of epochs or training iterations
     fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
-    
+    mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
 
     output:
@@ -302,12 +303,20 @@ def train_unet(root_dir,
     hspcs_csv = (f"{save_name}_hspcs_dice.csv")
     
     print(f"aug_type = {aug_type}")
+    
+    if mask_type == "tail":
+        mask_suffix = "_mask.png"
+    elif mask_type == "hspc":
+        mask_suffix = "_seg.npy"
+    else:
+        raise NameError(f'mask_type variable must either be "tail" or "hspc" but is {mask_type}')
 
     # init dataset for training
     train_dataset = TailDataset(
         root_path=root_dir,
         aug_type=aug_type,
         dataset_type="train",
+        mask_type = mask_type,
         train_transform=True,  # Use training transformations
         train_aug_multiply=train_aug_multiply   # Multiply dataset size with augmentations
     )
@@ -317,6 +326,7 @@ def train_unet(root_dir,
         root_path=root_dir,
         aug_type=aug_type,
         dataset_type="test",
+        mask_type = mask_type,
         train_transform=False  # No augmentations for test set
     )
 
@@ -336,9 +346,12 @@ def train_unet(root_dir,
     all_weights = []
     train_dir = os.path.join(root_dir, "train")
     train_dir_terms = os.listdir(train_dir)
-    threshold = 124 # 
+    threshold = 124 #
+
+
+    
     for filename in train_dir_terms:
-      if filename.endswith("_mask.png"):
+      if filename.endswith(mask_suffix):
           mask_path = os.path.join(train_dir, filename)
           mask = Image.open(mask_path).convert('L')
           mask_array = np.array(mask)
@@ -650,6 +663,7 @@ def test_unet(
     output_path: str,
     batch_size: int(16),
     perc_threshold: float(0.7), 
+    mask_type = "tail",
     weighted_BCEWithLogitsLoss = False):
     
     """
@@ -663,6 +677,7 @@ def test_unet(
     output_path (str): path for csv of metrics on test images
     batch_size (int): number of images/masks per batch
     perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+    mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
 
     output:
@@ -694,6 +709,14 @@ def test_unet(
     if not os.path.exists(new_masks_root):
         os.makedirs(new_masks_root)
     
+    if mask_type == "tail":
+        mask_suffix = "_mask.png"
+    elif mask_type == "hspc":
+        mask_suffix = "_seg.npy"
+    else:
+        raise NameError(f'mask_type variable must either be "tail" or "hspc" but is {mask_type}')
+
+    
     # expanding output path
     spec_output_path = os.path.expanduser(output_path) 
     csv_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
@@ -703,7 +726,8 @@ def test_unet(
     test_dataset = TailDataset(
         root_path=root_dir,
         aug_type=aug_type,
-        dataset_type="test",  # specifically for test data
+        dataset_type="test",  
+        mask_type = mask_type, # specifically for test data
         train_transform=False  # no augmentations for test
     )
 
@@ -728,7 +752,7 @@ def test_unet(
     root_dir_terms = os.listdir(root_dir)
     threshold = 128 # You can adjust this threshold as needed
     for filename in root_dir_terms:
-      if filename.endswith("_mask.png"):
+      if filename.endswith(mask_suffix):
         mask_path = os.path.join(root_dir, filename)
         mask = Image.open(mask_path).convert('L')
         mask_array = np.array(image)

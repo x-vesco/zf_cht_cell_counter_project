@@ -6,7 +6,6 @@ import shutil
 import zipfile
 from math import atan2, cos, sin, sqrt, pi, log
 import pandas as pd
-import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -68,6 +67,7 @@ unf.train_unet(chem_screen_new_dir,
                epochs = 40,
                fract_cell_threshold=0.7,
                needs_interpol = False, 
+               mask_type = "tail",
                weighted_BCEWithLogitsLoss = True)
 
 
