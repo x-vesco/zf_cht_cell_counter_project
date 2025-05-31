@@ -24,7 +24,7 @@ from datetime import datetime
 
 
 ## loading in TailDataset
-from python.tail.build.a02_dataset_transformations import TailDataset
+from a02_dataset_transformations import TailDataset
 
 
 ## ALL THESE FUNCTIONS ARE FROM https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
@@ -349,15 +349,18 @@ def train_unet(root_dir,
     threshold = 124 #
 
 
-    
     for filename in train_dir_terms:
       if filename.endswith(mask_suffix):
           mask_path = os.path.join(train_dir, filename)
-          mask = Image.open(mask_path).convert('L')
-          mask_array = np.array(mask)
-          binary_mask_array = (mask_array > threshold).astype(np.uint8)
-          pos_pixels = np.count_nonzero(binary_mask_array)
-          neg_pixels = (np.size(binary_mask_array))-pos_pixels
+          if mask_type == "tail":
+              mask = Image.open(mask_path).convert("L")
+              mask_array = np.array(mask)
+              mask_np_binary = (mask_array > threshold).astype(np.uint8)
+          elif mask_type == "hspc":
+              mask_np = np.load(mask_path, allow_pickle=True)
+              mask_np_binary = (mask_np > 0).astype(int)
+          pos_pixels = np.count_nonzero(mask_np_binary)
+          neg_pixels = (np.size(mask_np_binary))-pos_pixels
           print(f"Pos pixels {pos_pixels}")
           if pos_pixels == 0:
               print(f"Warning: no positive pixels in {filename}")
@@ -420,7 +423,7 @@ def train_unet(root_dir,
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
         
                     # computing single image dice -- connecting to csv of counts
-                    single_dice = dice_coefficient(y_pred[i], mask[i])
+                    single_dice = dice_coefficient(y_pred[i], mask[i]).detach().cpu().numpy()
                     single_image_path = os.path.basename(image_path[i])
                     # check if the current image exists in the DataFrame's "real_path" column
                     df_check = hspcs_count_df.with_columns(
@@ -448,17 +451,17 @@ def train_unet(root_dir,
                     #  have one sample's in the form of integers:
                     single_padding = (single_left, single_top, single_right, single_bottom)
         
-                    # pass  to 'compute_detected_cell_percentage'
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 fract_cell_threshold=0.7)
-                    if cell_perc is None:
-                    # skip
-                      continue
-                    train_all_cell_perc.append(cell_perc)  
-            
-                train_avg_cell_perc = sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0                      
+                #     # pass  to 'compute_detected_cell_percentage'
+                #     cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+                #                                                  image_path=image_path[i],
+                #                                                  padding=single_padding,
+                #                                                  fract_cell_threshold=0.7)
+                #     if cell_perc is None:
+                #     # skip
+                #       continue
+                #     train_all_cell_perc.append(cell_perc)  
+                # 
+                # train_avg_cell_perc = sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0                      
 
             train_running_loss += loss.item()
             train_running_dc += dc.item()
@@ -468,12 +471,12 @@ def train_unet(root_dir,
 
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
-        if aug_type == "original":
+        if aug_type == "original" and test_cell_percs:
           train_cell_perc = train_running_cell_perc / (idx + 1)
 
         train_losses.append(train_loss)
         train_dcs.append(train_dc)
-        if aug_type == "original":
+        if aug_type == "original" and test_cell_percs:
             train_cell_percs.append(train_cell_perc)
 
         model.eval()
@@ -566,7 +569,7 @@ def train_unet(root_dir,
         print("-" * 30)
         print(f"Training Loss EPOCH {epoch + 1}: {train_loss:.4f}")
         print(f"Training DICE EPOCH {epoch + 1}: {train_dc:.4f}")
-        if aug_type == "original":
+        if aug_type == "original" and needs_interpol == True:
           print(f"Training Cell % Cover {epoch + 1}: {train_cell_perc:.4f}")
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
@@ -611,48 +614,57 @@ def train_unet(root_dir,
     df_loss_dc_export.write_csv(metric_output_path)
     
     ## concentrate and then save hspcs count as csv
-    hspcs_counts_df = pl.concat(hspcs_counts_df_list, how = "vertical")
+    # First, determine a standard schema based on the first DataFrame
+    schema = hspcs_counts_df_list[0].schema
+    
+    # all df to same schema
+    hspcs_counts_df_list = [
+        i.cast(schema) for i in hspcs_counts_df_list
+    ]
+
+    # Now concatenate
+    hspcs_counts_df = pl.concat(hspcs_counts_df_list, how="vertical")
     hspcs_counts_df.write_csv(hspcs_count_output_path)
 
-    plt.figure(figsize=(12, 5))
-    plt.subplot(1, 2, 1)
-    plt.plot(epochs_list, train_losses, label='Training Loss')
-    plt.plot(epochs_list, test_losses, label='Validation Loss')
-    plt.xticks(ticks=list(range(1, epochs + 1, 1))) 
-    plt.title('Loss over epochs')
-    plt.xlabel('Epochs')
-    plt.ylabel('Loss')
-    plt.grid()
-    plt.tight_layout()
-
-    plt.legend()
-
-    plt.subplot(1, 2, 2)
-    plt.plot(epochs_list, train_dcs, label='Training DICE')
-    plt.plot(epochs_list, test_dcs, label='Validation DICE')
-    plt.xticks(ticks=list(range(1, epochs + 1, 1)))  
-    plt.title('DICE Coefficient over epochs')
-    plt.xlabel('Epochs')
-    plt.ylabel('DICE')
-    plt.grid()
-    plt.legend()
-
-    plt.tight_layout()
-    plt.show()
-
-    if aug_type == "original":
-        plt.subplot(1, 2, 2)
-        plt.plot(epochs_list, train_cell_percs, label = "Training % Cover")
-        plt.plot(epochs_list, test_cell_percs, label = "Validation % Cover")
-        plt.xticks(ticks=list(range(1, epochs + 1, 1)))  
-        plt.title('% HSPCS Cells in Predicted CHT')
-        plt.xlabel('Epochs')
-        plt.ylabel('DICE')
-        plt.grid()
-        plt.legend()
-
-        plt.tight_layout()
-        plt.show()
+    # plt.figure(figsize=(12, 5))
+    # plt.subplot(1, 2, 1)
+    # plt.plot(epochs_list, train_losses, label='Training Loss')
+    # plt.plot(epochs_list, test_losses, label='Validation Loss')
+    # plt.xticks(ticks=list(range(1, epochs + 1, 1))) 
+    # plt.title('Loss over epochs')
+    # plt.xlabel('Epochs')
+    # plt.ylabel('Loss')
+    # plt.grid()
+    # plt.tight_layout()
+    # 
+    # plt.legend()
+    # 
+    # plt.subplot(1, 2, 2)
+    # plt.plot(epochs_list, train_dcs, label='Training DICE')
+    # plt.plot(epochs_list, test_dcs, label='Validation DICE')
+    # plt.xticks(ticks=list(range(1, epochs + 1, 1)))  
+    # plt.title('DICE Coefficient over epochs')
+    # plt.xlabel('Epochs')
+    # plt.ylabel('DICE')
+    # plt.grid()
+    # plt.legend()
+    # 
+    # plt.tight_layout()
+    # plt.show()
+    # 
+    # if aug_type == "original":
+    #     plt.subplot(1, 2, 2)
+    #     plt.plot(epochs_list, train_cell_percs, label = "Training % Cover")
+    #     plt.plot(epochs_list, test_cell_percs, label = "Validation % Cover")
+    #     plt.xticks(ticks=list(range(1, epochs + 1, 1)))  
+    #     plt.title('% HSPCS Cells in Predicted CHT')
+    #     plt.xlabel('Epochs')
+    #     plt.ylabel('DICE')
+    #     plt.grid()
+    #     plt.legend()
+    # 
+    #     plt.tight_layout()
+    #     plt.show()
 ## TRAIN UNET FUNCTION END --------------------------------------------
 
 ##---------------------=TEST UNET FUNCTION START -------------------------------

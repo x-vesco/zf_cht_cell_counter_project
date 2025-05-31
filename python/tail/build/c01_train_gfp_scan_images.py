@@ -9,6 +9,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+import cv2
 import torch.nn as nn
 import torch.nn.functional as F
 import torchvision.transforms as transforms
@@ -25,9 +26,9 @@ import polars as pl
 
 
 ## loading in all functions to complete pipeline
-import python.tail.build.a01_img_mask_preproc as prp
-import python.tail.build.a02_dataset_transformations as tfm
-import python.tail.build.a03_unet_functions as unf
+import a01_img_mask_preproc as prp
+import a02_dataset_transformations as tfm
+import a03_unet_functions as unf
 
 # root directory
 root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations')
@@ -64,7 +65,7 @@ unf.train_unet(chem_screen_new_dir,
                train_aug_multiply = 5,
                batch_size = 8,
                learning_rate = 3e-4,
-               epochs = 40,
+               epochs = 2,
                fract_cell_threshold=0.7,
                needs_interpol = False, 
                mask_type = "tail",

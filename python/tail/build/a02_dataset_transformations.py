@@ -327,7 +327,7 @@ class TailDataset(Dataset):
         elif mask_type == "hspc":
             mask_np = np.load(mask_path, allow_pickle=True)
             mask_np_binary = (mask_np > 0).astype(int)
-            mask = Image.fromarray(mask_np_binary * 255)
+            mask = Image.fromarray((mask_np_binary * 255).astype(np.uint8), mode="L")
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
 

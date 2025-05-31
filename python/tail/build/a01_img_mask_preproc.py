@@ -90,7 +90,14 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
   
   checked_root_names = []
   for root_name in root_names:
-      fp_check = os.path.join(root_dir,root_name+'.tif')
+      tif_check = os.path.join(root_dir,root_name+'.tif')
+      png_check = os.path.join(root_dir,root_name+'.png')
+      if os.path.exists(tif_check):
+          fp_check = tif_check
+      elif os.path.exists(png_check):
+          fp_check = png_check
+      else:
+          print("Cannot check image dimensions as not .png or .tif")
       image_dim_check = Image.open(fp_check)
       check_w, check_h = image_dim_check.size
       if check_h <= 2048 and check_w <= 2048:
@@ -153,13 +160,14 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
         seg_npy_mask = os.path.join(root_dir,i+'_seg.npy')
 
         # Open the TIFF image
-        tif_load_image = Image.open(tif_image)
+        if not os.path.exists(png_path):
+          tif_load_image = Image.open(tif_image)
         
-        # Convert the image to JPEG format
-        png_image = tif_load_image.convert("RGB")
+          # Convert the image to JPEG format
+          png_image = tif_load_image.convert("RGB")
         
-        # Save the JPEG image
-        png_image.save(png_path)
+          # Save the JPEG image
+          png_image.save(png_path)
         
         # ensure all have masks 
         if os.path.exists(mask_image):
