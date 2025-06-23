@@ -1,4 +1,4 @@
-## NEED CELLPOSE CONDA ENV
+## NEED CELLPOSE IN CONDA ENV
 
 train_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/train')
 test_dir_path = ('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks/test')

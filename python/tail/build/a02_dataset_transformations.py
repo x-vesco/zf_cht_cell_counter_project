@@ -324,10 +324,14 @@ class TailDataset(Dataset):
         
         if mask_type == "tail":
             mask = Image.open(mask_path).convert("L")
+            cht_binary = None
         elif mask_type == "hspc":
             mask_np = np.load(mask_path, allow_pickle=True)
             mask_np_binary = (mask_np > 0).astype(int)
             mask = Image.fromarray((mask_np_binary * 255).astype(np.uint8), mode="L")
+            cht_path = img_path.replace(".png", "_mask.png")
+            cht_np = np.load(cht_path, allow_pickle=True)
+            cht_binary = (cht_path > 0).astype(int)
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
 
@@ -338,6 +342,6 @@ class TailDataset(Dataset):
             image, mask, padding_values, hw_og_dim = self.my_test_segmentation_transforms(self.aug_type, image, mask)
 
         print(padding_values)
-        return image, mask, img_path, padding_values, hw_og_dim
+        return image, mask, img_path, padding_values, hw_og_dim, cht_binary
 
 

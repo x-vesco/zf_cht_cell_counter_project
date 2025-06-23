@@ -1,6 +1,7 @@
 ##purpose: to visualize the results of rerunning the high res models utilizing confusion matrix metrics to find
 ##         suitable models for further training and visualization
 library(tidyverse)
+library(cowplot)
 
 ## vector of parameters
 param_names = c("flow_threshold", "cellprob_threshold")
@@ -14,6 +15,8 @@ param_names = c("flow_threshold", "cellprob_threshold")
 #'
 #'
 #'
+base_sam_df <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/sam_cellpose_base_by_params061725.csv")
+
 summarize_metric <- function(df, metric_prefix) {
   df |>
     pivot_longer(
@@ -56,3 +59,75 @@ p <- ggplot(thresh,
   theme(panel.grid = element_blank())
 print(p)
 }
+
+## NOW FOCUSING ON TRAINED DATA
+fix_uneven_csv_sam <- function(csv_path) {
+    train_sam_slices <- list()
+    s_idx <- 1
+    for (k in 1:nrow(train_sam_dirty)) {
+      if ((k+3) %% 4 == 0) {
+        params <- train_sam_dirty[k, 1:5]
+        data_025 <- train_sam_dirty[k+1, 6:11]
+        data_050 <- train_sam_dirty[k+2, 12:17]
+        data_075 <- train_sam_dirty[k+3, 18:23]
+        one_slice <- cbind(params, data_025, data_050, data_075)
+        train_sam_slices[[s_idx]] <- one_slice
+        s_idx <- s_idx+1
+      }
+    }
+    clean_df <- do.call(rbind, train_sam_slices)
+    return(clean_df)
+}
+train_sam_dirty <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cpsam_061825_loop_results.csv")
+train_sam_df <- fix_uneven_csv_sam(train_sam_dirty)
+
+
+# Get all metric columns with pattern: <metric>_<threshold>
+metric_columns <- colnames(train_sam_df) %>%
+  str_subset("^(ap|tp|fp|fn|recall|f1_score)_")
+
+uniq_metric_thresh <- tibble(
+  var = metric_columns,
+  metric = sub("_[^_]+$", "", metric_columns),
+  thresh = sub(".*_", "", metric_columns)
+) %>%
+  distinct(metric, thresh, var)
+
+
+over_epoch_train <- map2(.x = uniq_metric_thresh$thresh, .y = uniq_metric_thresh$metric, .f = function(thresh, metric) {
+  metric_labels <- c(
+    "ap" = "Average Precision",
+    "tp" = "True Positives",
+    "fp" = "False Positives",
+    "fn" = "False Negatives",
+    "recall" = "Recall",
+    "f1_score" = "F1 Score"
+  )
+  met_name <- if (!is.null(metric_labels[[metric]])) {
+    metric_labels[[metric]]
+  } else {
+    paste("Metric:", metric)
+  }
+
+  subtitle <- paste(met_name, "at I.O.U >=", thresh, "on Test Images")
+  y_name <- paste0(met_name," (I.O.U >= ", thresh, ")")
+  var_of_int <- paste0(metric,"_",thresh)
+
+  ggplot(train_sam_df, aes(x = epoch, y = .data[[var_of_int]], color = factor(learning_rate))) +
+    facet_grid(cellprob_threshold ~ flow_threshold,
+               labeller = labeller(
+                 flow_threshold = c("0" = "Flow: 0", "1" = "Flow: 1", "2" = "Flow: 2"),
+                 cellprob_threshold = c("-2" = "CellProb: -2", "0" = "CellProb: 0", "1" = "CellProb: 1")
+               )) +
+    geom_jitter(width = 5, height = 0) +
+    geom_line(alpha = 0.5) +
+    labs(
+      title = "Cellpose SAM Training Results",
+      subtitle = subtitle,
+      x = "Epoch",
+      y = y_name,
+      color = "Learning Rate"
+    ) +
+    theme_bw()
+})
+

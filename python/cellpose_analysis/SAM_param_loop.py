@@ -163,7 +163,7 @@ for flow_threshold in flow_thresholds:
      for cellprob_threshold in cellprob_thresholds:
         print(f"Running cellpose-SAM: Flow Th= {flow_threshold}, Cellprob Th= {cellprob_threshold}")
  
-        all_pred_masks, all_flows, all_styles = model.eval(all_data, batch_size=32,
+        all_pred_masks, all_flows, all_styles = model.eval(all_data, batch_size=4,
                                                           flow_threshold=flow_threshold, 
                                                           cellprob_threshold=cellprob_threshold, 
                                                           min_size=3,

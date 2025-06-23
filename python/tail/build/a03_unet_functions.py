@@ -192,7 +192,25 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
 
     fractional_cells = detected_cells/max_cell
     return fractional_cells 
-
+  
+def localize_predictions(predictions, mask_data=None, crop_to_mask=False):
+    """
+    localize predictions to CHT region using  mask.
+    args:
+        predictions (list of npys): pred seg masks
+        mask_data (list of npys):  binary CHT masks
+        crop_to_mask (bol): Whether to crop/mask predictions
+    returns:
+        localized_preds (list of npys): Either original or masked/cropped predictions.
+    """
+    if crop_to_mask and mask_data is not None:
+        localized_preds = []
+        for pred, mask in zip(predictions, mask_data):
+            pred_adjusted = np.where(mask > 0, pred, pred-1e6)
+            localized_preds.append(pred_adjusted)
+        return localized_preds
+    else:
+        return predictions
 
 def gen_original_dimension_mask(pred_mask, og_dimensions, padding, mask = True):
   '''
@@ -401,25 +419,29 @@ def train_unet(root_dir,
         train_running_dc = 0
         train_running_cell_perc = 0
 
-        for idx, (img, mask, image_path, padding, hw_og_dim) in enumerate(tqdm(train_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
             mask = mask.float().to(device)
             y_pred = model(img)
             optimizer.zero_grad()
-            
-            dc = dice_coefficient(y_pred, mask)
+            y_pred_only_cht = localize_predictions(y_pred, cht_binary, crop_to_mask=True) ## allows for pos only in cht  
+    
+            ## allows for "ignoring" values not in cht region when calculating loss
             loss = criterion(y_pred, mask)
-            
-            if aug_type == "original":
-                # Compute cell detection percentage for each image in the batch
-                # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-                lefts = padding[0]
-                tops = padding[1]
-                rights = padding[2]
-                bottoms = padding[3]
+            loss = loss * cht_mask.float() ## x1 where CHT, x0 where no CHT
+            loss = loss.sum() / cht_mask.sum() ## now only CHT areas counted
+            dc = dice_coefficient(y_pred_only_cht, mask)
+        
+        if aug_type == "original":
+            # Compute cell detection percentage for each image in the batch
+            # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
+            lefts = padding[0]
+            tops = padding[1]
+            rights = padding[2]
+            bottoms = padding[3]
           
                 train_all_cell_perc = []
-                
+  
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
         
                     # computing single image dice -- connecting to csv of counts
@@ -484,20 +506,23 @@ def train_unet(root_dir,
         test_running_dc = 0
         test_running_cell_perc = 0
         with torch.no_grad():
-            for idx, (img, mask, image_path, padding, hw_og_dim) in enumerate(tqdm(test_loader, position=0, leave=True)):
+            for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary) in enumerate(tqdm(test_loader, position=0, leave=True)):
                 img = img.float().to(device)
                 mask = mask.float().to(device)
                 y_pred = model(img)
+                y_pred_only_cht = localize_predictions(y_pred, cht_binary, crop_to_mask=True) ## allows for pos only in cht  
+        
+                ## allows for "ignoring" values not in cht region when calculating loss
                 loss = criterion(y_pred, mask)
-                dc = dice_coefficient(y_pred, mask)
-
+                loss = loss * cht_mask.float() ## x1 where CHT, x0 where no CHT
+                loss = loss.sum() / cht_mask.sum() ## now only CHT areas counted
+                dc = dice_coefficient(y_pred_only_cht, mask)
 
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
                 tops = padding[1]
                 rights = padding[2]
                 bottoms = padding[3]
-                
                 
                 test_all_cell_perc = []
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
