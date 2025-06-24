@@ -154,28 +154,29 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
           os.makedirs(new_dir)
       
       for i in roots:
-        tif_image = os.path.join(root_dir,i+'.tif')
-        mask_image = os.path.join(root_dir,i+'_mask.png')
-        png_path = os.path.join(root_dir,i+'.png')
-        seg_npy_mask = os.path.join(root_dir,i+'_seg.npy')
+          tif_path = os.path.join(root_dir,i+'.tif')
+          mask_path = os.path.join(root_dir,i+'_mask.png')
+          png_path = os.path.join(root_dir,i+'.png')
+          seg_npy_path = os.path.join(root_dir,i+'_seg.npy')
+  
+          # Open the TIFF image
+          if not os.path.exists(png_path):
+              tif_load_image = Image.open(tif_path)
+            
+              # Convert the image to JPEG format
+              png_image = tif_load_image.convert("RGB")
+            
+              # Save the JPEG image
+              png_image.save(png_path)
+          
+          # ensure all have masks 
+          if os.path.exists(mask_path):
+              shutil.copy(mask_path, os.path.join(new_dir,i+'.png'))
+          if os.path.exists(seg_npy_path):
+              shutil.copy(seg_npy_mask, os.path.join(new_dir,i+'_seg.npy'))
+          if os.path.exists(png_path):
+              shutil.copy(png_path, os.path.join(new_dir,i+'.png'))
 
-        # Open the TIFF image
-        if not os.path.exists(png_path):
-          tif_load_image = Image.open(tif_image)
-        
-          # Convert the image to JPEG format
-          png_image = tif_load_image.convert("RGB")
-        
-          # Save the JPEG image
-          png_image.save(png_path)
-        
-        # ensure all have masks 
-        if os.path.exists(mask_image):
-            shutil.copy(png_path, os.path.join(new_dir,i+'.png'))
-            shutil.copy(mask_image, os.path.join(new_dir,i+'_mask.png'))
-        if os.path.exists(seg_npy_mask):
-            shutil.copy(seg_npy_mask, os.path.join(new_dir,i+'_seg.npy'))
-              
   ## creating train and test subdirectories with png images + masks 
   convert_png_file_path_change(train_roots_all, root_dir, train_dir)
   convert_png_file_path_change(test_roots_all, root_dir, test_dir)

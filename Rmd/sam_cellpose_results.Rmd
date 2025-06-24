@@ -1,5 +1,20 @@
 ---
-title: "sam_cellpose_results"
-output: html_document
+title: "Cellpose SAM -- Results and Documentation"
+author: "Xavier Vesco"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+editor_options: 
+  markdown: 
+    wrap: 72
 ---
+---
+
+```{r}
+reticulate::source
+```
+
+```{r}
+save_path = os.path.expanduser('/workspace/ai_imaging_models/models')
+```
 

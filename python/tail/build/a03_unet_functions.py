@@ -119,11 +119,22 @@ class UNet(nn.Module):
         return out
 
 ## function for dice coefficent 
-def dice_coefficient(prediction, target, epsilon=1e-07):
+def dice_coefficient(prediction, target, epsilon=1e-07, mask_type = "tail", cht_binary = None):
     prediction_copy = prediction.clone()
-
     prediction_copy[prediction_copy < 0] = 0
     prediction_copy[prediction_copy > 0] = 1
+    
+    ## localize predictions to CHT region using binary mask.
+    if mask_type == "hspc" and cht_binary is not None:
+        localized_preds = []
+        cht_binary = cht_binary.float().to(device)
+        for pred, cht in zip(prediction_copy, cht_binary):
+            pred_adjusted = np.where(cht < 1, pred, pred = 0)
+            localized_preds.append(pred_adjusted)
+        if len(prediction_copy) != len(localized_preds):
+            prediction_copy = localized_preds
+        else:
+            print("Error in Recalculating Masks w/o Non CHT region")
 
     intersection = abs(torch.sum(prediction_copy * target))
     union = abs(torch.sum(prediction_copy) + torch.sum(target))
@@ -193,65 +204,47 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     fractional_cells = detected_cells/max_cell
     return fractional_cells 
   
-def localize_predictions(predictions, mask_data=None, crop_to_mask=False):
-    """
-    localize predictions to CHT region using  mask.
-    args:
-        predictions (list of npys): pred seg masks
-        mask_data (list of npys):  binary CHT masks
-        crop_to_mask (bol): Whether to crop/mask predictions
-    returns:
-        localized_preds (list of npys): Either original or masked/cropped predictions.
-    """
-    if crop_to_mask and mask_data is not None:
-        localized_preds = []
-        for pred, mask in zip(predictions, mask_data):
-            pred_adjusted = np.where(mask > 0, pred, pred-1e6)
-            localized_preds.append(pred_adjusted)
-        return localized_preds
-    else:
-        return predictions
 
 def gen_original_dimension_mask(pred_mask, og_dimensions, padding, mask = True):
-  '''
-  pred_mask(np_array) : predicted mask for interpolated, resized (shrunk) images
-  og_dimensions(tuple of 2 integers): should by WidthXHeight of original image
-  padding(tuple: 4 of two integers): padding that created original larger, square image that was subsequently interpolated
-  '''
-  ## previous padding that created large square image before OG interpolation
-  prev_left_pad = padding[0]
-  prev_top_pad = padding[1]
-  prev_right_pad = padding[2]
-  prev_bottom_pad = padding[3]
-  
-  large_square_height = int(prev_top_pad + prev_bottom_pad +og_dimensions[1])
-  large_square_width = int(prev_left_pad + prev_right_pad + og_dimensions[0])
-  
-  if large_square_width != large_square_height:
-    print(f"Height ({large_square_height}) and Width ({large_square_width}) are not equal")
-    return None
-  
-  ## calculate cutoff points
-  right_slice_dim = large_square_height-prev_right_pad
-  top_slice_dim = large_square_height-prev_top_pad
-  
-  if mask == True:
-    pred_mask_copy = pred_mask
-    pred_mask_copy[pred_mask_copy < 0] = 0
-    pred_mask_copy[pred_mask_copy > 0] = 1
-    pil = Image.fromarray((pred_mask_copy * 255).astype(np.uint8))
-  else:
-    pil = Image.fromarray(pred_mask_copy.astype(np.uint8))
-
-  
-  resize_square_mask = transforms.Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
-  large_square_pred_mask = resize_square_mask(pil)
-  
-  # back to numpy, and restore 0/1 or 0/1/2/3/4/...N for cells
-  large_square_pred_mask_np = np.array(large_square_pred_mask)
+    '''
+    pred_mask(np_array) : predicted mask for interpolated, resized (shrunk) images
+    og_dimensions(tuple of 2 integers): should by WidthXHeight of original image
+    padding(tuple: 4 of two integers): padding that created original larger, square image that was subsequently interpolated
+    '''
+    ## previous padding that created large square image before OG interpolation
+    prev_left_pad = padding[0]
+    prev_top_pad = padding[1]
+    prev_right_pad = padding[2]
+    prev_bottom_pad = padding[3]
     
-  og_image = large_square_pred_mask_np[prev_bottom_pad:top_slice_dim, prev_left_pad:right_slice_dim]
-  return(og_image)
+    large_square_height = int(prev_top_pad + prev_bottom_pad +og_dimensions[1])
+    large_square_width = int(prev_left_pad + prev_right_pad + og_dimensions[0])
+    
+    if large_square_width != large_square_height:
+      print(f"Height ({large_square_height}) and Width ({large_square_width}) are not equal")
+      return None
+    
+    ## calculate cutoff points
+    right_slice_dim = large_square_height-prev_right_pad
+    top_slice_dim = large_square_height-prev_top_pad
+    
+    if mask == True:
+      pred_mask_copy = pred_mask
+      pred_mask_copy[pred_mask_copy < 0] = 0
+      pred_mask_copy[pred_mask_copy > 0] = 1
+      pil = Image.fromarray((pred_mask_copy * 255).astype(np.uint8))
+    else:
+      pil = Image.fromarray(pred_mask_copy.astype(np.uint8))
+  
+    
+    resize_square_mask = transforms.Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
+    large_square_pred_mask = resize_square_mask(pil)
+    
+    # back to numpy, and restore 0/1 or 0/1/2/3/4/...N for cells
+    large_square_pred_mask_np = np.array(large_square_pred_mask)
+      
+    og_image = large_square_pred_mask_np[prev_bottom_pad:top_slice_dim, prev_left_pad:right_slice_dim]
+    return(og_image)
 
                 
 ## unique_model_path
@@ -370,16 +363,28 @@ def train_unet(root_dir,
     for filename in train_dir_terms:
       if filename.endswith(mask_suffix):
           mask_path = os.path.join(train_dir, filename)
+          cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
           if mask_type == "tail":
               mask = Image.open(mask_path).convert("L")
               mask_array = np.array(mask)
               mask_np_binary = (mask_array > threshold).astype(np.uint8)
-          elif mask_type == "hspc":
-              mask_np = np.load(mask_path, allow_pickle=True)
-              mask_np_binary = (mask_np > 0).astype(int)
-          pos_pixels = np.count_nonzero(mask_np_binary)
-          neg_pixels = (np.size(mask_np_binary))-pos_pixels
-          print(f"Pos pixels {pos_pixels}")
+              pos_pixels = np.count_nonzero(hspc_np_binary)
+              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
+          elif mask_type == "hspc" and os.path.exists(cht_region_path):
+              cht = Image.open(cht_region_path).convert("L")
+              cht_array = np.array(cht)
+              cht_np_binary = (cht_array > threshold).astype(np.uint8)
+              hspc_np = np.load(mask_path, allow_pickle=True)
+              hspc_np_binary = (mask_np > 0).astype(int)
+              pos_pixels = np.count_nonzero(hspc_np_binary)
+              neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
+          elif mask_type == "hspc" and not os.path.exists(cht_region_path):
+              hspc_np = np.load(mask_path, allow_pickle=True)
+              hspc_np_binary = (mask_np > 0).astype(int)
+              pos_pixels = np.count_nonzero(hspc_np_binary)
+              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
+          else:
+              raise ValueError('mask_type: {mask_type} must be either "tail" or "hspc"')
           if pos_pixels == 0:
               print(f"Warning: no positive pixels in {filename}")
               continue
@@ -396,8 +401,10 @@ def train_unet(root_dir,
 
 
     # i do not know if i need optomizer 
-    if weighted_BCEWithLogitsLoss:
-          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
+    if weighted_BCEWithLogitsLoss and mask_type == "hspc":
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
+    elif weighted_BCEWithLogitsLoss and mask_type == "tail":
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
     else:
           criterion = nn.BCEWithLogitsLoss()
 
@@ -423,83 +430,88 @@ def train_unet(root_dir,
             img = img.float().to(device)
             mask = mask.float().to(device)
             y_pred = model(img)
+            
             optimizer.zero_grad()
-            y_pred_only_cht = localize_predictions(y_pred, cht_binary, crop_to_mask=True) ## allows for pos only in cht  
-    
-            ## allows for "ignoring" values not in cht region when calculating loss
-            loss = criterion(y_pred, mask)
-            loss = loss * cht_mask.float() ## x1 where CHT, x0 where no CHT
-            loss = loss.sum() / cht_mask.sum() ## now only CHT areas counted
-            dc = dice_coefficient(y_pred_only_cht, mask)
-        
-        if aug_type == "original":
-            # Compute cell detection percentage for each image in the batch
-            # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
+            
+            if mask_type == "hspc":
+                cht_binary = cht_binary.float().to(device)
+                
+                ## allows for "ignoring" values not in cht region when calculating loss
+                per_pix_loss = criterion(y_pred, mask)
+                scale_loss = per_pix_loss * cht_binary.float() ## x1 where CHT, x0 where no CHT
+                loss = scale_loss.sum() / cht_binary.float().sum() ## now only CHT areas counted
+            if mask_type == "tail":
+                loss = criterion(y_pred, mask)
+            
+            dc = dice_coefficient(y_pred, mask, mask_type=mask_type)
+            
+             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]
             tops = padding[1]
             rights = padding[2]
             bottoms = padding[3]
-          
-                train_all_cell_perc = []
-  
-                for i in range(img.shape[0]):  # i in [0..batch_size-1]
-        
-                    # computing single image dice -- connecting to csv of counts
-                    single_dice = dice_coefficient(y_pred[i], mask[i]).detach().cpu().numpy()
-                    single_image_path = os.path.basename(image_path[i])
-                    # check if the current image exists in the DataFrame's "real_path" column
-                    df_check = hspcs_count_df.with_columns(
-                        pl.col("real_path").is_in([single_image_path]).alias("contains")
-                    )
+            train_all_cell_perc = []
+
+            for i in range(img.shape[0]):  # i in [0..batch_size-1]
+    
+                # computing single image dice -- connecting to csv of counts
+                single_dice = dice_coefficient(y_pred[i], mask[i], mask_type=mask_type).detach().cpu().numpy()
+                single_image_path = os.path.basename(image_path[i])
+                # check if the current image exists in the DataFrame's "real_path" column
+                df_check = hspcs_count_df.with_columns(
+                    pl.col("real_path").is_in([single_image_path]).alias("contains")
+                )
+                
+                if df_check.select(pl.col("contains").any()).item():
+                  hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
+                  hspcs_comb = hspcs_row.with_columns([
+                        pl.lit(single_dice).alias("single_dice"),
+                        pl.lit(epoch).alias("epoch"),
+                        pl.lit(idx).alias("batch_idx"),
+                        pl.lit(i).alias("term_idx"),
+                        pl.lit("train").alias("train_test_type")
+                  ])
+                  hspcs_counts_df_list.append(hspcs_comb)
+                else:
+                    print("No HSPCs annotation")
                     
-                    if df_check.select(pl.col("contains").any()).item():
-                      hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
-                      hspcs_comb = hspcs_row.with_columns([
-                            pl.lit(single_dice).alias("single_dice"),
-                            pl.lit(epoch).alias("epoch"),
-                            pl.lit(idx).alias("batch_idx"),
-                            pl.lit(i).alias("term_idx"),
-                            pl.lit("train").alias("train_test_type")
-                      ])
-                      hspcs_counts_df_list.append(hspcs_comb)
-                    else:
-                        print("No HSPCs annotation")
-
-                    single_left = int(lefts[i].item())
-                    single_top = int(tops[i].item())
-                    single_right = int(rights[i].item())
-                    single_bottom = int(bottoms[i].item())
-            
-                    #  have one sample's in the form of integers:
-                    single_padding = (single_left, single_top, single_right, single_bottom)
+                single_left = int(lefts[i].item())
+                single_top = int(tops[i].item())
+                single_right = int(rights[i].item())
+                single_bottom = int(bottoms[i].item())
         
-                #     # pass  to 'compute_detected_cell_percentage'
-                #     cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                #                                                  image_path=image_path[i],
-                #                                                  padding=single_padding,
-                #                                                  fract_cell_threshold=0.7)
-                #     if cell_perc is None:
-                #     # skip
-                #       continue
-                #     train_all_cell_perc.append(cell_perc)  
-                # 
-                # train_avg_cell_perc = sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0                      
-
+                #  have one sample's in the form of integers:
+                single_padding = (single_left, single_top, single_right, single_bottom)
+                
+                print(f"image_path::: {image_path[i]}")
+                print(f"single_padding::: {single_padding}")
+                
+                if needs_interpol:
+                  # pass  to 'compute_detected_cell_percentage'
+                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+                                                                 image_path=image_path[i],
+                                                                 padding=single_padding,
+                                                                 fract_cell_threshold=0.7)
+                    if cell_perc is None:
+                        continue ## skip is None
+                    train_all_cell_perc.append(cell_perc)
+              
+            if needs_interpol:
+                train_avg_cell_perc = sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0                      
+                train_running_cell_perc += train_avg_cell_perc
+                train_cell_perc = train_running_cell_perc / (idx + 1)
+                
             train_running_loss += loss.item()
             train_running_dc += dc.item()
-
-            loss.backward()
-            optimizer.step()
-
+  
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
-        if aug_type == "original" and test_cell_percs:
-          train_cell_perc = train_running_cell_perc / (idx + 1)
-
-        train_losses.append(train_loss)
-        train_dcs.append(train_dc)
-        if aug_type == "original" and test_cell_percs:
-            train_cell_percs.append(train_cell_perc)
+        
+        if needs_interpol:
+            train_cell_percs.append(test_cell_perc)
+    
+        train_losses.append(test_loss)
+        train_dcs.append(test_dc)
 
         model.eval()
         test_running_loss = 0
@@ -510,13 +522,16 @@ def train_unet(root_dir,
                 img = img.float().to(device)
                 mask = mask.float().to(device)
                 y_pred = model(img)
-                y_pred_only_cht = localize_predictions(y_pred, cht_binary, crop_to_mask=True) ## allows for pos only in cht  
-        
+                
+                if mask_type == "hspc":
                 ## allows for "ignoring" values not in cht region when calculating loss
-                loss = criterion(y_pred, mask)
-                loss = loss * cht_mask.float() ## x1 where CHT, x0 where no CHT
-                loss = loss.sum() / cht_mask.sum() ## now only CHT areas counted
-                dc = dice_coefficient(y_pred_only_cht, mask)
+                    per_pix_loss = criterion(y_pred, mask)
+                    scale_loss = per_pix_loss * cht_binary.float() ## x1 where CHT, x0 where no CHT
+                    loss = scale_loss.sum() / cht_binary.float().sum() ## now only CHT areas counted
+                if mask_type == "tail":
+                    loss = criterion(y_pred, mask)
+            
+                dc = dice_coefficient(y_pred, mask, mask_type=mask_type)
 
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
@@ -528,7 +543,7 @@ def train_unet(root_dir,
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
                   
                     # computing single image dice -- connecting to csv of counts
-                    single_dice = dice_coefficient(y_pred[i], mask[i])
+                    single_dice = dice_coefficient(y_pred[i], mask[i], mask_type=mask_type)
                     single_image_path = os.path.basename(image_path[i])
                     # check if the current image exists in the DataFrame's "real_path" column
                     df_check = hspcs_count_df.with_columns(
@@ -559,36 +574,32 @@ def train_unet(root_dir,
                     print(f"image_path::: {image_path[i]}")
                     print(f"single_padding::: {single_padding}")
                     
-                    if needs_interpol == True:
+                    if needs_interpol:
                       # pass  to 'compute_detected_cell_percentage'
                         cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
                                                                      image_path=image_path[i],
                                                                      padding=single_padding,
                                                                      fract_cell_threshold=0.7)
                         if cell_perc is None:
-                          # skip
-                          continue
+                            continue ## skip
                         test_all_cell_perc.append(cell_perc)  
                 
-                if needs_interpol == True:
+                if needs_interpol:
                     test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
+                    test_running_cell_perc += test_avg_cell_perc
                         
                 test_running_loss += loss.item()
                 test_running_dc += dc.item()
                 
-                if needs_interpol == True:
-                    test_running_cell_perc += test_avg_cell_perc
-
-    
             test_loss = test_running_loss / (idx + 1)
             test_dc = test_running_dc / (idx + 1)
             
-            if needs_interpol == True:
+            if needs_interpol:
                 test_cell_perc = test_running_cell_perc / (idx + 1)
 
         test_losses.append(test_loss)
         test_dcs.append(test_dc)
-        if needs_interpol == True:
+        if needs_interpol:
             test_cell_percs.append(test_cell_perc)
 
         print("-" * 30)
@@ -599,7 +610,7 @@ def train_unet(root_dir,
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
         print(f"Validation DICE EPOCH {epoch + 1}: {test_dc:.4f}")
-        if needs_interpol == True:
+        if needs_interpol:
           print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
           print("-" * 30)
 
@@ -727,14 +738,6 @@ def test_unet(
     root_dir_with_pth = '_'.join(rest)
     root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
     
-    if weighted_tf == "weighttrue":
-        weighted_BCEWithLogitsLoss = True
-    elif weighted_tf == "weightfalse":
-        weighted_BCEWithLogitsLoss = False
-    else:
-      print("Error: Not correct variable (weighttrue or weightfalse) unloading for weighted_BCEWithLogsitsLoss")
-
-    
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
@@ -788,28 +791,38 @@ def test_unet(
     all_weights_poss = []
     root_dir_terms = os.listdir(root_dir)
     threshold = 128 # You can adjust this threshold as needed
-    for filename in root_dir_terms:
+    
+    for filename in train_dir_terms:
       if filename.endswith(mask_suffix):
-        mask_path = os.path.join(root_dir, filename)
-        mask = Image.open(mask_path).convert('L')
-        mask_array = np.array(image)
-        binary_mask_array = (image_array > threshold).astype(np.uint8)
-        pos_pixels = np.count_nonzero(binary_image_array)
-        total_pixels = np.size(binary_image_array)
-        if pos_pixels == 0:
-          print(f"Warning: no positive pixels in {filename}")
-          continue
-        weight_pos_one = total_pixels/(pos_pixels * 2)
-    if all_weights_poss:
-        average_weight_val = sum(all_weights_poss.values()) / len(all_weights_poss)
-        average_weight_pos = torch.tensor([average_weight_val], dtype=torch.float32)
+          mask_path = os.path.join(train_dir, filename)
+          if mask_type == "tail":
+              mask = Image.open(mask_path).convert("L")
+              mask_array = np.array(mask)
+              mask_np_binary = (mask_array > threshold).astype(np.uint8)
+          elif mask_type == "hspc":
+              mask_np = np.load(mask_path, allow_pickle=True)
+              mask_np_binary = (mask_np > 0).astype(int)
+          pos_pixels = np.count_nonzero(mask_np_binary)
+          neg_pixels = (np.size(mask_np_binary))-pos_pixels
+          print(f"Pos pixels {pos_pixels}")
+          if pos_pixels == 0:
+              print(f"Warning: no positive pixels in {filename}")
+              continue
+          all_weights.append(neg_pixels/(pos_pixels*2))
+          
+    if all_weights:
+        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
+        print(f"The weight of the is sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
+        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
     else:
-        print("No valid masks found — falling back to pos_weight = 1")
-        average_weight_pos = torch.tensor([1.0], dtype=torch.float32)
-
+        print("No valid masks found — using pos_weight = 1")
+        chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
+    
     # i do not know if i need optomizer 
-    if weighted_BCEWithLogitsLoss:
-          criterion = nn.BCEWithLogitsLoss(pos_weight = average_weight_pos)
+    if weighted_BCEWithLogitsLoss and mask_type == "hspc":
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
+    elif weighted_BCEWithLogitsLoss and mask_type == "tail":
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
     else:
           criterion = nn.BCEWithLogitsLoss()
 
@@ -823,7 +836,7 @@ def test_unet(
             img = img.float().to(device)
             mask = mask.float().to(device)
             y_pred = model(img)
-            loss = criterion(y_pred, mask)
+            loss = criterion(y_pred, mask, reduction='none')
             dc = dice_coefficient(y_pred, mask)
             
             ## for use with gen_original_dimension

@@ -65,10 +65,10 @@ def flatten_average_precision(masks_true, masks_pred, thresholds):
 
 ## TEST PARAMETERS -- these are what the loop is based off of 
 n_epochs = [10, 20, 50, 100, 200] ## need to see if decay after this range
-flow_thresholds = [0, 1, 2] ## Took out 0 threshold range (.1-3) higher = more cells
-cellprob_thresholds = [-2, -1] ## range (-6 to 6) lower includes more cells
+flow_thresholds = [0.4, 1] ## Took out 0 threshold range (.1-3) higher = more cells
+cellprob_thresholds = [-2, -1, 0] ## range (-6 to 6) lower includes more cells
 weight_decay =  0.1
-learning_rates = [1e-5, 5e-5, 1e-5]
+learning_rates = [1e-5, 5e-5, 1e-4]
 results = [] ## placeholder for results
 
 # root path for all images and annotations
