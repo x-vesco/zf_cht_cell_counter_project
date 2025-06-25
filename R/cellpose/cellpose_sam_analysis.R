@@ -62,14 +62,15 @@ print(p)
 
 ## NOW FOCUSING ON TRAINED DATA
 fix_uneven_csv_sam <- function(csv_path) {
+    df <- read_csv(csv_path)
     train_sam_slices <- list()
     s_idx <- 1
-    for (k in 1:nrow(train_sam_dirty)) {
+    for (k in 1:nrow(df)) {
       if ((k+3) %% 4 == 0) {
-        params <- train_sam_dirty[k, 1:5]
-        data_025 <- train_sam_dirty[k+1, 6:11]
-        data_050 <- train_sam_dirty[k+2, 12:17]
-        data_075 <- train_sam_dirty[k+3, 18:23]
+        params <- df[k, 1:5]
+        data_025 <- df[k+1, 6:11]
+        data_050 <- df[k+2, 12:17]
+        data_075 <- df[k+3, 18:23]
         one_slice <- cbind(params, data_025, data_050, data_075)
         train_sam_slices[[s_idx]] <- one_slice
         s_idx <- s_idx+1
@@ -78,56 +79,89 @@ fix_uneven_csv_sam <- function(csv_path) {
     clean_df <- do.call(rbind, train_sam_slices)
     return(clean_df)
 }
-train_sam_dirty <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cpsam_061825_loop_results.csv")
-train_sam_df <- fix_uneven_csv_sam(train_sam_dirty)
 
+epoch_plots_sam <- function(df, title_end = "") {
+  # Get all metric columns with pattern: <metric>_<threshold>
+  metric_columns <- colnames(df) %>%
+    str_subset("^(ap|tp|fp|fn|recall|f1_score)_")
 
-# Get all metric columns with pattern: <metric>_<threshold>
-metric_columns <- colnames(train_sam_df) %>%
-  str_subset("^(ap|tp|fp|fn|recall|f1_score)_")
+  uniq_metric_thresh <- tibble(
+    var = metric_columns,
+    metric = sub("_[^_]+$", "", metric_columns),
+    thresh = sub(".*_", "", metric_columns)
+  ) %>%
+    distinct(metric, thresh, var)
 
-uniq_metric_thresh <- tibble(
-  var = metric_columns,
-  metric = sub("_[^_]+$", "", metric_columns),
-  thresh = sub(".*_", "", metric_columns)
-) %>%
-  distinct(metric, thresh, var)
+  over_epoch_train <- map2(.x = uniq_metric_thresh$thresh, .y = uniq_metric_thresh$metric, .f = function(thresh, metric) {
+    metric_labels <- c(
+      "ap" = "Average Precision",
+      "tp" = "True Positives",
+      "fp" = "False Positives",
+      "fn" = "False Negatives",
+      "recall" = "Recall",
+      "f1_score" = "F1 Score"
+    )
+    met_name <- if (!is.null(metric_labels[[metric]])) {
+      metric_labels[[metric]]
+    } else {
+      paste("Metric:", metric)
+    }
+    title <- paste("Cellpose SAM Training Results", title_end)
+    subtitle <- paste(met_name, "at I.O.U >=", thresh, "on Test Images")
+    y_name <- paste0(met_name," (I.O.U >= ", thresh, ")")
+    var_of_int <- paste0(metric,"_",thresh)
 
+    ggplot(df, aes(x = epoch, y = .data[[var_of_int]], color = factor(learning_rate))) +
+      facet_grid(cellprob_threshold ~ flow_threshold,
+                 labeller = labeller(
+                   flow_threshold = c("0" = "Flow: 0", "1" = "Flow: 1", "2" = "Flow: 2"),
+                   cellprob_threshold = c("-2" = "CellProb: -2", "0" = "CellProb: 0", "-1" = "CellProb: -1")
+                 )) +
+      geom_jitter(width = 5, height = 0) +
+      geom_line(alpha = 0.8) +
+      labs(
+        title = title,
+        subtitle = subtitle,
+        x = "Epoch",
+        y = y_name,
+        color = "Learning Rate"
+      ) +
+      theme_bw()
+  }) |>
+    set_names((paste0(uniq_metric_thresh$thresh,"_", uniq_metric_thresh$metric)))
+  return(over_epoch_train)
+}
 
-over_epoch_train <- map2(.x = uniq_metric_thresh$thresh, .y = uniq_metric_thresh$metric, .f = function(thresh, metric) {
-  metric_labels <- c(
-    "ap" = "Average Precision",
-    "tp" = "True Positives",
-    "fp" = "False Positives",
-    "fn" = "False Negatives",
-    "recall" = "Recall",
-    "f1_score" = "F1 Score"
-  )
-  met_name <- if (!is.null(metric_labels[[metric]])) {
-    metric_labels[[metric]]
-  } else {
-    paste("Metric:", metric)
-  }
+train_sam_df <- fix_uneven_csv_sam("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cpsam_061825_loop_results.csv")
+high_lr_no_crop_plots <- epoch_plots_sam(train_sam_df, title_end = "Not Cropped to CHT / High LRs")
 
-  subtitle <- paste(met_name, "at I.O.U >=", thresh, "on Test Images")
-  y_name <- paste0(met_name," (I.O.U >= ", thresh, ")")
-  var_of_int <- paste0(metric,"_",thresh)
+### NOW FOCUSING ON TRAINING AT 06/25 with lower LR and bounding box to ROI
+low_lr_sam <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cpsam_062425_loop_results.csv") |>
+  select(-train_loss)
+low_further_sam <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cpsam_062525_loop_results.csv") |>
+  select(-train_loss)
 
-  ggplot(train_sam_df, aes(x = epoch, y = .data[[var_of_int]], color = factor(learning_rate))) +
-    facet_grid(cellprob_threshold ~ flow_threshold,
-               labeller = labeller(
-                 flow_threshold = c("0" = "Flow: 0", "1" = "Flow: 1", "2" = "Flow: 2"),
-                 cellprob_threshold = c("-2" = "CellProb: -2", "0" = "CellProb: 0", "1" = "CellProb: 1")
-               )) +
-    geom_jitter(width = 5, height = 0) +
-    geom_line(alpha = 0.5) +
-    labs(
-      title = "Cellpose SAM Training Results",
-      subtitle = subtitle,
-      x = "Epoch",
-      y = y_name,
-      color = "Learning Rate"
-    ) +
-    theme_bw()
-})
+low_lr_crop_plots <- epoch_plots_sam(low_lr_sam, title_end = "Cropped to CHT / Low LRs")
 
+low_lr_crop_plots <- epoch_plots_sam(low_lr_sam, title_end = "Cropped to CHT / Low LRs")
+
+uniq_selections <- colnames(low_lr_sam[1:5])
+
+chosen_further_epoch <- low_lr_sam |>
+  filter(ap_0.5 >= 0.1 & recall_0.5 >= 0.1 & f1_score_0.5 >= 0.1) |>
+  distinct(across(all_of(uniq_selections)), .keep_all = TRUE)
+
+tested_params <- chosen_further_epoch[1:4] |> distinct()
+write_csv(tested_params, "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cpsam_0624_all_metrics_abv_0.1.csv")
+
+param_names <- colnames(tested_params)
+tested_params_one_var <- tested_params |>
+  unite("all_param", all_of(param_names), sep = "_", remove = FALSE)
+
+# Add combined param column to full dataset
+all_low_lr_sam <- bind_rows(low_lr_sam, low_further_sam) |>
+  group_by(across(all_of(param_names))) |>
+  filter(any(epoch ==  400)) |>
+  ungroup()
+
+further_training_plots <- epoch_plots_sam(all_low_lr_sam, title_end = "Further Training: Cropped to CHT / Low LRs")

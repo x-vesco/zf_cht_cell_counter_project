@@ -2,19 +2,186 @@
 title: "Cellpose SAM -- Results and Documentation"
 author: "Xavier Vesco"
 date: "`r Sys.Date()`"
-output: 
-  pdf_document:
-editor_options: 
-  markdown: 
+output:
+  html_document:
+    df_print: paged
+  pdf_document: null
+editor_options:
+  markdown:
     wrap: 72
 ---
----
 
-```{r}
-reticulate::source
+```{r, echo=FALSE}
+reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
 ```
 
-```{r}
-save_path = os.path.expanduser('/workspace/ai_imaging_models/models')
+*TLDR: Cellpose-SAM provides moderate results when input images are
+cropped to the CHT's bounding box*
+
+## Introduction
+
+This report outlines the use of
+[Cellpose-SAM](https://doi.org/10.1101/2025.04.28.651001), a generalist
+cell segmentation algorithm model that uses Cellpose's frameworks of
+integrating predictions of binary cell masks with predictions "flows" to
+cell-centers with the robust transformer of Facebook's foundational
+model, SAM. We tested the performance of Cellpose-SAM on images that had
+been cropped to 1014x1014 pixels according to ground truth CHT (caudal
+hematopoietic tissue) masks, centered at the CHT region's geometric
+center, with the major axis on the X axis. Here, we can see that
+
+```{python, echo = TRUE}
+import sys
+import random
+import os
+import shutil
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/test"))
+from regionprops_scratch import dir_image_proc_cht
+
+
+og_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks')
+cht_train_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/delete_later_plz')
+
+three_piece_dir = og_root_dir.replace("chem_screen_test_images_original_size_masks", "temp_show_img_proc_delete")
+
+if not os.path.exists(three_piece_dir):
+    os.mkdir(three_piece_dir)
+if not os.path.exists(cht_train_dir):
+    os.mkdir(cht_train_dir)
+
+og_files = os.listdir(og_root_dir)
+og_imgs = []
+for i in og_files:
+  if i.endswith(".png") and not i.endswith("_mask.png"):
+      og_imgs.append(i)
+  
+random.seed(44320)
+rn_list = random.sample(og_imgs, 3)
+
+for img in rn_list:
+  mask = img.replace(".png", "_mask.png")
+  seg_npy = img.replace(".png", "_seg.npy")
+  shutil.copy(os.path.join(og_root_dir, img), os.path.join(three_piece_dir, img))
+  shutil.copy(os.path.join(og_root_dir, mask), os.path.join(three_piece_dir, mask))
+  shutil.copy(os.path.join(og_root_dir, seg_npy), os.path.join(three_piece_dir, seg_npy))
+
+dir_image_proc_cht(three_piece_dir, cht_train_dir, print_img=True)
+
 ```
 
+**Hyperparameters**
+
+Look to see if certain hyperparameters would yield more accurate models
+for this data. Utilizing these hyperparameters was described by
+[Cellpose
+Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and
+[Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
+
+There are four hyperparameters that were changed throughout models:
+
+1.  *Starting Model*: Pre-trained model provided by cellpose
+2.  *Learning Rate*: Model default is 0.01
+3.  *Flow Threshold*: Determines sensitivity to flow field predictions
+    by comparing flow gradients of predicted ROI with MSE of network's
+    predicted flow. Value is maximum allowed MSE for each mask. **Range
+    = 0.1-3.0, 0 to turn off, higher allows more cells**
+4.  *Cell Probability Threshold*: The network predicts three outputs: X
+    flows, Y flows, and cell probabilities. The probabilities are
+    sigmoid-transformed, **ranging from -6 to +6**. Pixels above the
+    cellprob_threshold are used to determine ROIs. Lower the threshold
+    if fewer ROIs are detected; increase it to reduce excess ROIs,
+    especially in dim areas.
+
+## Low - Res Images
+
+**Images:**
+
+-   pixels: 640 x 480
+-   col: all mCherry stain
+-   number of test images: 23
+-   number of training images: 6
+
+**Image Train/Test Split + Training**
+
+-   images were moved to new directory and then split randomly into
+    train and test at:
+-   `~/xavier_workspace/cellpose_r_modeling/R/loading_high_res_annot_files_cellpose.R`
+-   *dest:* :
+    `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks`
+-   images were trained with conda env and a running a python script at:
+-   `~/xavier_workspace/cellpose_r_modeling/python/opt_low_res_images_loop.py`
+-   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
+
+**Starting Models & hyperparameters**
+
+-   **cyto3**: trained on 100 fluorescent images of cultured neurons,
+    largely generalist model ***or*** **nuclei**: 1,139 images from
+    various sets with largely stained nuclei
+-   learning rates: (0.001, 0.05, 0.02)
+-   number of epochs: (1 - 10)
+-   flow thresholds: (0.5, 0, 1, 2)
+-   cell probability thresholds: (-3, 0, 1)
+
+**Images Results**
+
+
+```{r low_res_initial_analysis.R, echo=FALSE}
+low_res_scatter_plots
+```
+
+## High - Res Images
+
+**Images:**
+
+-   pixels: 5078 x 2467
+-   col: all mCherry stain
+-   number of test images: 19
+-   number of training images: 4
+
+**Image Train/Test Split + Training**
+
+-   images were moved to new directory and then split randomly into
+    train and test at:
+-   `~/xavier_workspace/cellpose_r_modeling/R/loading_low_res_annot_files_cellpose.R`
+-   *dest:* :
+    `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks`
+-   images were trained with conda env and a running a python script at:
+-   `~/xavier_workspace/cellpose_r_modeling/python/opt_high_res_images_loop.py`
+-   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
+
+**Starting Models & hyperparameters**
+
+-   **cyto3**: ***or*** **nuclei** ***or*** [**tissue
+    net**](https://deepcell.readthedocs.io/en/master/data-gallery/tissuenet.html)
+    over 3,000 fluorescent images -- only cell segmentations (no nuclei)
+-   learning rates: (0.001, 0.05, 0.02)
+-   number of epochs: (2, 6, 10, 14, 20)
+-   flow thresholds: (0.4, 1)
+-   cell probability thresholds: (-2, 0)
+
+```{python, echo = FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+from function_viz_1_image_test import images_test_1_image_idx
+
+random.seed(4609)
+rn_list = [random.randint(1, 51) for _ in range(3)]
+
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions")
+model_path = "/workspace/ai_imaging_models/models/models/cpsam_062425_lr5e-05_ft1_ct-2_ep200"
+
+images_test_1_image_idx(
+    image_dir_path=image_dir_path,
+    model_path=model_path,
+    idx=rn_list,
+    pattern=False,
+    simp_npy=True,
+    img_ext=".png",
+    mask_ext="_seg.npy",
+    flow_threshold=1,
+    cellprob_threshold=-2
+)
+
+```

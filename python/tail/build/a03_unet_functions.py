@@ -373,14 +373,14 @@ def train_unet(root_dir,
           elif mask_type == "hspc" and os.path.exists(cht_region_path):
               cht = Image.open(cht_region_path).convert("L")
               cht_array = np.array(cht)
-              cht_np_binary = (cht_array > threshold).astype(np.uint8)
+              cht_np_binary = (cht_array > 0).astype(np.uint8)
               hspc_np = np.load(mask_path, allow_pickle=True)
-              hspc_np_binary = (mask_np > 0).astype(int)
+              hspc_np_binary = (hspc_np > 0).astype(int)
               pos_pixels = np.count_nonzero(hspc_np_binary)
               neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
           elif mask_type == "hspc" and not os.path.exists(cht_region_path):
               hspc_np = np.load(mask_path, allow_pickle=True)
-              hspc_np_binary = (mask_np > 0).astype(int)
+              hspc_np_binary = (hspc_np > 0).astype(int)
               pos_pixels = np.count_nonzero(hspc_np_binary)
               neg_pixels = (np.size(hspc_np_binary))-pos_pixels
           else:
@@ -404,7 +404,7 @@ def train_unet(root_dir,
     if weighted_BCEWithLogitsLoss and mask_type == "hspc":
           criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
     elif weighted_BCEWithLogitsLoss and mask_type == "tail":
-          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
     else:
           criterion = nn.BCEWithLogitsLoss()
 
@@ -435,11 +435,10 @@ def train_unet(root_dir,
             
             if mask_type == "hspc":
                 cht_binary = cht_binary.float().to(device)
-                
                 ## allows for "ignoring" values not in cht region when calculating loss
                 per_pix_loss = criterion(y_pred, mask)
-                scale_loss = per_pix_loss * cht_binary.float() ## x1 where CHT, x0 where no CHT
-                loss = scale_loss.sum() / cht_binary.float().sum() ## now only CHT areas counted
+                scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
+                loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
             if mask_type == "tail":
                 loss = criterion(y_pred, mask)
             
@@ -510,8 +509,8 @@ def train_unet(root_dir,
         if needs_interpol:
             train_cell_percs.append(test_cell_perc)
     
-        train_losses.append(test_loss)
-        train_dcs.append(test_dc)
+        train_losses.append(train_loss)
+        train_dcs.append(train_dc)
 
         model.eval()
         test_running_loss = 0
@@ -524,10 +523,11 @@ def train_unet(root_dir,
                 y_pred = model(img)
                 
                 if mask_type == "hspc":
-                ## allows for "ignoring" values not in cht region when calculating loss
+                    cht_binary = cht_binary.float().to(device)
+                    ## allows for "ignoring" values not in cht region when calculating loss
                     per_pix_loss = criterion(y_pred, mask)
-                    scale_loss = per_pix_loss * cht_binary.float() ## x1 where CHT, x0 where no CHT
-                    loss = scale_loss.sum() / cht_binary.float().sum() ## now only CHT areas counted
+                    scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
+                    loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
                 if mask_type == "tail":
                     loss = criterion(y_pred, mask)
             
@@ -795,16 +795,28 @@ def test_unet(
     for filename in train_dir_terms:
       if filename.endswith(mask_suffix):
           mask_path = os.path.join(train_dir, filename)
+          cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
           if mask_type == "tail":
               mask = Image.open(mask_path).convert("L")
               mask_array = np.array(mask)
               mask_np_binary = (mask_array > threshold).astype(np.uint8)
-          elif mask_type == "hspc":
-              mask_np = np.load(mask_path, allow_pickle=True)
-              mask_np_binary = (mask_np > 0).astype(int)
-          pos_pixels = np.count_nonzero(mask_np_binary)
-          neg_pixels = (np.size(mask_np_binary))-pos_pixels
-          print(f"Pos pixels {pos_pixels}")
+              pos_pixels = np.count_nonzero(hspc_np_binary)
+              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
+          elif mask_type == "hspc" and os.path.exists(cht_region_path):
+              cht = Image.open(cht_region_path).convert("L")
+              cht_array = np.array(cht)
+              cht_np_binary = (cht_array > 0).astype(np.uint8)
+              hspc_np = np.load(mask_path, allow_pickle=True)
+              hspc_np_binary = (hspc_np > 0).astype(int)
+              pos_pixels = np.count_nonzero(hspc_np_binary)
+              neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
+          elif mask_type == "hspc" and not os.path.exists(cht_region_path):
+              hspc_np = np.load(mask_path, allow_pickle=True)
+              hspc_np_binary = (hspc_np > 0).astype(int)
+              pos_pixels = np.count_nonzero(hspc_np_binary)
+              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
+          else:
+              raise ValueError('mask_type: {mask_type} must be either "tail" or "hspc"')
           if pos_pixels == 0:
               print(f"Warning: no positive pixels in {filename}")
               continue

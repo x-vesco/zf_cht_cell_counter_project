@@ -192,14 +192,14 @@ class TailDataset(Dataset):
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
         if cht_binary is not None:
-            cht_binary = TF.tensor(cht_binary)
+            cht_binary = TF.to_tensor(cht_binary)
         ## adds necessary # of pixels -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
         if cht_binary is not None:
             cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
 
-        if self.limiting_dim_16 >= 1024:
+        if self.limiting_dim_16 > 1024:
             # 1) compute the new height/width
             target = math.ceil(self.limiting_dim_16 / 32) * 16
             
@@ -239,12 +239,12 @@ class TailDataset(Dataset):
                 image_patch = TF.hflip(image_patch)
                 mask_patch = TF.hflip(mask_patch)
                 if cht_binary is not None:
-                  cht_binary = TF.hflip(cht_binary, rot_angle)
+                  cht_binary = TF.hflip(cht_binary)
             if random.random() > 0.20:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
                 if cht_binary is not None:
-                    cht_binary = TF.vflip(cht_binary, rot_angle)                
+                    cht_binary = TF.vflip(cht_binary)                
             ## apply above rotation function -- taken from cellpose normalize99
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
@@ -255,12 +255,12 @@ class TailDataset(Dataset):
                 image_patch = TF.hflip(image_patch)
                 mask_patch = TF.hflip(mask_patch)
                 if cht_binary is not None:
-                    cht_binary = TF.hflip(cht_binary, rot_angle)                
+                    cht_binary = TF.hflip(cht_binary)                
             if random.random() > 0.20:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
                 if cht_binary is not None:
-                    cht_binary = TF.vflip(cht_binary, rot_angle)                
+                    cht_binary = TF.vflip(cht_binary)                
         else:
           print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
             
@@ -297,7 +297,7 @@ class TailDataset(Dataset):
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
         if cht_binary is not None:
-            cht_binary = TF.tensor(cht_binary)
+            cht_binary = TF.to_tensor(cht_binary)
 
         ## adds even # of pixels  on each test image + mask
         ## saving padding later to use compute_cell_percentage function
@@ -352,7 +352,7 @@ class TailDataset(Dataset):
             mask_np = np.load(mask_path, allow_pickle=True)
             mask_np_binary = (mask_np > 0).astype(int)
             mask = Image.fromarray((mask_np_binary * 255).astype(np.uint8), mode="L")
-            cht_path = img_path.replace(".png", "_mask.png")
+            cht_path = img_path.replace(".png", "_seg.npy")
             cht_np = np.load(cht_path, allow_pickle=True)
             cht_binary = (cht_np > 0).astype(int)
         else:

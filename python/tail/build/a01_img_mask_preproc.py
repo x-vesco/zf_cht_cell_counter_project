@@ -171,9 +171,9 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
           
           # ensure all have masks 
           if os.path.exists(mask_path):
-              shutil.copy(mask_path, os.path.join(new_dir,i+'.png'))
+              shutil.copy(mask_path, os.path.join(new_dir,i+'_mask.png'))
           if os.path.exists(seg_npy_path):
-              shutil.copy(seg_npy_mask, os.path.join(new_dir,i+'_seg.npy'))
+              shutil.copy(seg_npy_path, os.path.join(new_dir,i+'_seg.npy'))
           if os.path.exists(png_path):
               shutil.copy(png_path, os.path.join(new_dir,i+'.png'))
 
