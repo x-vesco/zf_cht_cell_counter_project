@@ -227,7 +227,7 @@ def dir_image_proc_cht(root_dir, cht_train_dir, print_img = True):
     np.save(new_seg_npy_path, crop_and_pad_cell_seg)
   
     if print_img == True:
-        fig, axes = plt.subplots(2, 2, figsize=(20, 5), constrained_layout=True)
+        fig, axes = plt.subplots(2, 2, figsize=(8, 8), constrained_layout=True)
         
         gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
         gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
@@ -248,11 +248,12 @@ def dir_image_proc_cht(root_dir, cht_train_dir, print_img = True):
         axes[1, 1].imshow(crop_and_pad_mask, cmap="gray")
         axes[1, 1].set_title("Final CHT Mask")
         
-        display(fig)
-
+        plt.show() 
+        
 #root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks'
 #cht_train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions'
 #dir_image_proc_cht(root_dir, cht_train_dir, print_img = True)
+
 
 
 

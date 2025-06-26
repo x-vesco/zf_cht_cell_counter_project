@@ -1,5 +1,5 @@
 ---
-title: "Cellpose SAM -- Results and Documentation"
+title: "Cellpose SAM - Results and Documentation"
 author: "Xavier Vesco"
 date: "`r Sys.Date()`"
 output:
@@ -11,8 +11,12 @@ editor_options:
     wrap: 72
 ---
 
-```{r, echo=FALSE}
+```{r, echo = FALSE, message = FALSE}
+library(reticulate)
+library(tidyverse)
+library(knitr)
 reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
+source('~/xavier_workspace/cellpose_r_modeling/R/cellpose/cellpose_sam_analysis.R')
 ```
 
 *TLDR: Cellpose-SAM provides moderate results when input images are
@@ -28,16 +32,17 @@ cell-centers with the robust transformer of Facebook's foundational
 model, SAM. We tested the performance of Cellpose-SAM on images that had
 been cropped to 1014x1014 pixels according to ground truth CHT (caudal
 hematopoietic tissue) masks, centered at the CHT region's geometric
-center, with the major axis on the X axis. Here, we can see that
+center, with the major axis on the X axis. Here, we can see that this
+automated process creates more consistent training images and reduces
+the technical noise of large areas with no ROIS (cells).
 
-```{python, echo = TRUE}
+```{python, echo = FALSE, message = FALSE}
 import sys
 import random
 import os
 import shutil
 sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/test"))
 from regionprops_scratch import dir_image_proc_cht
-
 
 og_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks')
 cht_train_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/delete_later_plz')
@@ -69,95 +74,136 @@ dir_image_proc_cht(three_piece_dir, cht_train_dir, print_img=True)
 
 ```
 
-**Hyperparameters**
-
-Look to see if certain hyperparameters would yield more accurate models
-for this data. Utilizing these hyperparameters was described by
-[Cellpose
-Settings](https://cellpose.readthedocs.io/en/latest/settings.html#) and
-[Notebook](https://colab.research.google.com/github/MouseLand/cellpose/blob/main/notebooks/run_cellpose_2.ipynb)
-
-There are four hyperparameters that were changed throughout models:
-
-1.  *Starting Model*: Pre-trained model provided by cellpose
-2.  *Learning Rate*: Model default is 0.01
-3.  *Flow Threshold*: Determines sensitivity to flow field predictions
-    by comparing flow gradients of predicted ROI with MSE of network's
-    predicted flow. Value is maximum allowed MSE for each mask. **Range
-    = 0.1-3.0, 0 to turn off, higher allows more cells**
-4.  *Cell Probability Threshold*: The network predicts three outputs: X
-    flows, Y flows, and cell probabilities. The probabilities are
-    sigmoid-transformed, **ranging from -6 to +6**. Pixels above the
-    cellprob_threshold are used to determine ROIs. Lower the threshold
-    if fewer ROIs are detected; increase it to reduce excess ROIs,
-    especially in dim areas.
-
-## Low - Res Images
-
 **Images:**
 
--   pixels: 640 x 480
--   col: all mCherry stain
--   number of test images: 23
--   number of training images: 6
+-   pixels: 1014 x 1014
+-   col: all mCherry
+-   original directory of non-cropped tifs:
+    -   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images`
+-   script to create 1014 x 1014 cropped images:
+    -   `~/xavier_workspace/cellpose_r_modeling/python/tail/test/regionprops_scratch.py`
+-   directory of 1014 x 1014 cropped images:
+    -   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions`
+-   test images: 41
+-   number of training images: 10
 
-**Image Train/Test Split + Training**
+## Testing "Out-Of The Box" Cellpose-SAM on images
 
--   images were moved to new directory and then split randomly into
-    train and test at:
--   `~/xavier_workspace/cellpose_r_modeling/R/loading_high_res_annot_files_cellpose.R`
--   *dest:* :
-    `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks`
--   images were trained with conda env and a running a python script at:
--   `~/xavier_workspace/cellpose_r_modeling/python/opt_low_res_images_loop.py`
--   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
+-   script:
+    `~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/SAM_param_loop.py`
 
-**Starting Models & hyperparameters**
+I sought to see if Cellpose-SAM could perform without training using
+ground-truth images from our laboratory, and without pre-cropping to the
+bounding box of the CHT region. The Bioarxiv paper claimed even greater
+ability to work as a generalist model without training, but in
+hindsight, this was probably not the best use of computational
+resources, and the results were extremely poor.
 
--   **cyto3**: trained on 100 fluorescent images of cultured neurons,
-    largely generalist model ***or*** **nuclei**: 1,139 images from
-    various sets with largely stained nuclei
--   learning rates: (0.001, 0.05, 0.02)
--   number of epochs: (1 - 10)
--   flow thresholds: (0.5, 0, 1, 2)
--   cell probability thresholds: (-3, 0, 1)
+This shows the Average Precision (I.O.U $\ge$ 0.5) over a couple
+different combinations of hyperparameters.
 
-**Images Results**
-
-
-```{r low_res_initial_analysis.R, echo=FALSE}
-low_res_scatter_plots
+```{r, echo = FALSE}
+plot(plot_heatmap_no_train_sam[["0.5"]])
 ```
 
-## High - Res Images
+## Training Cellpose-SAM hyperparameters
 
-**Images:**
+-   All models were trained using Cellpose-SAM
+    -   Cellpose-SAM and Cellpose2 had different learning rate
+        approaches
+        -   Cellpose2 - higher learning rates (0.001, 0.05, 0.1) were
+            discussed when retraining models
+        -   Cellpose-SAM - extremely low learning rates (1e-5, 5e-5,
+            1e-4) in
+            [train_Cellpose-SAM.ipynb](https://github.com/MouseLand/cellpose/blob/8ef88040d9aec85737e12c3f2c2969ecf149f7f0/notebooks/train_Cellpose-SAM.ipynb)
+-   I tested two sets of conditions:
+    -   High learning rates, not cropped to CHT (tested first)
+        -   *Hyperparameters tested*:
+        -   *learning_rates*: [0.001, 0.05, 0.1]
+        -   *flow_thresholds*: [0, 1, 2]
+        -   *cellprob_thresholds*: [-2, -1]
+        -   *epochs* [10, 20, 50, 100, 200]
+    -   Low learning rates, cropped to CHT (tested last)
+        -   *Hyperparameters tested*:
+        -   learning_rates: [1e-05, 5e-05, 1e-04]
+        -   *flow_thresholds*: [0.4, 1]
+        -   *cellprob_thresholds*: [-2, -1, 0]
+        -   *epochs* [10, 20, 50, 100, 200]
+-   Consistent across all samples
+    -   weight decay: 0.01
+    -   batch size: 4
 
--   pixels: 5078 x 2467
--   col: all mCherry stain
--   number of test images: 19
--   number of training images: 4
+### High Learning Rate / No Cropping
 
-**Image Train/Test Split + Training**
+Here we see on the testing images, the Average Precision, or
+$(\frac{TP}{TP + FP + FN})$, decays over time
 
--   images were moved to new directory and then split randomly into
-    train and test at:
--   `~/xavier_workspace/cellpose_r_modeling/R/loading_low_res_annot_files_cellpose.R`
--   *dest:* :
-    `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks`
--   images were trained with conda env and a running a python script at:
--   `~/xavier_workspace/cellpose_r_modeling/python/opt_high_res_images_loop.py`
--   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
+```{r, echo=FALSE}
+high_lr_no_crop_plots[["0.5_ap"]]
+```
 
-**Starting Models & hyperparameters**
+This is because each model quickly begins to predict 0 ROIs in each test
+image.
 
--   **cyto3**: ***or*** **nuclei** ***or*** [**tissue
-    net**](https://deepcell.readthedocs.io/en/master/data-gallery/tissuenet.html)
-    over 3,000 fluorescent images -- only cell segmentations (no nuclei)
--   learning rates: (0.001, 0.05, 0.02)
--   number of epochs: (2, 6, 10, 14, 20)
--   flow thresholds: (0.4, 1)
--   cell probability thresholds: (-2, 0)
+```{r, echo=FALSE}
+high_lr_no_crop_plots[["0.5_fp"]]
+```
+
+### Low Learning Rate / With CHT Bounding-Box Cropping
+
+During training of these images, only the bounding box of the CHT was
+fed into Cellpose-SAM, as Cellpose-SAM takes 256x256 patches so it could
+process these smaller images.
+
+-   AP: $(\frac{TP}{TP + FP + FN})$
+
+```{r, echo=FALSE}
+low_lr_crop_plots[["0.5_ap"]]
+```
+
+-   Recall : $(\frac{TP}{TP + FN})$
+
+```{r, echo=FALSE}
+low_lr_crop_plots[["0.5_recall"]]
+```
+
+-   F1 Score:
+    $(\frac{2*\text{Precision}*\text{Recall}}{\text{Precision}+\text{Recall}})$
+
+    -   Precision : $(\frac{TP}{TP + FP})$
+
+    -   A balance of precision and recall: can this model predict a
+        large extent of ROIs without a large amount of false positives
+
+```{r, echo=FALSE}
+low_lr_crop_plots[["0.5_f1_score"]]
+```
+
+#### Further Training
+
+Models that performed well, where
+$(\mathrm{AP},~\mathrm{Recall},~F_1\ \mathrm{Score}) \geq 0.1 \quad \text{at}~\mathrm{IoU} \geq 0.5$
+were trained to epochs 300 and 400 and tested the same as above
+
+-   Note: Some combinations are as models with these hyperparameters did
+    not meet criteria
+
+```{r, echo = FALSE}
+further_training_plots[["0.5_ap"]]
+```
+
+#### Visualization on Random Images
+
+Here, I just wanted to see what the predictions looked like on three
+random images from the data using a higher-performing (relative) model.
+The model is **cp-sam (LR: 5e-05, Flow Treshold = 1, Cell probability:
+-2, Epochs: 200)**, as this model had the highest
+$F_1 \text{ Score} \ \text{at}~\mathrm{IoU} \geq 0.5$
+
+-   model_path:
+    `"/workspace/ai_imaging_models/models/models/cpsam_062425_lr5e-05_ft1_ct-2_ep200"`
+
+##### Non-Overlapping Images
 
 ```{python, echo = FALSE}
 import sys
@@ -181,7 +227,39 @@ images_test_1_image_idx(
     img_ext=".png",
     mask_ext="_seg.npy",
     flow_threshold=1,
-    cellprob_threshold=-2
+    cellprob_threshold=-2,
+    overlay = False
 )
+```
 
+##### Overlapping Images
+
+$\color{blue}{\text{TP}}$, $\color{red}{\text{FP}}$,
+$\color{green}{\text{FN}}$
+
+```{python, echo = FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+from function_viz_1_image_test import images_test_1_image_idx
+
+random.seed(4609)
+rn_list = [random.randint(1, 51) for _ in range(3)]
+
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions")
+model_path = "/workspace/ai_imaging_models/models/models/cpsam_062425_lr5e-05_ft1_ct-2_ep200"
+
+images_test_1_image_idx(
+    image_dir_path=image_dir_path,
+    model_path=model_path,
+    idx=rn_list,
+    pattern=False,
+    simp_npy=True,
+    img_ext=".png",
+    mask_ext="_seg.npy",
+    flow_threshold=1,
+    cellprob_threshold=-2,
+    overlay = True
+)
 ```

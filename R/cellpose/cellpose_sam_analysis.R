@@ -33,32 +33,38 @@ summarize_metric <- function(df, metric_prefix) {
            sigma = var(value, na.rm = TRUE)) |>
     distinct(flow_threshold, cellprob_threshold, threshold, metric, avg_value, sigma)
 }
+heatplot_across_sam_param <- function(df) {
+    # summaries for all metrics
+    avg_ap <- summarize_metric(df, "ap")
+    avg_recall <- summarize_metric(df, "recall")
+    avg_f1 <- summarize_metric(df, "f1")
 
-# summaries for all metrics
-avg_ap <- summarize_metric(base_sam_df, "ap")
-avg_recall <- summarize_metric(base_sam_df, "recall")
-avg_f1 <- summarize_metric(base_sam_df, "f1")
+    averages <- bind_rows(avg_ap, avg_recall, avg_f1)
 
-averages <- bind_rows(avg_ap, avg_recall, avg_f1)
-
-for (i in unique(averages$threshold)) {
-thresh <- averages |> filter(threshold == i)
-title <- paste0("Base Cellpose-SAM on 51 HSPC images (IoU =", i,")")
-p <- ggplot(thresh,
-       aes(x = factor(cellprob_threshold),
-           y = factor(flow_threshold),
-           fill = avg_value)) +
-  geom_tile(colour = "white", linewidth = 0.4) +
-  geom_text(aes(label = sprintf("%.3f", avg_value)), size = 3) +   # value labels
-  facet_wrap(~ metric, nrow = 1) +
-  scale_fill_viridis_c(option = "C", name = "Avg\nvalue") +
-  labs(x = "Cell-probability threshold",
-       y = "Flow threshold",
-       title = title) +
-  theme_minimal(base_size = 12) +
-  theme(panel.grid = element_blank())
-print(p)
+    plots <- list()
+    for (i in unique(averages$threshold)) {
+        thresh <- averages |> filter(threshold == i)
+        title <- paste0("Base Cellpose-SAM on 51 HSPC images (IoU =", i,")")
+        p <- ggplot(thresh,
+               aes(x = factor(cellprob_threshold),
+                   y = factor(flow_threshold),
+                   fill = avg_value)) +
+          geom_tile(colour = "white", linewidth = 0.4) +
+          geom_text(aes(label = sprintf("%.3f", avg_value)), size = 3) +   # value labels
+          facet_wrap(~ metric, nrow = 1) +
+          scale_fill_viridis_c(option = "C", name = "Avg\nvalue") +
+          labs(x = "Cell-probability threshold",
+               y = "Flow threshold",
+               title = title) +
+          theme_minimal(base_size = 12) +
+          theme(panel.grid = element_blank())
+        plots[[as.character(i)]] <- p
+        append(plots, p)
+    }
+    return(plots)
 }
+
+plot_heatmap_no_train_sam <- heatplot_across_sam_param(base_sam_df)
 
 ## NOW FOCUSING ON TRAINED DATA
 fix_uneven_csv_sam <- function(csv_path) {

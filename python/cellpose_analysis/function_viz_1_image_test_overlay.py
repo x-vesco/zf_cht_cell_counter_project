@@ -105,7 +105,7 @@ def images_test_1_image_idx_overlay(test_dir_path, model_path, idx):
     overlay[(pred_mask_np != 0) & (gt_mask_np == 0)] = color_pred     # Prediction only → Red
     overlay[(pred_mask_np == 0) & (gt_mask_np != 0)] = color_gt       # Ground truth only → Green
 
-    # 🖼️ PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
+    # PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
     fig, axes = plt.subplots(1, 2, figsize=(6, 2))  # Reduce width for tight layout
     
     # Original Image (Left)
@@ -125,4 +125,38 @@ def images_test_1_image_idx_overlay(test_dir_path, model_path, idx):
     # Ensure tight layout without excessive padding
     plt.tight_layout(pad=0.1)  # Set a small padding value
     plt.show()
+
+
+import sys
+import random
+import os
+import shutil
+
+og_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks')
+cht_train_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/delete_later_plz')
+
+three_piece_dir = og_root_dir.replace("chem_screen_test_images_original_size_masks", "temp_show_img_proc_delete")
+
+if not os.path.exists(three_piece_dir):
+    os.mkdir(three_piece_dir)
+if not os.path.exists(cht_train_dir):
+    os.mkdir(cht_train_dir)
+
+og_files = os.listdir(og_root_dir)
+og_imgs = []
+for i in og_files:
+  if i.endswith(".png") and not i.endswith("_mask.png"):
+      og_imgs.append(i)
+  
+random.seed(44320)
+rn_list = random.sample(og_imgs, 3)
+
+for img in rn_list:
+  mask = img.replace(".png", "_mask.png")
+  seg_npy = img.replace(".png", "_seg.npy")
+  shutil.copy(os.path.join(og_root_dir, img), os.path.join(three_piece_dir, img))
+  shutil.copy(os.path.join(og_root_dir, mask), os.path.join(three_piece_dir, mask))
+  shutil.copy(os.path.join(og_root_dir, seg_npy), os.path.join(three_piece_dir, seg_npy))
+
+dir_image_proc_cht(three_piece_dir, cht_train_dir, print_img=True)
 

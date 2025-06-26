@@ -62,7 +62,8 @@ def images_test_1_image_idx(
           img_ext = "png", 
           mask_ext = "_mask.png",
           flow_threshold = None,
-          cellprob_threshold = None):
+          cellprob_threshold = None,
+          overlay=False):
     '''
     function to print three test and train images with corresponding masks for chosen indices
     
@@ -77,6 +78,7 @@ def images_test_1_image_idx(
       simp_npy (bol): TRUE -- when working with recreated seg_npy files after image roations, cht seg, etc.
       img_ext (str): end file type for images "tif" or "png"
       mask_ext (str): end file type for masks "_mask.png" or "_seg.npy"
+      overlay (bol): create overlay of images predicted and true masks on top of image
       
     return:
       2 large images (12inx8in) with image, predicted, and true mask for 3 train (or) 3 test images
@@ -171,29 +173,52 @@ def images_test_1_image_idx(
     for i in idx:
         ## back to original dimensions
         img = np.transpose(img_data[i], (1, 2, 0)) if img_data[i].shape[0] > 1 else img_data[i][0]
-
-        # Plot the test image
-        plt.subplot(3, 1, 1)
-        plt.imshow(img)
-        plt.axis('off')
-        plt.title('Test Image')
+        if overlay:
+            pred_mask_np = img_masks[i] # Predicted Mask
+            gt_mask_np = img_labels[i] # Ground Truth Mask
         
-        # Plot the predicted label
-        plt.subplot(3, 1, 2)
-        plt.imshow(img_masks[i], cmap=cm.nipy_spectral)
-        plt.axis('off')
-        plt.title('Predicted Label')
+            # Create an RGB overlay mask
+            rgb_array = np.zeros((pred_mask_np.shape[0], pred_mask_np.shape[1], 3), dtype=np.uint8)
         
-        # Plot the true label
-        plt.subplot(3, 1, 3)
-        plt.imshow(img_labels[i], cmap=cm.nipy_spectral)
-        plt.axis('off')
-        plt.title('True Label')
+            # Define colors
+            color_pred = [255, 0, 0]      # Red for prediction only
+            color_gt = [0, 255, 0]        # Green for ground truth only
+            color_overlap = [0, 0, 255] # Blue for overlap (both masks)
         
-        # Adjust layout and show the plot
-        plt.tight_layout()
-        plt.show()
+            # Apply colors based on mask values
+            rgb_array[(pred_mask_np != 0) & (gt_mask_np != 0)] = color_overlap  # Overlap → Blue
+            rgb_array[(pred_mask_np != 0) & (gt_mask_np == 0)] = color_pred     # Prediction only → Red
+            rgb_array[(pred_mask_np == 0) & (gt_mask_np != 0)] = color_gt       # Ground truth only → Green
+        
+            # PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
+            fig = plt.figure(figsize=(8, 8), dpi=300)  # 0 tight layout
+            plt.imshow(img, alpha=0.4)  #  original image underneath
+            plt.imshow(rgb_array, alpha=0.8)   # mask
+            plt.axis("off")
+            plt.title("Mask Overlap")
+            plt.tight_layout(pad=0.1)
+            plt.show()
+        else: 
+            # Plot the test image
+            plt.subplot(1, 3, 1)
+            plt.imshow(img)
+            plt.axis('off')
+            plt.title('Test Image')
+            
+            # Plot the predicted label
+            plt.subplot(1, 3, 2)
+            plt.imshow(img_masks[i], cmap=cm.nipy_spectral)
+            plt.axis('off')
+            plt.title('Predicted Label')
+            
+            # Plot the true label
+            plt.subplot(1, 3, 3)
+            plt.imshow(img_labels[i], cmap=cm.nipy_spectral)
+            plt.axis('off')
+            plt.title('True Label')
+            
+            # Adjust layout and show the plot
+            plt.tight_layout()
+            plt.show()
 
-
-
-
+        
