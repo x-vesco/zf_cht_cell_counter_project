@@ -131,7 +131,7 @@ class TailDataset(Dataset):
             raise ValueError("Images directory does not exist")
 
         # list files in each directory
-        input_files = {f for f in os.listdir(full_dir) if f.endswith(".png")}
+        input_files = {f for f in os.listdir(full_dir) if f.endswith(".png") and not f.endswith("_mask.png")}
         if mask_type == "tail":
             mask_files = {f for f in os.listdir(full_dir) if f.endswith("_mask.png")}
         elif mask_type == "hspc":
@@ -215,7 +215,7 @@ class TailDataset(Dataset):
 
             print("  image:", image_patch.shape, 
                   "  mask:", mask_patch.shape)
-        
+        already_printed = False ## just created to stop printing message
         if aug_type == "just_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
@@ -261,9 +261,10 @@ class TailDataset(Dataset):
                 mask_patch = TF.vflip(mask_patch)
                 if cht_binary is not None:
                     cht_binary = TF.vflip(cht_binary)                
-        else:
+        elif and not already_printed:
           print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
-            
+          already_printed = True
+
         # Random color jitter (applied only to input image)
         image_patch = TF.adjust_brightness(image_patch, brightness_factor=random.uniform(0.8, 1.2))
         image_patch = TF.adjust_contrast(image_patch, contrast_factor=random.uniform(0.8, 1.2))
@@ -352,8 +353,9 @@ class TailDataset(Dataset):
             mask_np = np.load(mask_path, allow_pickle=True)
             mask_np_binary = (mask_np > 0).astype(int)
             mask = Image.fromarray((mask_np_binary * 255).astype(np.uint8), mode="L")
-            cht_path = img_path.replace(".png", "_seg.npy")
-            cht_np = np.load(cht_path, allow_pickle=True)
+            cht_path = img_path.replace(".png", "_mask.png")
+            cht_pil = Image.open(cht_path).convert("L")
+            cht_np = np.array(cht_pil)
             cht_binary = (cht_np > 0).astype(int)
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')

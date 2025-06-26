@@ -119,27 +119,13 @@ class UNet(nn.Module):
         return out
 
 ## function for dice coefficent 
-def dice_coefficient(prediction, target, epsilon=1e-07, mask_type = "tail", cht_binary = None):
+def dice_coefficient(prediction, target, epsilon=1e-07):
     prediction_copy = prediction.clone()
     prediction_copy[prediction_copy < 0] = 0
     prediction_copy[prediction_copy > 0] = 1
-    
-    ## localize predictions to CHT region using binary mask.
-    if mask_type == "hspc" and cht_binary is not None:
-        localized_preds = []
-        cht_binary = cht_binary.float().to(device)
-        for pred, cht in zip(prediction_copy, cht_binary):
-            pred_adjusted = np.where(cht < 1, pred, pred = 0)
-            localized_preds.append(pred_adjusted)
-        if len(prediction_copy) != len(localized_preds):
-            prediction_copy = localized_preds
-        else:
-            print("Error in Recalculating Masks w/o Non CHT region")
-
     intersection = abs(torch.sum(prediction_copy * target))
     union = abs(torch.sum(prediction_copy) + torch.sum(target))
     dice = (2. * intersection + epsilon) / (union + epsilon)
-    
     return dice
 
 def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_threshold = 0.7):
@@ -368,8 +354,8 @@ def train_unet(root_dir,
               mask = Image.open(mask_path).convert("L")
               mask_array = np.array(mask)
               mask_np_binary = (mask_array > threshold).astype(np.uint8)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
+              pos_pixels = np.count_nonzero(mask_np_binary)
+              neg_pixels = (np.size(mask_np_binary))-pos_pixels
           elif mask_type == "hspc" and os.path.exists(cht_region_path):
               cht = Image.open(cht_region_path).convert("L")
               cht_array = np.array(cht)
@@ -429,20 +415,20 @@ def train_unet(root_dir,
         for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
             mask = mask.float().to(device)
-            y_pred = model(img)
             
+            y_pred = model(img)
             optimizer.zero_grad()
             
-            if mask_type == "hspc":
+            dc = dice_coefficient(y_pred, mask)
+            
+            if mask_type == "hspc" and cht_binary is not None:
                 cht_binary = cht_binary.float().to(device)
                 ## allows for "ignoring" values not in cht region when calculating loss
                 per_pix_loss = criterion(y_pred, mask)
                 scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
                 loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
-            if mask_type == "tail":
+            elif mask_type == "tail" or cht_binary is None:
                 loss = criterion(y_pred, mask)
-            
-            dc = dice_coefficient(y_pred, mask, mask_type=mask_type)
             
              # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]
@@ -454,7 +440,7 @@ def train_unet(root_dir,
             for i in range(img.shape[0]):  # i in [0..batch_size-1]
     
                 # computing single image dice -- connecting to csv of counts
-                single_dice = dice_coefficient(y_pred[i], mask[i], mask_type=mask_type).detach().cpu().numpy()
+                single_dice = dice_coefficient(y_pred[i], mask[i])
                 single_image_path = os.path.basename(image_path[i])
                 # check if the current image exists in the DataFrame's "real_path" column
                 df_check = hspcs_count_df.with_columns(
@@ -482,8 +468,8 @@ def train_unet(root_dir,
                 #  have one sample's in the form of integers:
                 single_padding = (single_left, single_top, single_right, single_bottom)
                 
-                print(f"image_path::: {image_path[i]}")
-                print(f"single_padding::: {single_padding}")
+                # print(f"image_path::: {image_path[i]}")
+                # print(f"single_padding::: {single_padding}")
                 
                 if needs_interpol:
                   # pass  to 'compute_detected_cell_percentage'
@@ -502,12 +488,15 @@ def train_unet(root_dir,
                 
             train_running_loss += loss.item()
             train_running_dc += dc.item()
+            
+            loss.backward()
+            optimizer.step()
   
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
         
         if needs_interpol:
-            train_cell_percs.append(test_cell_perc)
+            train_cell_percs.append(train_cell_perc)
     
         train_losses.append(train_loss)
         train_dcs.append(train_dc)
@@ -528,10 +517,10 @@ def train_unet(root_dir,
                     per_pix_loss = criterion(y_pred, mask)
                     scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
                     loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
-                if mask_type == "tail":
+                elif mask_type == "tail":
                     loss = criterion(y_pred, mask)
             
-                dc = dice_coefficient(y_pred, mask, mask_type=mask_type)
+                dc = dice_coefficient(y_pred, mask)
 
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
@@ -543,7 +532,7 @@ def train_unet(root_dir,
                 for i in range(img.shape[0]):  # i in [0..batch_size-1]
                   
                     # computing single image dice -- connecting to csv of counts
-                    single_dice = dice_coefficient(y_pred[i], mask[i], mask_type=mask_type)
+                    single_dice = dice_coefficient(y_pred[i], mask[i])
                     single_image_path = os.path.basename(image_path[i])
                     # check if the current image exists in the DataFrame's "real_path" column
                     df_check = hspcs_count_df.with_columns(
