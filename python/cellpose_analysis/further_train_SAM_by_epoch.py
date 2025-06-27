@@ -189,7 +189,7 @@ val_roots, val_data, val_labels, val_mask_data = label_data_extract_fn(test_root
 weight_decay = .001 ### parameter not changed in loop 
 
 ## epochs 200-500, by 50
-n_epochs = range(300, 500, 100)
+n_epochs = [500, 600]
 
 ### list of results that will be concat to df(csv)
 results = []

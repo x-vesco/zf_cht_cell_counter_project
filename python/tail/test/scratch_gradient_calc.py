@@ -7,7 +7,6 @@ from math import atan2, cos, sin, sqrt, pi, log
 import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
-from numpy import linalg as LA
 from tqdm import tqdm
 from datetime import datetime
 
@@ -84,6 +83,14 @@ for root_name in root_names:
   
   
   
-  
+for i, n in enumerate(all_flows):
+    plt.imshow(n[0], cmap='RdBu', origin='lower')
+    plt.show()
+    plt.imshow(n[1], cmap='RdBu', origin='lower')
+    plt.show()
+
+
+
+
   
   
