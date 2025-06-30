@@ -1,5 +1,6 @@
 import copy
 import os
+import torch
 import random
 import shutil
 import zipfile
@@ -9,15 +10,17 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 from datetime import datetime
-
-
-from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt
+from cellpose import io, metrics, dynamics
+import pandas as pd
+from scipy import ndimage as ndi
+from skimage.segmentation import watershed
+from skimage.feature import peak_local_max
+from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
 from skimage.measure import regionprops
-
-root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root'
+from skimage.color import rgb2gray
 
 ## expand path -- list all files in directory
-root_dir = os.path.expanduser(root_dir)
+root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions')
 all_files = os.listdir(root_dir)
 
 root_names = list(set(
@@ -29,7 +32,7 @@ root_names = list(set(
      if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
 ))
 
-def binary_mask_to_2d_flow(seg_np_masks, pad = int(2)):
+def binary_mask_to_2d_flow(seg_np_masks, pad = int(5)):
     '''
     Arg:
     seg_npy_binary_mask (np.array (2D)) : seg_npy np.array with 0,1,2 N unique cell masks
@@ -37,7 +40,7 @@ def binary_mask_to_2d_flow(seg_np_masks, pad = int(2)):
     Output:
     grad_map(np.array) [2, H, W]: Where 1st term is Y-Axis Displacement, 2nd term is X-Axis Displacement
     '''
-    H, W = seg_np_masks.shape
+    H, W = np.shape(seg_np_masks)
     grad_xy = np.zeros((2, H, W), dtype=np.float32)
     
     # 1) find each object’s bbox
@@ -65,29 +68,132 @@ def binary_mask_to_2d_flow(seg_np_masks, pad = int(2)):
     return(grad_xy)
 
 all_flows = []
+all_metrics = []
+
 for root_name in root_names:
     img_path  = os.path.join(root_dir, f"{root_name}.png")
     cht_mask_path = os.path.join(root_dir, f"{root_name}_mask.png")
     seg_cell_path = os.path.join(root_dir, f"{root_name}_seg.npy")
     if os.path.exists(seg_cell_path):
-      seg_y = seg_cell_path
-      print(seg_cell_path)
-      seg_np = np.load(seg_y, allow_pickle = True).item()
+        
+        seg_np = (np.load(seg_cell_path, allow_pickle = True)) 
+        seg_np_binary = (seg_np > 0).astype(int)
+        seg_npy_flt = seg_np_binary.astype(float) - 0.1
+        built_flows = binary_mask_to_2d_flow(seg_np) 
+        
+        pil_image = Image.open(img_path).convert("L")
+        img_np_grey = np.array(pil_image)
 
-      ## one mask
-      seg_np_masks = seg_np["masks"]
+        ## baseline connected components 
+        cc_label = label(seg_np_binary)
+        cc_label_mask = cc_label[0]
+                
+        # intensity-based peaks per component
+        coords = peak_local_max(
+            img_np_grey,
+            labels=cc_label_mask)
+        
+        #  coords to marker image
+        local_max = np.zeros_like(img_np_grey, dtype=bool)
+        local_max[tuple(coords.T)] = True
+        markers = ndi.label(local_max)[0]
+        
+        # Step 4: Apply watershed (only inside mask)
+        watershed_mask = watershed(-img_np_grey, markers=markers, mask=seg_np_binary)
+        
+        recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
+        cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
+        max_size_fraction=0.1, device=torch.device("cpu"))
+
+        ## finding right binding boxes to viz images
+        ys, xs = np.where(recop_masks > 0)
+        if len(xs) > 0 and len(ys) > 0:
+            x_min, x_max = xs.min(), xs.max()
+            y_min, y_max = ys.min(), ys.max()  
+            
+            bbox_recop = recop_masks[y_min+1:y_max+1, x_min+1:x_max+1]
+            bbox_cc = cc_label_mask[y_min+1:y_max+1, x_min+1:x_max+1]
+            bbox_wshd = watershed_mask[y_min+1:y_max+1, x_min+1:x_max+1]
+            
+            ## ground truth
+            gt_mask_np = seg_np[y_min+1:y_max+1, x_min+1:x_max+1]
+        
+            # Create an RGB overlay mask
+            rgb_arr_recop = np.zeros((bbox_recop.shape[0], bbox_recop.shape[1], 3), dtype=np.uint8)
+
+            # Define colors
+            color_pred = [255, 0, 0]      # Red for prediction only
+            color_gt = [255, 255, 255]        # White for ground truth only
+            color_overlap = [0, 0, 255] # Blue for overlap (both masks)
+        
+            # Apply colors based on mask values
+            rgb_arr_recop[(bbox_recop != 0) & (gt_mask_np != 0)] = color_overlap  # Overlap → Blue
+            rgb_arr_recop[(bbox_recop != 0) & (gt_mask_np == 0)] = color_pred     # Prediction only → Red
+            rgb_arr_recop[(bbox_recop == 0) & (gt_mask_np != 0)] = color_gt     # GT only → White
+
+            y_size = gt_mask_np.shape[1]
+            y_size, x_size = gt_mask_np.shape
+            aspect_ratio = y_size / x_size
+            fig_width = 12  # Fixed width
+            fig_height = fig_width * aspect_ratio * 6 ## number of images
       
-      flows = binary_mask_to_2d_flow(seg_np_masks)
-      
-      all_flows.append(flows)
+            # PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
+            fig, axes = plt.subplots(6, 1, figsize=(fig_width, fig_height), constrained_layout=True)
+            
+            for ax in axes:
+                ax.axis("off")
+            ### gets labels for it for the max of the number of things 10 is cushion 
+            cmap = plt.get_cmap('nipy_spectral', (np.max(gt_mask_np)+10))
+
+            
+            axes[0].imshow(built_flows[0][y_min+1:y_max+1, x_min+1:x_max+1], cmap='RdBu')
+            axes[1].imshow(built_flows[1][y_min+1:y_max+1, x_min+1:x_max+1], cmap='RdBu')
+            axes[2].imshow(gt_mask_np, cmap = cmap)
+            axes[3].imshow(rgb_arr_recop)
+            axes[4].imshow(bbox_cc, cmap = cmap)
+            axes[5].imshow(bbox_wshd, cmap = cmap)
+            
+            plt.tight_layout(pad=0.0)
+            plt.show()
+
+
+            
+        thresholds = [0.25, 0.5, 0.75]
+        for thresh in thresholds:
+            ap_recop, tp_recop, fp_recop, fn_recop = map(float, metrics.average_precision(seg_np, recop_masks, threshold=thresh))
+            ap_cc, tp_cc, fp_cc, fn_cc = map(float, metrics.average_precision(seg_np, cc_label_mask, threshold=thresh))
+            ap_wshd, tp_wshd, fp_wshd, fn_wshd = map(float, metrics.average_precision(seg_np, watershed_mask, threshold=thresh))
+            
+            improvement = ap_wshd - ap_cc
+
+
+            metric_dict = {
+                "file": root_name,
+                "threshold": thresh,
+                "ap_recop": ap_recop,
+                "tp_recop": tp_recop,
+                "fp_recop": fp_recop,
+                "fn_recop": fn_recop,
+                "ap_cc": ap_cc,
+                "tp_cc": tp_cc,
+                "fp_cc": fp_cc,
+                "fn_cc": fn_cc,
+                "ap_wshd": ap_wshd,
+                "tp_wshd": tp_wshd,
+                "fp_wshd": fp_wshd,
+                "fn_wshd": fn_wshd,  
+            }
+            all_metrics.append(metric_dict)
+            
+            print(f"Image {root_name}: \n     AP: Cellpose Compute Mask Fxn: {ap_recop:.3f} \n    Watershed:  AP: {ap_wshd:.3f} FP: {fp_wshd:.0f} FN: {fn_wshd:.0f} \n    Watershed Improvement from Connected Components {improvement:.3f}")
+
+metrics_df = pd.DataFrame(all_metrics) ## df 
+
+
+
   
   
-  
-for i, n in enumerate(all_flows):
-    plt.imshow(n[0], cmap='RdBu', origin='lower')
-    plt.show()
-    plt.imshow(n[1], cmap='RdBu', origin='lower')
-    plt.show()
+
 
 
 
