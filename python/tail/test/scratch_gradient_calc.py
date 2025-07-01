@@ -17,7 +17,6 @@ from skimage.segmentation import watershed
 from skimage.feature import peak_local_max
 from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
 from skimage.measure import regionprops
-from skimage.color import rgb2gray
 
 ## expand path -- list all files in directory
 root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions')
@@ -98,7 +97,7 @@ for root_name in root_names:
         local_max[tuple(coords.T)] = True
         markers = ndi.label(local_max)[0]
         
-        # Step 4: Apply watershed (only inside mask)
+        # apply watershed (only inside mask)
         watershed_mask = watershed(-img_np_grey, markers=markers, mask=seg_np_binary)
         
         recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
@@ -145,7 +144,6 @@ for root_name in root_names:
             ### gets labels for it for the max of the number of things 10 is cushion 
             cmap = plt.get_cmap('nipy_spectral', (np.max(gt_mask_np)+10))
 
-            
             axes[0].imshow(built_flows[0][y_min+1:y_max+1, x_min+1:x_max+1], cmap='RdBu')
             axes[1].imshow(built_flows[1][y_min+1:y_max+1, x_min+1:x_max+1], cmap='RdBu')
             axes[2].imshow(gt_mask_np, cmap = cmap)

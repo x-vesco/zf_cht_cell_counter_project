@@ -215,7 +215,9 @@ class TailDataset(Dataset):
 
             print("  image:", image_patch.shape, 
                   "  mask:", mask_patch.shape)
+        
         already_printed = False ## just created to stop printing message
+        
         if aug_type == "just_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
@@ -261,7 +263,7 @@ class TailDataset(Dataset):
                 mask_patch = TF.vflip(mask_patch)
                 if cht_binary is not None:
                     cht_binary = TF.vflip(cht_binary)                
-        elif and not already_printed:
+        elif already_printed == False: 
           print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
           already_printed = True
 
@@ -350,9 +352,7 @@ class TailDataset(Dataset):
             mask = Image.open(mask_path).convert("L")
             cht_binary = None
         elif mask_type == "hspc":
-            mask_np = np.load(mask_path, allow_pickle=True)
-            mask_np_binary = (mask_np > 0).astype(int)
-            mask = Image.fromarray((mask_np_binary * 255).astype(np.uint8), mode="L")
+            mask = np.load(mask_path, allow_pickle=True)
             cht_path = img_path.replace(".png", "_mask.png")
             cht_pil = Image.open(cht_path).convert("L")
             cht_np = np.array(cht_pil)

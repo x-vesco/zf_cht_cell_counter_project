@@ -19,9 +19,20 @@ from torch import optim, nn
 from torch.utils.data import DataLoader, random_split
 from torch.utils.data.dataset import Dataset
 from torchvision import transforms
+from torchvision.transforms import Grayscale
 from tqdm import tqdm
 from datetime import datetime
+import pandas as pd
 
+
+## realated to instance segmentation 
+from scipy import ndimage as ndi
+from skimage.segmentation import watershed, relabel_sequential
+from skimage.feature import peak_local_max
+from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
+from skimage.measure import regionprops
+from skimage.morphology import remove_small_objects
+from cellpose import io, metrics, dynamics
 
 ## loading in TailDataset
 from a02_dataset_transformations import TailDataset
@@ -127,6 +138,113 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     union = abs(torch.sum(prediction_copy) + torch.sum(target))
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
+
+def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, epoch, train_test):
+    '''
+    Args:
+        y_pred (): binary segmentation probability map
+        img (tensor): the original image 
+        mask (tensor): ground-truth HSPC segmentation
+        image_path (str): image's filepath
+        cht_binary (): binary 1=cht, 0=bg
+        thresholds (list of ints): I.O.U >= thresholds for metrics (ap, tp, fn, fp)
+        epoch (int): epoch in training loop
+        train_test (str): training or testing loop
+    Output:
+        metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
+            3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
+    '''
+    
+    all_metrics = [] ## where all dictionaries will be appended to
+    for ypd, ig, mk, im_pth, cht_bin in zip(y_pred, img, mask, image_path, cht_binary):
+    
+        ## img/mask vars must be np.arrays
+        img_name = os.path.basename(im_pth)
+        
+        ## img/mask vars must be np.arrays
+        grayscale_transform = Grayscale(num_output_channels=1)
+        img_grey = grayscale_transform(ig)
+        img_np = img_grey.cpu().numpy()
+        mask_np = mk.cpu().numpy()
+        cht_binary_np = cht_bin.cpu().numpy()
+        
+
+        ## cleaning up y_pred to be binary label
+        ypd_cpy = ypd.detach().cpu().numpy()
+        
+        ## squeeze so no (1,1024,1024)
+        ypd_cpy = ypd_cpy.squeeze()
+        mask_np = mask_np.squeeze()
+        cht_binary_np = cht_binary_np.squeeze()
+        img_np = img_np.squeeze()
+
+        ypd_cpy[ypd_cpy < 0] = 0
+        if ypd_cpy.shape != cht_binary_np.shape:
+            raise ValueError(f"predicted labels {ypd_cpy.shape} and CHT masks {cht_binary_np.shape} must be same shape")
+        ## make sure only predicted cells are in cht  
+        ypd_cpy[(ypd_cpy > 0) & (cht_binary_np > 0)] = 1
+        
+        ## baseline connected components 
+        cc_label = label(ypd_cpy)
+        cc_label_mask = cc_label[0]
+        
+        ## do not want cc_label_mask with many 1-pixel peaks
+        cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+        cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+        
+        # intensity-based peaks per component
+        coords = peak_local_max(
+            img_np,
+            labels=cc_label_mask_seq)
+        
+        # coords to marker image
+        local_max = np.zeros_like(img_np, dtype=bool)
+        local_max[tuple(coords.T)] = True
+        markers = ndi.label(local_max)[0]
+        
+        # apply watershed (only inside mask)
+        watershed_mask = watershed(-img_np, markers=markers, mask=ypd_cpy)
+      
+        
+        ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
+        watershed_min = remove_small_objects(watershed_mask, min_size=4)
+        watershed_min, _, _ = relabel_sequential(watershed_min)
+        watershed_min = np.multiply(watershed_min, ypd_cpy).astype(np.int32)
+
+        ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
+        # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
+        # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
+        # max_size_fraction=0.1, device=torch.device("cpu"))
+      
+        ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
+        inst_masks =  {
+        "connected_comp": cc_label_mask_seq,
+        "watershed_no_rmv": watershed_mask,
+        "watershed_min_4": watershed_min
+        }
+        
+        for name, array in inst_masks.items(): 
+            for thresh in thresholds:
+                ap, tp, fp, fn = map(float, metrics.average_precision(mask_np, array, threshold=thresh))
+                metric_dict = {
+                    "file": img_name,
+                    "threshold": thresh,
+                    "epoch": epoch,
+                    "inst_seg_type": name,
+                    "train_test": train_test,
+                    "ap": ap,
+                    "tp": tp,
+                    "fp": fp,
+                    "fn": fn
+                    }
+                all_metrics.append(metric_dict)
+                        
+    metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
+    mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
+    print("\n=== Average Metrics by Method and Threshold ===")
+    print(mean_by_method_thresh) ## check if human-readable
+    return(metrics_df)
+
 
 def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_threshold = 0.7):
     """
@@ -404,6 +522,7 @@ def train_unet(root_dir,
     test_dcs = []
     test_cell_percs = []
     hspcs_counts_df_list = []
+    ap_dfs = []
 
     for epoch in tqdm(range(epochs)):
         model.train()
@@ -414,12 +533,28 @@ def train_unet(root_dir,
 
         for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
-            mask = mask.float().to(device)
-            
+
+            if mask_type == "hspc":
+                mask_int = mask
+                mask = mask.to(torch.float32)
+                mask = (mask > 0).float().to(device)            
+            elif mask_type == "tail":
+                mask = mask.float().to(device)
+
             y_pred = model(img)
             optimizer.zero_grad()
             
             dc = dice_coefficient(y_pred, mask)
+            if mask_type == "hspc":
+                ap_metrics_df = compare_instance_seg(y_pred=y_pred, 
+                                      img=img, 
+                                      mask=mask_int, 
+                                      image_path=image_path, 
+                                      cht_binary=cht_binary, 
+                                      thresholds = [0.25, 0.50, 0.75], 
+                                      epoch=epoch,
+                                      train_test = "train")
+                ap_dfs.append(ap_metrics_df)
             
             if mask_type == "hspc" and cht_binary is not None:
                 cht_binary = cht_binary.float().to(device)
@@ -489,6 +624,7 @@ def train_unet(root_dir,
             train_running_loss += loss.item()
             train_running_dc += dc.item()
             
+            
             loss.backward()
             optimizer.step()
   
@@ -508,19 +644,38 @@ def train_unet(root_dir,
         with torch.no_grad():
             for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary) in enumerate(tqdm(test_loader, position=0, leave=True)):
                 img = img.float().to(device)
-                mask = mask.float().to(device)
-                y_pred = model(img)
                 
                 if mask_type == "hspc":
+                    mask_int = mask
+                    mask = mask.to(torch.float32)
+                    mask = (mask > 0).float().to(device)            
+                elif mask_type == "tail":
+                    mask = mask.float().to(device)
+                else:
+                    print(f"Mask type: {mask_type} must be hspc or tail")
+                    
+                y_pred = model(img)
+                
+                if mask_type == "hspc" and cht_binary is not None:
                     cht_binary = cht_binary.float().to(device)
                     ## allows for "ignoring" values not in cht region when calculating loss
                     per_pix_loss = criterion(y_pred, mask)
                     scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
                     loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
-                elif mask_type == "tail":
+                elif mask_type == "tail" or cht_binary is None:
                     loss = criterion(y_pred, mask)
             
                 dc = dice_coefficient(y_pred, mask)
+                if mask_type == "hspc":
+                    ap_metrics_df = compare_instance_seg(y_pred=y_pred, 
+                                          img=img, 
+                                          mask=mask_int, 
+                                          image_path=image_path, 
+                                          cht_binary=cht_binary, 
+                                          thresholds = [0.25, 0.50, 0.75], 
+                                          epoch=epoch,
+                                          train_test = "train")
+                    ap_dfs.append(ap_metrics_df)
 
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
@@ -749,7 +904,9 @@ def test_unet(
     # expanding output path
     spec_output_path = os.path.expanduser(output_path) 
     csv_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
+    metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
     spec_output_csv = os.path.join(spec_output_path,csv_save_name)
+    metric_output_csv = os.path.join(spec_output_path,metric_save_name)
     
     # Create the test dataset / loader
     test_dataset = TailDataset(
@@ -924,5 +1081,9 @@ def test_unet(
     # save the polars df as a csv
     test_export_df.write_csv(spec_output_csv)
     
+    ## save ap_dfs panda to csv
+    if mask_type == "hspc": 
+        metric_ap_df = pd.concat(ap_dfs)
+        metric_ap_df.write_csv(metric_output_csv)
 
 
