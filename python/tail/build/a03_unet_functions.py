@@ -191,11 +191,14 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         ## do not want cc_label_mask with many 1-pixel peaks
         cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
         cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
-        
+
         # intensity-based peaks per component
         coords = peak_local_max(
             img_np,
-            labels=cc_label_mask_seq)
+            labels=cc_label_mask_seq, 
+            threshold_rel = 0.3,
+            min_distance=2, 
+            num_peaks_per_label=5)
         
         # coords to marker image
         local_max = np.zeros_like(img_np, dtype=bool)
@@ -204,12 +207,14 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         
         # apply watershed (only inside mask)
         watershed_mask = watershed(-img_np, markers=markers, mask=ypd_cpy)
+        watershed_mask, _, _ = relabel_sequential(watershed_mask)
       
-        
+      
         ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
         watershed_min = remove_small_objects(watershed_mask, min_size=4)
+        watershed_min = watershed_min.astype(np.int32) * ((ypd_cpy > 0).astype(np.int32))
+        print(np.unique(watershed_min))
         watershed_min, _, _ = relabel_sequential(watershed_min)
-        watershed_min = np.multiply(watershed_min, ypd_cpy).astype(np.int32)
 
         ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
         # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
@@ -409,10 +414,10 @@ def train_unet(root_dir,
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     root_base = os.path.basename(root_dir)
     if weighted_BCEWithLogitsLoss:
-      weighted_tf = "weighttrue"
+      weighted_tf = "withweights"
     else:
-      weighted_tf = "weightfalse"
-    save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}")
+      weighted_tf = "noweights"
+    save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
     save_pth = (f"{save_name}_ckpt.pth")
     metric_csv = (f"{save_name}_met.csv")
     hspcs_csv = (f"{save_name}_hspcs_dice.csv")
@@ -495,9 +500,9 @@ def train_unet(root_dir,
           all_weights.append(neg_pixels/(pos_pixels*2))
           
     if all_weights:
-        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
-        print(f"The weight of the is sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
-        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
+        avg_weight_val = sum(all_weights) / len(all_weights)
+        print(f"The weight of the is (Neg/Pos*2) or {avg_weight_val}")
+        chosen_weight = torch.tensor([avg_weight_val], dtype=torch.float32, device=device)
     else:
         print("No valid masks found — using pos_weight = 1")
         chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
@@ -969,8 +974,8 @@ def test_unet(
           all_weights.append(neg_pixels/(pos_pixels*2))
           
     if all_weights:
-        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
-        print(f"The weight of the is sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
+        avg_weight_val = sum(all_weights) / len(all_weights)
+        print(f"The weight is (Neg/Pos*2) or {sqrt_avg_weight_val}")
         chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
     else:
         print("No valid masks found — using pos_weight = 1")
@@ -1084,6 +1089,6 @@ def test_unet(
     ## save ap_dfs panda to csv
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
-        metric_ap_df.write_csv(metric_output_csv)
+        metric_ap_df.to_csv(metric_output_csv, index=False)
 
 

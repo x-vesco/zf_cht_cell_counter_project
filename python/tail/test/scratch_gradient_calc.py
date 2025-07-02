@@ -18,9 +18,20 @@ from skimage.feature import peak_local_max
 from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
 from skimage.measure import regionprops
 
+## monthdayyear str -- first ran on 07-02-2025
+mdy = datetime.now().strftime("%m%d%y")
+
 ## expand path -- list all files in directory
 root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions')
 all_files = os.listdir(root_dir)
+
+## output path
+output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+## filename 
+output_file = (f"comparing_instance_seg_metrics_{mdy}.csv")
+output_csv = os.path.join(output_path, output_file)
+
+
 
 root_names = list(set(
      f.split("_mask.png")[0] if f.endswith("_mask.png") 
@@ -86,11 +97,17 @@ for root_name in root_names:
         ## baseline connected components 
         cc_label = label(seg_np_binary)
         cc_label_mask = cc_label[0]
+        
+        ## do not want cc_label_mask with many 1-pixel peaks
+        cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+        cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
                 
         # intensity-based peaks per component
         coords = peak_local_max(
             img_np_grey,
-            labels=cc_label_mask)
+            labels=cc_label_mask_seq, 
+            min_distance=2, 
+            num_peaks_per_label=5)
         
         #  coords to marker image
         local_max = np.zeros_like(img_np_grey, dtype=bool)
@@ -187,7 +204,7 @@ for root_name in root_names:
 
 metrics_df = pd.DataFrame(all_metrics) ## df 
 
-
+metrics_df.to_csv(output_csv)
 
   
   
