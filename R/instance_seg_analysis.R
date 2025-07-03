@@ -71,6 +71,22 @@ inst_long_met |>
   )
 
 ### NOW FOCUSING ON TRAINING DATA --- WAY DIFF STORY NUMBERS ARE LOW
-weighted_train_data <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_none_of_above_07_02_2025_hspc_temp_train_test_met.csv")
+weighted_train_data <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_none_of_above_07_02_2025_hspc_temp_train_test_withweights_met.csv")
+## function below that offered these results
+# unf.train_unet(hspc_screen_new_root,
+#                model_dir,
+#                output_path,
+#                aug_type='none_of_above',
+#                rgb_to_grey='rgb',
+#                train_aug_multiply = 5,
+#                batch_size = 4,
+#                learning_rate = 3e-4,
+#                epochs = 50,
+#                fract_cell_threshold=0.7,
+#                needs_interpol = False,
+#                mask_type = "hspc",
+#                weighted_BCEWithLogitsLoss = True)
+
+
 
 

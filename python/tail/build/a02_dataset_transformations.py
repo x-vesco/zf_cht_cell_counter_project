@@ -262,6 +262,13 @@ class TailDataset(Dataset):
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
                 if cht_binary is not None:
+                    cht_binary = TF.vflip(cht_binary)  
+        elif aug_type == "original_hspcs":
+            # chose 1/5 of time as train data should reflect common data structure where there is a certain orientation
+            if random.random() > 0.50:
+                image_patch = TF.vflip(image_patch)
+                mask_patch = TF.vflip(mask_patch)
+                if cht_binary is not None:
                     cht_binary = TF.vflip(cht_binary)                
         elif already_printed == False: 
           print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")

@@ -43,15 +43,15 @@ prp.png_train_test_part(hspc_screen_root, hspc_screen_new_root, perc_test = 0.2)
 unf.train_unet(hspc_screen_new_root,
                model_dir,
                output_path,
-               aug_type='none_of_above',
+               aug_type='original_hspcs',
                rgb_to_grey='rgb',
                train_aug_multiply = 5,
-               batch_size = 4,
+               batch_size = 8,
                learning_rate = 3e-4,
-               epochs = 50,
+               epochs = 100,
                fract_cell_threshold=0.7,
                needs_interpol = False, 
-               mask_type = "hspc",
+               mask_type="hspc",
                weighted_BCEWithLogitsLoss = True)
 
 

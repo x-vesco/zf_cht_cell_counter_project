@@ -420,6 +420,7 @@ def train_unet(root_dir,
     save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
     save_pth = (f"{save_name}_ckpt.pth")
     metric_csv = (f"{save_name}_met.csv")
+    ap_metrics_csv = (f"{save_name}_ap_metrics.csv")
     hspcs_csv = (f"{save_name}_hspcs_dice.csv")
     
     print(f"aug_type = {aug_type}")
@@ -500,9 +501,9 @@ def train_unet(root_dir,
           all_weights.append(neg_pixels/(pos_pixels*2))
           
     if all_weights:
-        avg_weight_val = sum(all_weights) / len(all_weights)
-        print(f"The weight of the is (Neg/Pos*2) or {avg_weight_val}")
-        chosen_weight = torch.tensor([avg_weight_val], dtype=torch.float32, device=device)
+        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
+        print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
+        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
     else:
         print("No valid masks found — using pos_weight = 1")
         chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
@@ -794,7 +795,8 @@ def train_unet(root_dir,
     ## unique output path for csv 
     metric_output_path = os.path.join(output_path,metric_csv)
     hspcs_count_output_path = os.path.join(output_path,hspcs_csv)
-    
+    ap_metrics_output_path = os.path.join(output_path,ap_metrics_csv)
+
     # save the polars df as a csv
     df_loss_dc_export.write_csv(metric_output_path)
     
@@ -810,6 +812,11 @@ def train_unet(root_dir,
     # Now concatenate
     hspcs_counts_df = pl.concat(hspcs_counts_df_list, how="vertical")
     hspcs_counts_df.write_csv(hspcs_count_output_path)
+    
+        ## save ap_dfs panda to csv
+    if mask_type == "hspc": 
+        metric_ap_df = pd.concat(ap_dfs)
+        metric_ap_df.to_csv(ap_metrics_output_path, index=False)
 
     # plt.figure(figsize=(12, 5))
     # plt.subplot(1, 2, 1)
