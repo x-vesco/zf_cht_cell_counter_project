@@ -168,6 +168,8 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         mask_np = mk.cpu().numpy()
         cht_binary_np = cht_bin.cpu().numpy()
         
+        ## printing true/falses
+        print_hspcs = False
 
         ## cleaning up y_pred to be binary label
         ypd_cpy = ypd.detach().cpu().numpy()
@@ -192,6 +194,9 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
         cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
 
+        ## since cropping -- need to relabel the crops
+        mask_np, _, _ = relabel_sequential(mask_np)
+
         # intensity-based peaks per component
         coords = peak_local_max(
             img_np,
@@ -213,7 +218,6 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
         watershed_min = remove_small_objects(watershed_mask, min_size=4)
         watershed_min = watershed_min.astype(np.int32) * ((ypd_cpy > 0).astype(np.int32))
-        print(np.unique(watershed_min))
         watershed_min, _, _ = relabel_sequential(watershed_min)
 
         ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
@@ -298,9 +302,7 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
         seg_mask_resize_img_shrunk = shrink_mask(seg_mask_resize_img)
         seg_mask_resize_np = np.array(seg_mask_resize_img_shrunk)
         seg_mask_resize = np.rint(seg_mask_resize_np).astype(np.uint8)
-        print(f"seg_mask_resize: {seg_mask_resize.shape} pred_mask {pred_mask.shape}")
-        print(f"{target_h} - height {target_w} - width")
-                                
+
     max_cell = max(1, seg_mask_resize.max())
 
     detected_cells = 0
@@ -598,8 +600,10 @@ def train_unet(root_dir,
                         pl.lit("train").alias("train_test_type")
                   ])
                   hspcs_counts_df_list.append(hspcs_comb)
-                else:
-                    print("No HSPCs annotation")
+                # else:
+                #     # if print_hspcs == False:
+                #     #     print("No HSPCs annotation")
+                #     #     print_hspcs = True
                     
                 single_left = int(lefts[i].item())
                 single_top = int(tops[i].item())
@@ -680,7 +684,7 @@ def train_unet(root_dir,
                                           cht_binary=cht_binary, 
                                           thresholds = [0.25, 0.50, 0.75], 
                                           epoch=epoch,
-                                          train_test = "train")
+                                          train_test = "test")
                     ap_dfs.append(ap_metrics_df)
 
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
@@ -710,9 +714,8 @@ def train_unet(root_dir,
                             pl.lit("test").alias("train_test_type")
                       ])
                       hspcs_counts_df_list.append(hspcs_comb)
-                    else:
-                        print("No HSPCs annotation")
-                    
+                    # else:
+
                     single_left = int(lefts[i].item())
                     single_top = int(tops[i].item())
                     single_right = int(rights[i].item())
@@ -721,9 +724,7 @@ def train_unet(root_dir,
                     #  have one sample's in the form of integers:
                     single_padding = (single_left, single_top, single_right, single_bottom)
                     
-                    print(f"image_path::: {image_path[i]}")
-                    print(f"single_padding::: {single_padding}")
-                    
+
                     if needs_interpol:
                       # pass  to 'compute_detected_cell_percentage'
                         cell_perc = compute_detected_cell_percentage(mask=y_pred[i],

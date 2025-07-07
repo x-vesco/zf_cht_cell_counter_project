@@ -28,7 +28,9 @@ metric_hash <- c(
   'fp'="False Positive",
   'fn'="False Negative",
   'arecall'="Recall",
-  'af1' = "F-1 Score")
+  'af1' = "F-1 Score",
+  'dc'= "DICE coefficient",
+  'loss' = "Weighted Loss")
 
 ## "long" file that is easier to analyze for just i.o.u = 0.5
 inst_met <- do.call(rbind, three_dfs)
@@ -66,12 +68,13 @@ inst_long_met |>
     aes(x = -Inf, y = Inf, label = label),
     hjust = -0.1, vjust = 1.0,
     inherit.aes = TRUE,
-    size = 5,
+    size = 4,
     alpha = 0.5
   )
 
 ### NOW FOCUSING ON TRAINING DATA --- WAY DIFF STORY NUMBERS ARE LOW
-weighted_train_data <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_none_of_above_07_02_2025_hspc_temp_train_test_withweights_met.csv")
+wgt_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_hspcs_07_03_2025_hspc_temp_train_test_withweights_ap_metrics.csv")
+wgt_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_hspcs_07_03_2025_hspc_temp_train_test_withweights_met.csv")
 ## function below that offered these results
 # unf.train_unet(hspc_screen_new_root,
 #                model_dir,
@@ -87,6 +90,80 @@ weighted_train_data <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/A
 #                mask_type = "hspc",
 #                weighted_BCEWithLogitsLoss = True)
 
+sum_stats_crop <- crop_ap_metrics |>
+  mutate(arecall = tp/(tp+fn)) |>
+  mutate(af1 = (2*ap*arecall)/(ap+arecall)) |>
+  group_by(file, threshold, epoch, inst_seg_type, train_test) |>
+  summarise(
+    avg_ap = mean(ap),
+    sd_ap = sd(ap),
+    avg_tp = mean(tp),
+    avg_fp = mean(fp),
+    sd_fp = sd(fp),
+    avg_fn = mean(fn),
+    sd_fn = sd(fn),
+    avg_arecall = mean(arecall),
+    sd_arecall = sd(arecall),
+    avg_af1 = mean(af1),
+    sd_af1 = sd(af1))
 
+sum_stats_crop_long <- sum_stats_crop |>
+  pivot_longer(
+    cols = starts_with("avg_") | starts_with("sd_"),
+    names_to = c("stat", "metric"),
+    names_pattern = "(avg|sd)_(.*)",
+    values_to = "value"
+  ) |>
+  pivot_wider(
+    names_from = stat,
+    values_from = value
+  )
+ofive_sum_stats <- sum_stats_crop |> filter(threshold == 0.5)
+ggplot(ofive_sum_stats, aes(x = epoch, y = avg_ap, color = inst_seg_type)) +
+  geom_line() +
+  facet_wrap(~train_test)
+
+## notes for Rmd -- poor training with unweighted loss function
+
+crop_ap_metrics <- read_csv()
+crop_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_hspcs_07_07_2025_patches_hspcs_cht_split_withweights_met.csv")
+crop_ls_long <- crop_losses |>
+  pivot_longer(cols = ends_with("loss"),
+               names_to = "group_a",
+               values_to = "loss") |>
+  pivot_longer(cols = ends_with("dc"),
+               names_to = "group_b",
+               values_to = "dc") |>
+  mutate(group_a = str_replace(group_a, "\\_.*", ""),
+         group_b = str_replace(group_b, "\\_.*", "")) |>
+  filter(group_a == group_b) |>
+  pivot_longer(cols = c("loss", "dc"),
+               names_to = "metric",
+               values_to = "value") |>
+  distinct(group_a, metric, value, epochs_list) |>
+  ggplot(aes(x = epochs_list, y = value, colour = group_a)) +
+  geom_line() +
+  facet_wrap(~ metric, labeller = as_labeller(metric_hash)) +
+  theme_minimal() +
+  labs(title = "HSPC Cell Segmentation Learning",
+       subtitle = "96x96 Overlayed Cropped Images",
+       y = "Average",
+       x = "Epoch",
+       color = "Group")
+
+
+# unf.train_unet(new_crop_hspc,
+#                model_dir,
+#                output_path,
+#                aug_type='original_hspcs',
+#                rgb_to_grey='rgb',
+#                train_aug_multiply = 3,
+#                batch_size = 32,
+#                learning_rate = 3e-4,
+#                epochs = 100,
+#                fract_cell_threshold=0.7,
+#                needs_interpol = False,
+#                mask_type="hspc",
+#                weighted_BCEWithLogitsLoss = True)
 
 

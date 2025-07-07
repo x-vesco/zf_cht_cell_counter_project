@@ -213,11 +213,10 @@ class TailDataset(Dataset):
             if cht_binary is not None:
                 cht_binary = resize_mask(cht_binary)
 
-            print("  image:", image_patch.shape, 
-                  "  mask:", mask_patch.shape)
+            # print("  image:", image_patch.shape, 
+            #       "  mask:", mask_patch.shape)
         
-        already_printed = False ## just created to stop printing message
-        
+
         if aug_type == "just_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
@@ -264,15 +263,14 @@ class TailDataset(Dataset):
                 if cht_binary is not None:
                     cht_binary = TF.vflip(cht_binary)  
         elif aug_type == "original_hspcs":
-            # chose 1/5 of time as train data should reflect common data structure where there is a certain orientation
+            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
             if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
                 if cht_binary is not None:
                     cht_binary = TF.vflip(cht_binary)                
-        elif already_printed == False: 
-          print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
-          already_printed = True
+        else: 
+            print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
 
         # Random color jitter (applied only to input image)
         image_patch = TF.adjust_brightness(image_patch, brightness_factor=random.uniform(0.8, 1.2))
@@ -302,7 +300,6 @@ class TailDataset(Dataset):
         
         ## finding (HeightxWidth for previous )
         hw_og_dim = image_patch.size
-        print(f"Height Width value is {hw_og_dim}")
 
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
@@ -330,8 +327,8 @@ class TailDataset(Dataset):
             if cht_binary is not None:
                 cht_binary  = resize_mask(cht_binary)
             
-            print("  image:", image_patch.shape, 
-                  "  mask:", mask_patch.shape)
+            # print("  image:", image_patch.shape, 
+            #       "  mask:", mask_patch.shape)
 
         if aug_type in ("normalize_rotation", "normalize_original"):
             image_patch_np = image_patch.cpu().numpy()
@@ -373,7 +370,6 @@ class TailDataset(Dataset):
         elif self.dataset_type == "test":
             image, mask, padding_values, hw_og_dim, cht_binary = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary)
 
-        print(padding_values)
         return image, mask, img_path, padding_values, hw_og_dim, cht_binary
 
 

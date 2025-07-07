@@ -50,7 +50,7 @@ unf.train_unet(hspc_screen_new_root,
                learning_rate = 3e-4,
                epochs = 100,
                fract_cell_threshold=0.7,
-               needs_interpol = False, 
+               needs_interpol = False,
                mask_type="hspc",
                weighted_BCEWithLogitsLoss = True)
 

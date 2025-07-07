@@ -191,9 +191,9 @@ def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None,  print_img = T
           print(f"rot angle:{rot_angle}")
             
           ## rotate   
-          img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
-          mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False)
-          cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False)
+          img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True)
+          mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True)
+          cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True)
           
           ## getting height and width for new image
           height_img, width_img, chan_img = img_np_rot.shape
