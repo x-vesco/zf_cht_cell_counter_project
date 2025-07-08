@@ -375,7 +375,9 @@ def train_unet(root_dir,
                fract_cell_threshold = 0.7,
                needs_interpol = True,
                mask_type = "tail",
-               weighted_BCEWithLogitsLoss = False):
+               weighted_BCEWithLogitsLoss = False, 
+               starting_model = None,
+               number_non_improve = 10):
 
     """
     Function to load in datasets created by Torchvision transformations,
@@ -399,6 +401,7 @@ def train_unet(root_dir,
     fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
     mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
+    starting_model(str): path to a previous model to start at those given weights 
 
     output:
     saved_model(.pth): state dictionary of Pytorch model at diff checkpoints
@@ -412,6 +415,8 @@ def train_unet(root_dir,
     # getting date to save in output names 
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
+    ## counter for no improvement
+    n_stagnent = 0
     
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     root_base = os.path.basename(root_dir)
@@ -463,6 +468,12 @@ def train_unet(root_dir,
 
     # using Adam optomizer 
     model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    
+    ## loads in previous model if is not None 
+    if starting_model is not None:
+        model.load_state_dict(torch.load(starting_model))
+
+    
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
 
     # calculating average weight for class imbalence
@@ -531,6 +542,7 @@ def train_unet(root_dir,
     test_cell_percs = []
     hspcs_counts_df_list = []
     ap_dfs = []
+    epochs_list = []
 
     for epoch in tqdm(range(epochs)):
         model.train()
@@ -538,17 +550,18 @@ def train_unet(root_dir,
         train_running_loss = 0
         train_running_dc = 0
         train_running_cell_perc = 0
-
+        epochs_list.append(epoch+1)
+  
         for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
-
+  
             if mask_type == "hspc":
                 mask_int = mask
                 mask = mask.to(torch.float32)
                 mask = (mask > 0).float().to(device)            
             elif mask_type == "tail":
                 mask = mask.float().to(device)
-
+  
             y_pred = model(img)
             optimizer.zero_grad()
             
@@ -564,7 +577,7 @@ def train_unet(root_dir,
                                       train_test = "train")
                 ap_dfs.append(ap_metrics_df)
             
-            if mask_type == "hspc" and cht_binary is not None:
+            if mask_type == "hspc" and torch.any(cht_binary > 0):
                 cht_binary = cht_binary.float().to(device)
                 ## allows for "ignoring" values not in cht region when calculating loss
                 per_pix_loss = criterion(y_pred, mask)
@@ -579,7 +592,7 @@ def train_unet(root_dir,
             rights = padding[2]
             bottoms = padding[3]
             train_all_cell_perc = []
-
+  
             for i in range(img.shape[0]):  # i in [0..batch_size-1]
     
                 # computing single image dice -- connecting to csv of counts
@@ -646,7 +659,7 @@ def train_unet(root_dir,
     
         train_losses.append(train_loss)
         train_dcs.append(train_dc)
-
+  
         model.eval()
         test_running_loss = 0
         test_running_dc = 0
@@ -666,7 +679,7 @@ def train_unet(root_dir,
                     
                 y_pred = model(img)
                 
-                if mask_type == "hspc" and cht_binary is not None:
+                if mask_type == "hspc" and torch.any(cht_binary > 0):
                     cht_binary = cht_binary.float().to(device)
                     ## allows for "ignoring" values not in cht region when calculating loss
                     per_pix_loss = criterion(y_pred, mask)
@@ -686,7 +699,7 @@ def train_unet(root_dir,
                                           epoch=epoch,
                                           train_test = "test")
                     ap_dfs.append(ap_metrics_df)
-
+  
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
                 tops = padding[1]
@@ -715,7 +728,7 @@ def train_unet(root_dir,
                       ])
                       hspcs_counts_df_list.append(hspcs_comb)
                     # else:
-
+  
                     single_left = int(lefts[i].item())
                     single_top = int(tops[i].item())
                     single_right = int(rights[i].item())
@@ -724,7 +737,7 @@ def train_unet(root_dir,
                     #  have one sample's in the form of integers:
                     single_padding = (single_left, single_top, single_right, single_bottom)
                     
-
+  
                     if needs_interpol:
                       # pass  to 'compute_detected_cell_percentage'
                         cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
@@ -747,26 +760,39 @@ def train_unet(root_dir,
             
             if needs_interpol:
                 test_cell_perc = test_running_cell_perc / (idx + 1)
-
+  
         test_losses.append(test_loss)
         test_dcs.append(test_dc)
         if needs_interpol:
             test_cell_percs.append(test_cell_perc)
-
+        
         print("-" * 30)
         print(f"Training Loss EPOCH {epoch + 1}: {train_loss:.4f}")
         print(f"Training DICE EPOCH {epoch + 1}: {train_dc:.4f}")
         if aug_type == "original" and needs_interpol == True:
-          print(f"Training Cell % Cover {epoch + 1}: {train_cell_perc:.4f}")
+          print(f"Training Cell %epochs Cover {epoch + 1}: {train_cell_perc:.4f}")
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
         print(f"Validation DICE EPOCH {epoch + 1}: {test_dc:.4f}")
         if needs_interpol:
           print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
           print("-" * 30)
+          
+        ## NEEDS TO BE LAST -- IF NOT WILL BREAK PREMATRUALY 
+        ## counts the number of times -- has not improved
+        if epoch == 0:
+            min_test_loss = min(test_losses) # making sure doesnt take current one
+        else:
+            min_test_loss = min(test_losses[:-1]) # making sure doesnt take current one
+  
+        if test_loss < min_test_loss:
+            n_stagnent = 0
+        else:
+            n_stagnent += 1
+        if n_stagnent >= number_non_improve:
+            break ## stop the ra
 
-    epochs_list = list(range(1, epochs + 1))
-    
+
     # creating polar structure 
     df_loss_dc_export = pl.DataFrame({
         "epochs_list": epochs_list,
@@ -775,8 +801,8 @@ def train_unet(root_dir,
         "train_dc": train_dcs,
         "test_dc": test_dcs
     })
-
-
+  
+  
     if train_cell_percs:  # only add these columns if they exist
       df_loss_dc_export = df_loss_dc_export.with_columns(
           pl.Series("train_cell_perc", train_cell_percs)
@@ -797,28 +823,33 @@ def train_unet(root_dir,
     metric_output_path = os.path.join(output_path,metric_csv)
     hspcs_count_output_path = os.path.join(output_path,hspcs_csv)
     ap_metrics_output_path = os.path.join(output_path,ap_metrics_csv)
-
+  
     # save the polars df as a csv
     df_loss_dc_export.write_csv(metric_output_path)
     
     ## concentrate and then save hspcs count as csv
-    # First, determine a standard schema based on the first DataFrame
-    schema = hspcs_counts_df_list[0].schema
+    # first, determine a standard schema based on the first DataFrame
+    if hspcs_counts_df_list:
+        schema = hspcs_counts_df_list[0].schema
+        
+        # all df to same schema
+        hspcs_counts_df_list = [
+            i.cast(schema) for i in hspcs_counts_df_list
+        ]
     
-    # all df to same schema
-    hspcs_counts_df_list = [
-        i.cast(schema) for i in hspcs_counts_df_list
-    ]
-
-    # Now concatenate
-    hspcs_counts_df = pl.concat(hspcs_counts_df_list, how="vertical")
-    hspcs_counts_df.write_csv(hspcs_count_output_path)
+        # Now concatenate
+        hspcs_counts_df = pl.concat(hspcs_counts_df_list, how="vertical")
+        hspcs_counts_df.write_csv(hspcs_count_output_path)
+    else:
+        print("hspcs_counts_df_list is empty. No export of hspcs counts.")
     
-        ## save ap_dfs panda to csv
+    ## save ap_dfs panda to csv
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(ap_metrics_output_path, index=False)
-
+        
+    return(model_path)    
+  
     # plt.figure(figsize=(12, 5))
     # plt.subplot(1, 2, 1)
     # plt.plot(epochs_list, train_losses, label='Training Loss')

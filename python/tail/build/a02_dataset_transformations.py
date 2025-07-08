@@ -191,13 +191,12 @@ class TailDataset(Dataset):
         ## converting to tensor
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
-        if cht_binary is not None:
+        if torch.any(cht_binary > 0):
             cht_binary = TF.to_tensor(cht_binary)
         ## adds necessary # of pixels -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
-        if cht_binary is not None:
-            cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
+        cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
 
         if self.limiting_dim_16 > 1024:
             # 1) compute the new height/width
@@ -210,7 +209,7 @@ class TailDataset(Dataset):
             # if image_patch is already a Tensor (C,H,W) in [0..1]:
             image_patch = resize_img(image_patch)
             mask_patch  = resize_mask(mask_patch)
-            if cht_binary is not None:
+            if torch.any(cht_binary > 0):
                 cht_binary = resize_mask(cht_binary)
 
             # print("  image:", image_patch.shape, 
@@ -221,53 +220,53 @@ class TailDataset(Dataset):
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
             image_patch = TF.rotate(image_patch, rot_angle)
-            mask_patch = TF.rotate(mask_patch, rot_angle)
+            mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
         elif aug_type == "normalize_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
             image_patch = TF.rotate(image_patch, rot_angle)
-            mask_patch = TF.rotate(mask_patch, rot_angle)
-            if cht_binary is not None:
-                  cht_binary = TF.rotate(cht_binary, rot_angle)
+            mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            if torch.any(cht_binary > 0):
+                  cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
             
             ## apply above rotation function -- taken from cellpose normalize99
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
             image_patch = torch.from_numpy(image_patch_np)
         elif aug_type == "normalize_original":
-            # chose 1/5 of time as train data should reflect common data structure where there is a certain orientation
-            if random.random() > 0.20:
+            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
+            if random.random() > 0.50:
                 image_patch = TF.hflip(image_patch)
                 mask_patch = TF.hflip(mask_patch)
-                if cht_binary is not None:
+                if torch.any(cht_binary > 0):
                   cht_binary = TF.hflip(cht_binary)
-            if random.random() > 0.20:
+            if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
-                if cht_binary is not None:
+                if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)                
             ## apply above rotation function -- taken from cellpose normalize99
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
             image_patch = torch.from_numpy(image_patch_np)
         elif aug_type == "original":
-            # chose 1/5 of time as train data should reflect common data structure where there is a certain orientation
-            if random.random() > 0.20:
+            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
+            if random.random() > 0.50:
                 image_patch = TF.hflip(image_patch)
                 mask_patch = TF.hflip(mask_patch)
-                if cht_binary is not None:
+                if torch.any(cht_binary > 0):
                     cht_binary = TF.hflip(cht_binary)                
-            if random.random() > 0.20:
+            if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
-                if cht_binary is not None:
+                if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)  
         elif aug_type == "original_hspcs":
             # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
             if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
-                if cht_binary is not None:
+                if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)                
         else: 
             print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
@@ -303,15 +302,12 @@ class TailDataset(Dataset):
 
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
-        if cht_binary is not None:
-            cht_binary = TF.to_tensor(cht_binary)
 
         ## adds even # of pixels  on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
-        if cht_binary is not None:
-            cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
+        cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
         
         if self.limiting_dim_16 >= 1024:
             # 1) compute the new height/width
@@ -324,7 +320,7 @@ class TailDataset(Dataset):
             # if image_patch is already a Tensor (C,H,W) in [0..1]:
             image_patch = resize_img(image_patch)
             mask_patch  = resize_mask(mask_patch)
-            if cht_binary is not None:
+            if torch.any(cht_binary > 0):
                 cht_binary  = resize_mask(cht_binary)
             
             # print("  image:", image_patch.shape, 
@@ -354,7 +350,7 @@ class TailDataset(Dataset):
         
         if mask_type == "tail":
             mask = Image.open(mask_path).convert("L")
-            cht_binary = None
+            cht_binary = torch.zeros((1, *mask.size[::-1]), dtype=torch.int8)
         elif mask_type == "hspc":
             mask = np.load(mask_path, allow_pickle=True)
             cht_path = img_path.replace(".png", "_mask.png")

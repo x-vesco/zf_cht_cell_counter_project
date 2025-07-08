@@ -57,13 +57,15 @@ def images_test_1_image_idx(
           image_dir_path, 
           model_path, 
           idx, 
+          model_type = "cellpose",
           pattern=True,
           simp_npy=False,
           img_ext = "png", 
           mask_ext = "_mask.png",
           flow_threshold = None,
           cellprob_threshold = None,
-          overlay=False):
+          overlay=False,
+          rgb_to_grey = None):
     '''
     function to print three test and train images with corresponding masks for chosen indices
     
@@ -128,47 +130,65 @@ def images_test_1_image_idx(
               img_names, img_data, img_labels=load_images_and_masks_from_dir(image_dir_path)
 
     # loading named model 
-    model = models.CellposeModel(gpu=True, pretrained_model=model_path)
+    if model_type == "cellpose":
+        model = models.CellposeModel(gpu=True, pretrained_model=model_path)
+        # regex pattern of model names
+        if pattern:
+              pattern = r"/workspace/ai_imaging_models/models/models/high_res_(?P<starting_model>[^_]+(?:_[^_]+)?)_lr(?P<learning_rate>[\d.]+)_ft(?P<flow_threshold>[\d.]+)_ct(?P<cellprob_threshold>-?[\d.]+)_ep(?P<epoch>\d+)"
+              match = re.match(pattern, model_path)
+              if match:
+                  # extract variables into a dictionary
+                  variables = match.groupdict()
+                  # create smaller dict with just values we need and correct type
+                  param_dict = {}
+                  param_dict['starting_model'] = str(variables['starting_model'])
+                  param_dict['learning_rate'] = float(variables['learning_rate'])
+                  param_dict['flow_threshold'] = float(variables['flow_threshold'])
+                  param_dict['cellprob_threshold'] = float(variables['cellprob_threshold'])
+                  param_dict['epoch'] = variables['epoch']
+                  try:
+                      img_masks, img_flows, img_styles = model.eval(img_data, 
+                                                  channels=[0,0],
+                                                  min_size = 10,
+                                                  flow_threshold=param_dict['flow_threshold'],
+                                                  cellprob_threshold=param_dict['cellprob_threshold']
+                                                  )
+                  except Exception as error:
+                      print(f"Did Not Run for:{model_path}")
+    
+        if not pattern:
+            cellprob_threshold = cellprob_threshold 
+            flow_threshold = flow_threshold
+    
+            try:
+              ## this exception was created for SAM--does not have channels nor min_size
+                img_masks, img_flows, img_styles = model.eval(img_data, 
+                                      flow_threshold=flow_threshold,
+                                      cellprob_threshold=cellprob_threshold)
+            except Exception as error:
+                print(f"Did Not Run for:{model_path}")
+            
+            print(f"# of images: {len(img_data)}")
+            print(f"# of ground-truth labels: {len(img_labels)}")
+            print(f"# of predicted masks: {len(img_masks)}")
+    elif model_type == "own":
+        # device should be cuda 
+        device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # regex pattern of model names
-    if pattern:
-          pattern = r"/workspace/ai_imaging_models/models/models/high_res_(?P<starting_model>[^_]+(?:_[^_]+)?)_lr(?P<learning_rate>[\d.]+)_ft(?P<flow_threshold>[\d.]+)_ct(?P<cellprob_threshold>-?[\d.]+)_ep(?P<epoch>\d+)"
-          match = re.match(pattern, model_path)
-          if match:
-              # extract variables into a dictionary
-              variables = match.groupdict()
-              # create smaller dict with just values we need and correct type
-              param_dict = {}
-              param_dict['starting_model'] = str(variables['starting_model'])
-              param_dict['learning_rate'] = float(variables['learning_rate'])
-              param_dict['flow_threshold'] = float(variables['flow_threshold'])
-              param_dict['cellprob_threshold'] = float(variables['cellprob_threshold'])
-              param_dict['epoch'] = variables['epoch']
-              try:
-                  img_masks, img_flows, img_styles = model.eval(img_data, 
-                                              channels=[0,0],
-                                              min_size = 10,
-                                              flow_threshold=param_dict['flow_threshold'],
-                                              cellprob_threshold=param_dict['cellprob_threshold']
-                                              )
-              except Exception as error:
-                  print(f"Did Not Run for:{model_path}")
-
-    if not pattern:
-        cellprob_threshold = cellprob_threshold 
-        flow_threshold = flow_threshold
-
-        try:
-          ## this exception was created for SAM--does not have channels nor min_size
-            img_masks, img_flows, img_styles = model.eval(img_data, 
-                                  flow_threshold=flow_threshold,
-                                  cellprob_threshold=cellprob_threshold)
-        except Exception as error:
-            print(f"Did Not Run for:{model_path}")
+        ## setting up what model is first
+        model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    
+        ## loading in state dict -- this rn will be epoch 20
+        model.load_state_dict(torch.load(model_path))
         
-        print(f"# of images: {len(img_data)}")
-        print(f"# of ground-truth labels: {len(img_labels)}")
-        print(f"# of predicted masks: {len(img_masks)}")
+        all_weights_poss = []
+        root_dir_terms = os.listdir(root_dir)
+        threshold = 128 # You can adjust this threshold as needed
+
+        img_masks = []
+        for img, mask, path in zip(img_data, img_labels, img_names):
+            
+            
 
     for i in idx:
         ## back to original dimensions

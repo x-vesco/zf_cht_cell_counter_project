@@ -13,10 +13,12 @@ from datetime import datetime
 from cellpose import io, metrics, dynamics
 import pandas as pd
 from scipy import ndimage as ndi
-from skimage.segmentation import watershed
+from skimage.segmentation import watershed, relabel_sequential
 from skimage.feature import peak_local_max
 from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
 from skimage.measure import regionprops
+from skimage.morphology import remove_small_objects
+
 
 ## monthdayyear str -- first ran on 07-02-2025
 mdy = datetime.now().strftime("%m%d%y")
@@ -127,19 +129,19 @@ for root_name in root_names:
             x_min, x_max = xs.min(), xs.max()
             y_min, y_max = ys.min(), ys.max()  
             
-            bbox_recop = recop_masks[y_min+1:y_max+1, x_min+1:x_max+1]
-            bbox_cc = cc_label_mask[y_min+1:y_max+1, x_min+1:x_max+1]
-            bbox_wshd = watershed_mask[y_min+1:y_max+1, x_min+1:x_max+1]
+            bbox_recop = recop_masks[y_min-1:y_max+1, x_min-1:x_max+1]
+            bbox_cc = cc_label_mask[y_min-1:y_max+1, x_min-1:x_max+1]
+            bbox_wshd = watershed_mask[y_min-1:y_max+1, x_min-1:x_max+1]
             
             ## ground truth
-            gt_mask_np = seg_np[y_min+1:y_max+1, x_min+1:x_max+1]
+            gt_mask_np = seg_np[y_min-1:y_max+1, x_min-1:x_max+1]
         
             # Create an RGB overlay mask
             rgb_arr_recop = np.zeros((bbox_recop.shape[0], bbox_recop.shape[1], 3), dtype=np.uint8)
 
             # Define colors
-            color_pred = [255, 0, 0]      # Red for prediction only
-            color_gt = [255, 255, 255]        # White for ground truth only
+            color_pred = [255, 0, 0]  # Red for prediction only
+            color_gt = [255, 255, 255]  # White for ground truth only
             color_overlap = [0, 0, 255] # Blue for overlap (both masks)
         
             # Apply colors based on mask values
@@ -161,8 +163,8 @@ for root_name in root_names:
             ### gets labels for it for the max of the number of things 10 is cushion 
             cmap = plt.get_cmap('nipy_spectral', (np.max(gt_mask_np)+10))
 
-            axes[0].imshow(built_flows[0][y_min+1:y_max+1, x_min+1:x_max+1], cmap='RdBu')
-            axes[1].imshow(built_flows[1][y_min+1:y_max+1, x_min+1:x_max+1], cmap='RdBu')
+            axes[0].imshow(built_flows[0][y_min-1:y_max+1, x_min-1:x_max+1], cmap='RdBu')
+            axes[1].imshow(built_flows[1][y_min-1:y_max+1, x_min-1:x_max+1], cmap='RdBu')
             axes[2].imshow(gt_mask_np, cmap = cmap)
             axes[3].imshow(rgb_arr_recop)
             axes[4].imshow(bbox_cc, cmap = cmap)
