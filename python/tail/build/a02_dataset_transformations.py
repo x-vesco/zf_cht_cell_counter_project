@@ -191,8 +191,7 @@ class TailDataset(Dataset):
         ## converting to tensor
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
-        if torch.any(cht_binary > 0):
-            cht_binary = TF.to_tensor(cht_binary)
+
         ## adds necessary # of pixels -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
@@ -356,7 +355,7 @@ class TailDataset(Dataset):
             cht_path = img_path.replace(".png", "_mask.png")
             cht_pil = Image.open(cht_path).convert("L")
             cht_np = np.array(cht_pil)
-            cht_binary = (cht_np > 0).astype(int)
+            cht_binary = torch.from_numpy((cht_np > 0).astype(int))
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
 

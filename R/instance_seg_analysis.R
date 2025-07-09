@@ -50,7 +50,7 @@ labels_averages <- inst_long_met |>
 
 
 
-inst_long_met |>
+plot_inst_gt <- inst_long_met |>
   left_join(labels_averages, by = c("threshold", "metric")) |>
   filter(threshold == 0.5) |>
   ggplot(aes(x = value, fill = inst_type)) +
@@ -90,7 +90,7 @@ wgt_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscr
 #                mask_type = "hspc",
 #                weighted_BCEWithLogitsLoss = True)
 
-sum_stats_crop <- wgt_ap_metrics |>
+sum_stats_wgt <- wgt_ap_metrics |>
   mutate(arecall = tp/(tp+fn)) |>
   mutate(af1 = (2*ap*arecall)/(ap+arecall)) |>
   group_by(threshold, epoch, inst_seg_type, train_test) |>
@@ -120,11 +120,21 @@ sum_stats_wgt_long <- sum_stats_wgt |>
   ) |>
   distinct(threshold, epoch, inst_seg_type, train_test, metric, avg, sd)
 
-ofive_sum_stats <- sum_stats_wgt_long |> filter(threshold == 0.5)
-ggplot(ofive_sum_stats, aes(x = epoch, y = avg, color = inst_seg_type, linetype = train_test)) +
+ofive_sum_stats_wgt <- sum_stats_wgt_long |> filter(threshold == 0.5)
+ofive_sum_stats_wgt_plot <- ggplot(ofive_sum_stats_wgt, aes(x = epoch, y = avg, color = inst_seg_type, linetype = train_test)) +
   geom_line(size=1) +
   facet_wrap(~metric, labeller = as_labeller(metric_hash), scales = "free_y") +
-  theme_minimal()
+  theme_minimal() +
+  labs(title = "Metrics: HSPCs Instance Segmentation",
+       subtitle = "Non-Cropped Full CHT Regions (1024x1024)",
+       x = "Epoch",
+       y = "Average (n = 51 files)",
+       linetype = "Train/Test Split") +
+  scale_color_manual(
+    values = c("connected_comp" = "#1b9e77", "watershed_no_rmv" = "#7570b3", "watershed_min_4" = "chocolate4"),
+    labels = c("connected_comp" = "Connected\nComponents", "watershed_no_rmv" = "Watershed", "watershed_min_4" = "Watershed \n (n pixels >= 4)")
+  )
+
 
 weight_ls_long <- wgt_losses |>
   pivot_longer(cols = ends_with("loss"),
@@ -227,11 +237,21 @@ sum_stats_crop_long <- sum_stats_crop |>
   ) |>
   distinct(threshold, epoch, inst_seg_type, train_test, metric, avg, sd)
 
-ofive_sum_stats <- sum_stats_crop_long |> filter(threshold == 0.5)
-ggplot(ofive_sum_stats, aes(x = epoch, y = avg, color = inst_seg_type, linetype = train_test)) +
+ofive_sum_stats_crop <- sum_stats_crop_long |> filter(threshold == 0.5)
+ofive_sum_stats_crop_plot <- ggplot(ofive_sum_stats, aes(x = epoch, y = avg, color = inst_seg_type, linetype = train_test)) +
   geom_line(size=1) +
   facet_wrap(~metric, labeller = as_labeller(metric_hash), scales = "free_y") +
-  theme_minimal()
+  theme_minimal() +
+  labs(title = "Metrics: HSPCs Instance Segmentation",
+       subtitle = "Non-Cropped Full CHT Regions (1024x1024)",
+       x = "Epoch",
+       y = "Average (n = 51 files)",
+       linetype = "Train/Test Split") +
+  scale_color_manual(
+    values = c("connected_comp" = "#1b9e77", "watershed_no_rmv" = "#7570b3", "watershed_min_4" = "chocolate4"),
+    labels = c("connected_comp" = "Connected\nComponents", "watershed_no_rmv" = "Watershed", "watershed_min_4" = "Watershed \n (n pixels >= 4)")
+  )
+
 
 
 

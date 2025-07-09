@@ -75,6 +75,9 @@ def create_crops(img, mask, seg_npy, root_name, stride_pairs, patch_height, cent
         patch_seg_npy =  crop_and_pad_cell_seg[:, p[0]:p[1]]
         
         patch_img_uint8 = (patch_img * 255).astype(np.uint8)
+        if np.max(patch_mask) < 1.00001:
+            patch_mask = (patch_mask * 255).astype(np.uint8)
+
 
         new_mask_path = os.path.join(patch_dir,f"{root_name}_p{idx}_mask.png")
         new_image_path = os.path.join(patch_dir,f"{root_name}_p{idx}.png")
@@ -89,7 +92,7 @@ def create_crops(img, mask, seg_npy, root_name, stride_pairs, patch_height, cent
 
 
 
-def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None, print_img = True):
+def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None, patch_height = None, print_img = True):
   """
   root_dir (str):
   In this directory we need three aspects to each image in the same directory:
@@ -257,7 +260,10 @@ def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None, print_img = Tr
   half_cht_dim = cht_final_dim // 2
 
   if patch_dir is not None:
-      stride_pairs = find_img_strides(img_width = cht_final_dim, patch_height = max_sqr, min_prop_overlap = 0.25)
+      if patch_height is None:
+          stride_pairs = find_img_strides(img_width = cht_final_dim, patch_height = max_sqr, min_prop_overlap = 0.25)
+      else:
+          stride_pairs = find_img_strides(img_width = cht_final_dim, patch_height = patch_height, min_prop_overlap = 0.25)
 
   for root_name in root_names:
     if root_name not in cht_info:
@@ -331,7 +337,8 @@ def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None, print_img = Tr
     shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
     print(f"image has dimensions {shape_crop_pad_img} \n mask has dimensions {shape_crop_pad_mask} \n seg_npy has dimensions {shape_crop_and_pad_cell_seg} ")
     crop_and_pad_img_uint8 = (crop_and_pad_img * 255).astype(np.uint8)
-    crop_and_pad_mask_uint8 = (crop_and_pad_mask * 255).astype(np.uint8)
+    if np.max(crop_and_pad_mask) < 1.00001:
+        crop_and_pad_mask = (crop_and_pad_mask * 255).astype(np.uint8)
 
     new_mask_path = os.path.join(cht_train_dir,root_name+'_mask.png')
     new_image_path = os.path.join(cht_train_dir,root_name+'.png')
@@ -346,40 +353,43 @@ def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None, print_img = Tr
   
     
     if print_img == True:
-      fig, axes = plt.subplots(2, 2, figsize=(20, 5), constrained_layout=True)
-
-      ## printing out max size to see what greatest dim needs to be 
-      gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
-      gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
-      bx = (minc, maxc, maxc, minc, minc)
-      by = (minr, minr, maxr, maxr, minr)
-      
-      ## original image
-      plt.subplot(2,2,1)
-      plt.imshow(img_np)
-      
-      ## image with center points of fish and tail
-      plt.subplot(2,2,2)
-      plt.plot(x_fish, y_fish, '-r+')
-      plt.plot(x_mask, y_mask, 'bo')
-      plt.imshow(bw, cmap = "gray")
-
-      ## cropped and rotated image
-      plt.subplot(2,2,3)
-      plt.imshow(crop_and_pad_img)
-
-      ## final mask
-      plt.subplot(2,2,4)
-      plt.imshow(crop_and_pad_mask,  cmap = "gray")
-      plt.show()
+        fig, axes = plt.subplots(2, 2, figsize=(20, 5), constrained_layout=True)
+  
+        ## printing out max size to see what greatest dim needs to be 
+        gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
+        gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
+        bx = (minc, maxc, maxc, minc, minc)
+        by = (minr, minr, maxr, maxr, minr)
+        
+        ## original image
+        plt.subplot(2,2,1)
+        plt.imshow(img_np)
+        
+        ## image with center points of fish and tail
+        plt.subplot(2,2,2)
+        plt.plot(x_fish, y_fish, '-r+')
+        plt.plot(x_mask, y_mask, 'bo')
+        plt.imshow(bw, cmap = "gray")
+  
+        ## cropped and rotated image
+        plt.subplot(2,2,3)
+        plt.imshow(crop_and_pad_img)
+  
+        ## final mask
+        plt.subplot(2,2,4)
+        plt.imshow(crop_and_pad_mask,  cmap = "gray")
+        plt.show()
+  ## needed if looking to have model with same patch size     
+  return(max_sqr)
 
 # add this import so we can explicitly display figures
 from IPython.display import display
 
-root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks'
-cht_train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions'
-patch_dir  =  '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_hspcs_patches_all'
-dir_image_proc_cht(root_dir = root_dir, cht_train_dir = cht_train_dir, patch_dir = patch_dir, print_img = False)
+## example training setup if using masks truths that are from inference 
+# root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks'
+# cht_train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions'
+# patch_dir  =  '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_hspcs_patches_all'
+# dir_image_proc_cht(root_dir = root_dir, cht_train_dir = cht_train_dir, patch_dir = patch_dir, print_img = False)
 
 
 

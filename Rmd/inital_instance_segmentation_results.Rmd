@@ -16,7 +16,7 @@ library(reticulate)
 library(tidyverse)
 library(knitr)
 reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
-source('~/xavier_workspace/cellpose_r_modeling/R/cellpose/instance_seg_analysis.R')
+source("~/xavier_workspace/cellpose_r_modeling/R/instance_seg_analysis.R")
 ```
 
 *TLDR: Moderate results for instance segmentation of HSPCs cells is
@@ -29,6 +29,8 @@ progress -- consisting of an accurate (DICE \> 0.92) caudal
 hematopoietic tissue binary segmentation U-Net model to downstream
 accurate counting of the HSPCs in the given region.
 
+## Ground Truth Semantic –\> Instance Segmentation Discovery
+
 First, we wanted to see if there was an accurate semantic (1=Cell, 0=No
 Cell) segmentation for HSPCs, how much greater analysis / modeling would
 be needed to count individual cells (instance segmentation). The ground
@@ -36,207 +38,99 @@ truths were 51 images of the CHT with instance segmentation labeling of
 HSPCs from the chemical drug screening. These images can be found at
 `~/AI_Manuscript_Images/chem_screen_counted_images`. Each image was then
 converted to semantic segmentation and compared to the ground truth
-instance segmenation in analysis. We also simulated Cellpose's use of
+instance segmentation in analysis. We also simulated Cellpose's use of
 "flows", which are maps of X and Y vectors that point towards the cell
 center, by generating flows using ground truth labels as seen below.
 
 ```{python, echo = FALSE, message = FALSE}
-import sys
-import random
-import os
-import shutil
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/test"))
-from regionprops_scratch import dir_image_proc_cht
-
-og_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks')
-cht_train_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/delete_later_plz')
-
-three_piece_dir = og_root_dir.replace("chem_screen_test_images_original_size_masks", "temp_show_img_proc_delete")
-
-if not os.path.exists(three_piece_dir):
-    os.mkdir(three_piece_dir)
-if not os.path.exists(cht_train_dir):
-    os.mkdir(cht_train_dir)
-
-og_files = os.listdir(og_root_dir)
-og_imgs = []
-for i in og_files:
-  if i.endswith(".png") and not i.endswith("_mask.png"):
-      og_imgs.append(i)
-  
-random.seed(44320)
-rn_list = random.sample(og_imgs, 3)
-
-for img in rn_list:
-  mask = img.replace(".png", "_mask.png")
-  seg_npy = img.replace(".png", "_seg.npy")
-  shutil.copy(os.path.join(og_root_dir, img), os.path.join(three_piece_dir, img))
-  shutil.copy(os.path.join(og_root_dir, mask), os.path.join(three_piece_dir, mask))
-  shutil.copy(os.path.join(og_root_dir, seg_npy), os.path.join(three_piece_dir, seg_npy))
-
-dir_image_proc_cht(three_piece_dir, cht_train_dir, print_img=True)
 
 ```
 
-**Images:**
+### Tested Methods of Instance Segmentation
 
--   pixels: 1014 x 1014
--   col: all mCherry
--   original directory of non-cropped tifs:
-    -   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images`
--   script to create 1014 x 1014 cropped images:
-    -   `~/xavier_workspace/cellpose_r_modeling/python/tail/test/regionprops_scratch.py`
--   directory of 1014 x 1014 cropped images:
-    -   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions`
--   test images: 41
--   number of training images: 10
+-   **Cellpose's compute_flows (CP)**: Compute's cell center's by
+    following x and y vectors of a given cell
 
-## Testing "Out-Of The Box" Cellpose-SAM on images
+-   **Connected Components (CC)**: distinguishes individual cells as
+    those that are connected by at least one pixel
 
--   script:
-    `~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/SAM_param_loop.py`
+-   **Watershed (WSHD)**: uses the connected components as rough cell
+    regions. Then, for each region, it finds local intensity peaks in
+    the raw image, uses those as seeds, and grows regions outward by
+    following intensity valleys (flooding from peaks downward).
 
-I sought to see if Cellpose-SAM could perform without training using
-ground-truth images from our laboratory, and without pre-cropping to the
-bounding box of the CHT region. The Bioarxiv paper claimed even greater
-ability to work as a generalist model without training, but in
-hindsight, this was probably not the best use of computational
-resources, and the results were extremely poor.
+    This plot showscases using each of these approaches on the semantic
+    (1=Cell, 0=No Cell) ground truth labels of those 51 mentioned drug
+    screening images, and then comparing those instance segmentation
+    results to the ground truth per-cell labelling.
 
-This shows the Average Precision (I.O.U $\ge$ 0.5) over a couple
-different combinations of hyperparameters.
+-   **AP**: $(\frac{TP}{TP + FP + FN})$, **Recall**:
+    $(\frac{TP}{TP + FN})$, **F1 Score:**
+    $(\frac{2*\text{Precision}*\text{Recall}}{\text{Precision}+\text{Recall}})$,
+    [Precision : $(\frac{TP}{TP + FP})$]
+
+    ```{r, echo=FALSE, message=FALSE}
+    plot_inst_g
+    ```
+
+Here, with some confidence, we can see that the "limiting factor" for
+instance segmentation, or an accurate cell count, for the chem screen
+images is accurate semantic segementation, as simple approaches to
+convert semantic to instance segmentation have high specificity.
+
+This turns our focus on **accurate semantic segmentation of the caudual
+hematopetic region**.
+
+## Training HSPC Semantic Segmentation Approaches
+
+All approaches used a weighted HSPCs class
+$\text{weight}_{class = 1} = \sqrt\frac{n_{class = 0}}{2 \cdot n_{class = 1}}$
+after extremely poor performance without weights)
+
+We tested many different approaches including:
+
+1.  U-Net segmentation of rotated and cropped images of CHT (\~1024x1024
+    pixels)
+2.  U-Net segmentation of CHT tiles of the images above, with 25%
+    overlap creating (\~96x96 pixel) tiles of the CHT region
+    1.  One advantage of these images is less class imbalance, as there
+        is not the black space of the top and bottom of images flanking
+        the CHT
+3.  The above training method, but first "coarsely" trained on stitched
+    10x runx mCherry image tiles and then trained further with our chem
+    screening directory tiled CHT images
+
+### Non-Cropped Full CHT Regions (1024x1024 pixels)
+
+```{r, echo=FALSE}
+weight_ls_long
+```
+
+Loss decay after \~epoch 25, with no greater than DICE = 0.20
+consistently for semantic segmentation (Cell = 1, No Cell = 0)
+
+```{r}
+ofive_sum_stats_wgt_plot
+```
+
+This is the average metrics for instance segmentation during training
+using this approach. This showcases that even though there are very
+moderate (still sub-par) results on testing data for semantic
+segmentation (DICE \~ 0.2, weighted loss \~ 0.12), this is not enough
+specificity for successful instance segmentation (cell-counting).
+
+### Tiled Overlapping CHT Region Images (\~96x96 pixels)
 
 ```{r, echo = FALSE}
-plot(plot_heatmap_no_train_sam[["0.5"]])
+crop_ls_long
 ```
-
-## Training Cellpose-SAM hyperparameters
-
--   All models were trained using Cellpose-SAM
-    -   Cellpose-SAM and Cellpose2 had different learning rate
-        approaches
-        -   Cellpose2 - higher learning rates (0.001, 0.05, 0.1) were
-            discussed when retraining models
-        -   Cellpose-SAM - extremely low learning rates (1e-5, 5e-5,
-            1e-4) in
-            [train_Cellpose-SAM.ipynb](https://github.com/MouseLand/cellpose/blob/8ef88040d9aec85737e12c3f2c2969ecf149f7f0/notebooks/train_Cellpose-SAM.ipynb)
--   I tested two sets of conditions:
-    -   High learning rates, not cropped to CHT (tested first)
-        -   *Hyperparameters tested*:
-        -   *learning_rates*: [0.001, 0.05, 0.1]
-        -   *flow_thresholds*: [0, 1, 2]
-        -   *cellprob_thresholds*: [-2, -1]
-        -   *epochs* [10, 20, 50, 100, 200]
-    -   Low learning rates, cropped to CHT (tested last)
-        -   *Hyperparameters tested*:
-        -   learning_rates: [1e-05, 5e-05, 1e-04]
-        -   *flow_thresholds*: [0.4, 1]
-        -   *cellprob_thresholds*: [-2, -1, 0]
-        -   *epochs* [10, 20, 50, 100, 200]
--   Consistent across all samples
-    -   weight decay: 0.01
-    -   batch size: 4
-
-### High Learning Rate / No Cropping
-
-Here we see on the testing images, the Average Precision, or
-$(\frac{TP}{TP + FP + FN})$, decays over time
-
-```{r, echo=FALSE}
-high_lr_no_crop_plots[["0.5_ap"]]
-```
-
-This is because each model quickly begins to predict 0 ROIs in each test
-image.
-
-```{r, echo=FALSE}
-high_lr_no_crop_plots[["0.5_fp"]]
-```
-
-### Low Learning Rate / With CHT Bounding-Box Cropping
-
-During training of these images, only the bounding box of the CHT was
-fed into Cellpose-SAM, as Cellpose-SAM takes 256x256 patches so it could
-process these smaller images.
-
--   AP: $(\frac{TP}{TP + FP + FN})$
-
-```{r, echo=FALSE}
-low_lr_crop_plots[["0.5_ap"]]
-```
-
--   Recall : $(\frac{TP}{TP + FN})$
-
-```{r, echo=FALSE}
-low_lr_crop_plots[["0.5_recall"]]
-```
-
--   F1 Score:
-    $(\frac{2*\text{Precision}*\text{Recall}}{\text{Precision}+\text{Recall}})$
-
-    -   Precision : $(\frac{TP}{TP + FP})$
-
-    -   A balance of precision and recall: can this model predict a
-        large extent of ROIs without a large amount of false positives
-
-```{r, echo=FALSE}
-low_lr_crop_plots[["0.5_f1_score"]]
-```
-
-#### Further Training
-
-Models that performed well, where
-$(\mathrm{AP},~\mathrm{Recall},~F_1\ \mathrm{Score}) \geq 0.1 \quad \text{at}~\mathrm{IoU} \geq 0.5$
-were trained to epochs 300 and 400 and tested the same as above
-
--   Note: Some combinations are as models with these hyperparameters did
-    not meet criteria
 
 ```{r, echo = FALSE}
-further_training_plots[["0.5_ap"]]
+ofive_sum_stats_crop_plot
 ```
 
-#### Visualization on Random Images
-
-Here, I just wanted to see what the predictions looked like on three
-random images from the data using a higher-performing (relative) model.
-The model is **cp-sam (LR: 5e-05, Flow Treshold = 1, Cell probability:
--2, Epochs: 200)**, as this model had the highest
-$F_1 \text{ Score} \ \text{at}~\mathrm{IoU} \geq 0.5$
-
--   model_path:
-    `"/workspace/ai_imaging_models/models/models/cpsam_062425_lr5e-05_ft1_ct-2_ep200"`
-
-##### Non-Overlapping Images
-
-```{python, echo = FALSE}
-import sys
-import random
-import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
-from function_viz_1_image_test import images_test_1_image_idx
-
-random.seed(4609)
-rn_list = [random.randint(1, 51) for _ in range(3)]
-
-image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions")
-model_path = "/workspace/ai_imaging_models/models/models/cpsam_062425_lr5e-05_ft1_ct-2_ep200"
-
-images_test_1_image_idx(
-    image_dir_path=image_dir_path,
-    model_path=model_path,
-    idx=rn_list,
-    pattern=False,
-    simp_npy=True,
-    img_ext=".png",
-    mask_ext="_seg.npy",
-    flow_threshold=1,
-    cellprob_threshold=-2,
-    overlay = False
-)
-```
-
-##### Overlapping Images
+Here, we can see that there are moderate results on testing data for
+instance segmentation using this
 
 $\color{blue}{\text{TP}}$, $\color{red}{\text{FP}}$,
 $\color{green}{\text{FN}}$

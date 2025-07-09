@@ -45,35 +45,16 @@ output_path = model_dir
 # directory for both train_test splits 
 stitched_10x_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_temp_split')
 chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_split')
-# creating pngs for .json where black=bg 1(255,255,255)=ROI (CHT region)
+# creating pngs for .json where black=bg 1(255,255,255)=ROI (CHT region
+
+prp.png_train_test_part(stitched_10x_dir, stitched_10x_new, perc_test = 0.2)
+prp.png_train_test_part(chem_screen_dir, chem_screen_new, perc_test = 0.2)
 
 
-
-
-# prp.png_train_test_part(stitched_10x_dir, stitched_10x_new, perc_test = 0.2)
-# prp.png_train_test_part(chem_screen_dir, chem_screen_new, perc_test = 0.2)
-
-
-# tenx_model_path = unf.train_unet(stitched_10x_new,
-#                model_dir,
-#                output_path,
-#                aug_type='just_rotation',
-#                rgb_to_grey='stdgreyconv',
-#                train_aug_multiply = 5,
-#                batch_size = 16,
-#                learning_rate = 3e-4,
-#                epochs = 100,
-#                fract_cell_threshold=0.7,
-#                needs_interpol = False,
-#                mask_type = "tail",
-#                weighted_BCEWithLogitsLoss = True, 
-#                starting_model = None, 
-#                number_non_improve = 10)
-tenx_model_path = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_just_rotation_07_08_2025_stitched_10x_temp_split_withweights_ckpt.pth"
-unf.train_unet(chem_screen_new,
+tenx_model_path = unf.train_unet(stitched_10x_new,
                model_dir,
                output_path,
-               aug_type='original',
+               aug_type='normalize_rotation',
                rgb_to_grey='stdgreyconv',
                train_aug_multiply = 5,
                batch_size = 16,
@@ -83,6 +64,25 @@ unf.train_unet(chem_screen_new,
                needs_interpol = False,
                mask_type = "tail",
                weighted_BCEWithLogitsLoss = True,
-               starting_model = tenx_model_path,
+               starting_model = None,
                number_non_improve = 10)
+
+if not os.path.exists(tenx_model_path):
+  tenx_model_path = os.path.expanuser(tenx_model_path)
+
+unf.train_unet(chem_screen_new,
+               model_dir,
+               output_path,
+               aug_type='normalize_original',
+               rgb_to_grey='stdgreyconv',
+               train_aug_multiply = 5,
+               batch_size = 8,
+               learning_rate = 3e-4,
+               epochs = 100,
+               fract_cell_threshold=0.7,
+               needs_interpol = False,
+               mask_type = "tail",
+               weighted_BCEWithLogitsLoss = True,
+               starting_model = tenx_model_path,
+               number_non_improve = 20)
 

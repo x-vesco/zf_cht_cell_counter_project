@@ -161,7 +161,7 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         ## img/mask vars must be np.arrays
         img_name = os.path.basename(im_pth)
         
-        ## img/mask vars must be np.arrays
+        ## img/mask/cht_binary vars must be np.arrays
         grayscale_transform = Grayscale(num_output_channels=1)
         img_grey = grayscale_transform(ig)
         img_np = img_grey.cpu().numpy()
@@ -472,6 +472,7 @@ def train_unet(root_dir,
     ## loads in previous model if is not None 
     if starting_model is not None:
         model.load_state_dict(torch.load(starting_model))
+        print(f"Loading model {starting_model}")
 
     
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
@@ -577,14 +578,17 @@ def train_unet(root_dir,
                                       train_test = "train")
                 ap_dfs.append(ap_metrics_df)
             
-            if mask_type == "hspc" and torch.any(cht_binary > 0):
-                cht_binary = cht_binary.float().to(device)
-                ## allows for "ignoring" values not in cht region when calculating loss
-                per_pix_loss = criterion(y_pred, mask)
-                scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
-                loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
-            elif mask_type == "tail" or cht_binary is None:
-                loss = criterion(y_pred, mask)
+            if mask_type == "hspc":
+                if torch.any(cht_binary > 0):
+                    cht_binary = cht_binary.float().to(device)
+                    per_pix_loss = criterion(y_pred, mask)
+                    scale_loss = per_pix_loss * cht_binary
+                    loss = scale_loss.sum() / cht_binary.sum()
+                else:
+                    # If no CHT region, fallback to full loss
+                    loss = criterion(y_pred, mask)
+                    loss = torch.mean(loss)
+
             
              # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]
@@ -679,14 +683,16 @@ def train_unet(root_dir,
                     
                 y_pred = model(img)
                 
-                if mask_type == "hspc" and torch.any(cht_binary > 0):
-                    cht_binary = cht_binary.float().to(device)
-                    ## allows for "ignoring" values not in cht region when calculating loss
-                    per_pix_loss = criterion(y_pred, mask)
-                    scale_loss = per_pix_loss * cht_binary ## x1 where CHT, x0 where no CHT
-                    loss = scale_loss.sum() / cht_binary.sum() ## now only CHT areas counted
-                elif mask_type == "tail" or cht_binary is None:
-                    loss = criterion(y_pred, mask)
+                if mask_type == "hspc":
+                    if torch.any(cht_binary > 0):
+                        cht_binary = cht_binary.float().to(device)
+                        per_pix_loss = criterion(y_pred, mask)
+                        scale_loss = per_pix_loss * cht_binary
+                        loss = scale_loss.sum() / cht_binary.sum()
+                    else:
+                        # If no CHT region, fallback to full loss
+                        loss = criterion(y_pred, mask)
+                        loss = torch.mean(loss)
             
                 dc = dice_coefficient(y_pred, mask)
                 if mask_type == "hspc":

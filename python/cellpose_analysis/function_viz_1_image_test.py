@@ -100,6 +100,15 @@ def images_test_1_image_idx(
     import matplotlib.cm as cm
     image_dir_path = os.path.expanduser(image_dir_path)
     
+    ## realated to instance segmentation 
+    from scipy import ndimage as ndi
+    from skimage.segmentation import watershed, relabel_sequential
+    from skimage.feature import peak_local_max
+    from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
+    from skimage.measure import regionprops
+    from skimage.morphology import remove_small_objects
+    from cellpose import io, metrics, dynamics
+    
     all_files = os.listdir(image_dir_path)
     # expand paths
     roots = []
@@ -121,13 +130,13 @@ def images_test_1_image_idx(
               if os.path.exists(mask_path):
                   img_names.append(img_path)
                   img = imread(img_path)
-                  if img.ndim == 3:
+                  if img.ndim == 3 and model_type == "cellpose":
                       img = np.transpose(img, (2, 0, 1)) 
-                  img = img.astype(np.float32) / 255.0
+                      img = img.astype(np.float32) / 255.0
                   img_data.append(img)
                   img_labels.append(np.load(mask_path, allow_pickle=True))
-          if not simp_npy:
-              img_names, img_data, img_labels=load_images_and_masks_from_dir(image_dir_path)
+    if not simp_npy:
+        img_names, img_data, img_labels=load_images_and_masks_from_dir(image_dir_path)
 
     # loading named model 
     if model_type == "cellpose":
@@ -181,18 +190,56 @@ def images_test_1_image_idx(
         ## loading in state dict -- this rn will be epoch 20
         model.load_state_dict(torch.load(model_path))
         
-        all_weights_poss = []
-        root_dir_terms = os.listdir(root_dir)
-        threshold = 128 # You can adjust this threshold as needed
-
         img_masks = []
         for img, mask, path in zip(img_data, img_labels, img_names):
-            
-            
+              img_torch = torch.from_numpy(img).float().to(device).unsqueeze(0)  # add batch dim at first dim
 
+              with torch.no_grad():
+                  y_pred = model(img_torch)  # forward pass 
+              ## clone so safer
+              y_pred_copy = y_pred.clone()
+              
+              y_pred_copy[y_pred_copy < 0] = 0
+              y_pred_copy[y_pred_copy > 0] = 1
+              
+              ## binary mask
+              binary_cells = y_pred_copy.cpu().detach().numpy()
+              
+              ## baseline connected components 
+              cc_label = label(binary_cells)
+              cc_label_mask = cc_label[0]
+              
+              ## do not want cc_label_mask with many 1-pixel peaks
+              cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+              cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+      
+              # intensity-based peaks per component
+              coords = peak_local_max(
+                  img,
+                  labels=cc_label_mask_seq, 
+                  threshold_rel = 0.3,
+                  min_distance=2, 
+                  num_peaks_per_label=5)
+              
+              # coords to marker image
+              local_max = np.zeros_like(img, dtype=bool)
+              local_max[tuple(coords.T)] = True
+              markers = ndi.label(local_max)[0]
+              
+              # apply watershed (only inside mask)
+              watershed_mask = watershed(-img, markers=markers, mask=binary_cells)
+              watershed_mask, _, _ = relabel_sequential(watershed_mask)
+              
+              ## putting back as my inferred instance segmentation
+              img_masks.append(watershed_mask)
+          
     for i in idx:
         ## back to original dimensions
-        img = np.transpose(img_data[i], (1, 2, 0)) if img_data[i].shape[0] > 1 else img_data[i][0]
+        if model_type == "cellpose":
+            img = np.transpose(img_data[i], (1, 2, 0)) if img_data[i].shape[0] > 1 else img_data[i][0]
+        if model_type == "own":
+            img = img_data[i]
+        
         if overlay:
             pred_mask_np = img_masks[i] # Predicted Mask
             gt_mask_np = img_labels[i] # Ground Truth Mask
@@ -203,7 +250,7 @@ def images_test_1_image_idx(
             # Define colors
             color_pred = [255, 0, 0]      # Red for prediction only
             color_gt = [0, 255, 0]        # Green for ground truth only
-            color_overlap = [0, 0, 255] # Blue for overlap (both masks)
+            color_overlap = [0, 0, 255]   # Blue for overlap (both masks)
         
             # Apply colors based on mask values
             rgb_array[(pred_mask_np != 0) & (gt_mask_np != 0)] = color_overlap  # Overlap → Blue
