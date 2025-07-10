@@ -421,9 +421,9 @@ def train_unet(root_dir,
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     root_base = os.path.basename(root_dir)
     if weighted_BCEWithLogitsLoss:
-      weighted_tf = "withweights"
+      weighted_tf = "weight"
     else:
-      weighted_tf = "noweights"
+      weighted_tf = "noweight"
     save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
     save_pth = (f"{save_name}_ckpt.pth")
     metric_csv = (f"{save_name}_met.csv")
@@ -796,7 +796,8 @@ def train_unet(root_dir,
         else:
             n_stagnent += 1
         if n_stagnent >= number_non_improve:
-            break ## stop the ra
+            print(f"Epoch {epoch + 1} complete. Best loss: {min_test_loss:.4f}")
+            break ## stop the training
 
 
     # creating polar structure 
@@ -832,6 +833,8 @@ def train_unet(root_dir,
   
     # save the polars df as a csv
     df_loss_dc_export.write_csv(metric_output_path)
+    print(f"Sucessful Loss/DICE csv {os.path.exists(metric_output_path)}")
+
     
     ## concentrate and then save hspcs count as csv
     # first, determine a standard schema based on the first DataFrame
@@ -850,11 +853,14 @@ def train_unet(root_dir,
         print("hspcs_counts_df_list is empty. No export of hspcs counts.")
     
     ## save ap_dfs panda to csv
-    if mask_type == "hspc": 
+    if mask_type == 'hspc': 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(ap_metrics_output_path, index=False)
-        
-    return(model_path)    
+        print(f"Sucessful Metric AP csv {os.path.exists(ap_metrics_output_path)}")
+    
+    ## only want path to save if there is a saved model !!!
+    if os.path.exists(model_path) and os.path.exists(ap_metrics_output_path):    
+        return(model_path)    
   
     # plt.figure(figsize=(12, 5))
     # plt.subplot(1, 2, 1)

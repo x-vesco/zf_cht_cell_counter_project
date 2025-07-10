@@ -351,7 +351,7 @@ class TailDataset(Dataset):
             mask = Image.open(mask_path).convert("L")
             cht_binary = torch.zeros((1, *mask.size[::-1]), dtype=torch.int8)
         elif mask_type == "hspc":
-            mask = np.load(mask_path, allow_pickle=True)
+            mask = np.load(mask_path, allow_pickle=True).astype(np.int32)
             cht_path = img_path.replace(".png", "_mask.png")
             cht_pil = Image.open(cht_path).convert("L")
             cht_np = np.array(cht_pil)

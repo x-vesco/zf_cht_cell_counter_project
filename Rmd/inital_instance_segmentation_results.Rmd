@@ -42,9 +42,9 @@ instance segmentation in analysis. We also simulated Cellpose's use of
 "flows", which are maps of X and Y vectors that point towards the cell
 center, by generating flows using ground truth labels as seen below.
 
-```{python, echo = FALSE, message = FALSE}
+![](images/clipboard-1217539115.png)
 
-```
+![](images/clipboard-573799712.png)
 
 ### Tested Methods of Instance Segmentation
 
@@ -75,11 +75,11 @@ center, by generating flows using ground truth labels as seen below.
 
 Here, with some confidence, we can see that the "limiting factor" for
 instance segmentation, or an accurate cell count, for the chem screen
-images is accurate semantic segementation, as simple approaches to
+images is accurate semantic segmentation, as simple approaches to
 convert semantic to instance segmentation have high specificity.
 
-This turns our focus on **accurate semantic segmentation of the caudual
-hematopetic region**.
+This turns our focus on **accurate semantic segmentation of the caudal
+hematopoietic region**.
 
 ## Training HSPC Semantic Segmentation Approaches
 
@@ -130,34 +130,41 @@ ofive_sum_stats_crop_plot
 ```
 
 Here, we can see that there are moderate results on testing data for
-instance segmentation using this
+instance segmentation using this cropping method.
 
-$\color{blue}{\text{TP}}$, $\color{red}{\text{FP}}$,
-$\color{green}{\text{FN}}$
+#### Visualizing Model on Test Images
 
-```{python, echo = FALSE}
+```{python, echo=FALSE}
 import sys
 import random
 import os
 sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+
 from function_viz_1_image_test import images_test_1_image_idx
 
-random.seed(4609)
-rn_list = [random.randint(1, 51) for _ in range(3)]
+random.seed(44303)
+rn_list = [random.randint(1, 51) for _ in range(5)]
 
-image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions")
-model_path = "/workspace/ai_imaging_models/models/models/cpsam_062425_lr5e-05_ft1_ct-2_ep200"
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/patches_hspcs_cht_split/test")
+
+model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/rgb_original_hspcs_07_08_2025_patches_hspcs_cht_split_withweights_ckpt.pth")
 
 images_test_1_image_idx(
     image_dir_path=image_dir_path,
     model_path=model_path,
     idx=rn_list,
+    model_type = 'own',
     pattern=False,
     simp_npy=True,
     img_ext=".png",
     mask_ext="_seg.npy",
-    flow_threshold=1,
-    cellprob_threshold=-2,
-    overlay = True
+    flow_threshold=None,
+    cellprob_threshold=None,
+    overlay = True, 
+    rgb_to_grey = 'rgb'
 )
+
 ```
+
+$\color{blue}{\text{TP}}$, $\color{red}{\text{FP}}$,
+$\color{green}{\text{FN}}$

@@ -149,28 +149,38 @@ for root_name in root_names:
             rgb_arr_recop[(bbox_recop != 0) & (gt_mask_np == 0)] = color_pred     # Prediction only → Red
             rgb_arr_recop[(bbox_recop == 0) & (gt_mask_np != 0)] = color_gt     # GT only → White
 
-            y_size = gt_mask_np.shape[1]
             y_size, x_size = gt_mask_np.shape
-            aspect_ratio = y_size / x_size
-            fig_width = 12  # Fixed width
-            fig_height = fig_width * aspect_ratio * 6 ## number of images
-      
-            # PLOT BOTH IMAGES IN ONE FIGURE (SUPER TIGHT)
-            fig, axes = plt.subplots(6, 1, figsize=(fig_width, fig_height), constrained_layout=True)
+            scale = 4 / 100  ## scale factor from pixels
             
+            fig_width = x_size * scale
+            fig_height = y_size * scale * 6  # 6 rows
+            
+            fig, axes = plt.subplots(6, 1, figsize=(fig_width, fig_height), constrained_layout=True)
+
             for ax in axes:
                 ax.axis("off")
             ### gets labels for it for the max of the number of things 10 is cushion 
             cmap = plt.get_cmap('nipy_spectral', (np.max(gt_mask_np)+10))
 
             axes[0].imshow(built_flows[0][y_min-1:y_max+1, x_min-1:x_max+1], cmap='RdBu')
+            axes[0].text(0.98, 0.02, 'Flow (Y)', transform=axes[0].transAxes,
+              fontsize=6, color='black', ha='right', va='bottom')
             axes[1].imshow(built_flows[1][y_min-1:y_max+1, x_min-1:x_max+1], cmap='RdBu')
+            axes[1].text(0.98, 0.02, 'Flow (X)', transform=axes[1].transAxes,
+              fontsize=6, color='black', ha='right', va='bottom')
             axes[2].imshow(gt_mask_np, cmap = cmap)
+            axes[2].text(0.98, 0.02, 'GT', transform=axes[2].transAxes,
+              fontsize=6, color='white', ha='right', va='bottom')
             axes[3].imshow(rgb_arr_recop)
+            axes[3].text(0.98, 0.02, 'Cellpose', transform=axes[3].transAxes,
+              fontsize=6, color='white', ha='right', va='bottom')
             axes[4].imshow(bbox_cc, cmap = cmap)
+            axes[4].text(0.98, 0.02, 'CC', transform=axes[4].transAxes,
+              fontsize=6, color='white', ha='right', va='bottom')
             axes[5].imshow(bbox_wshd, cmap = cmap)
-            
-            plt.tight_layout(pad=0.0)
+            axes[5].text(0.98, 0.02, 'WSHD', transform=axes[5].transAxes,
+              fontsize=6, color='white', ha='right', va='bottom')
+
             plt.show()
 
 
