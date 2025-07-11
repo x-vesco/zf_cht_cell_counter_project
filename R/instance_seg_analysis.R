@@ -226,3 +226,17 @@ seq_chem_screen_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_pro
 seq_chem_screen_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_hspcs_07_10_2025_chem_screen_hspcs_patch_split_weight_met.csv")
 seq_chem_screen_ap_plot <- create_metrics_plot(df = seq_chem_screen_ap_metrics, metric_hash = metric_hash, subtitle = "10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
 seq_chem_screen_loss_dc_plot <- create_loss_plot(df = seq_chem_screen_losses, metric_hash = metric_hash, subtitle = "10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
+
+att_comb_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/att_unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_ap_metrics.csv")
+att_comb_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/att_unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_met.csv")
+
+att_comb_ap_plot <- create_metrics_plot(df = att_comb_metrics, metric_hash = metric_hash, subtitle = "Attention U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+att_comb_loss_dc_plot <- create_loss_plot(df = att_comb_losses, metric_hash = metric_hash, subtitle = "Attention U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+
+att_comb_ap_metrics_10x_stitch <- att_comb_metrics |>
+  filter(str_detect(file, "^runx_mcherry"))
+att_comb_ap_metrics_cs <- att_comb_metrics |>
+  filter(!str_detect(file, "^runx_mcherry"))
+
+att_comb_ap_10x_stitch_plot <- create_metrics_plot(df = att_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nAttention U-Net: Only 10x Stitch Tiles")
+att_comb_ap_chemscreen_plot <- create_metrics_plot(df = att_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nAttention U-Net: Only Chem Screen Tiles")

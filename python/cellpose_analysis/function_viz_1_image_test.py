@@ -274,10 +274,10 @@ def images_test_1_image_idx(
             rgb_array = np.zeros((pred_mask_np.shape[0], pred_mask_np.shape[1], 3), dtype=np.uint8)
         
             # Define colors
-            color_pred = [255, 0, 0]      # Red for prediction only
-            color_gt = [0, 255, 0]        # Green for ground truth only
-            color_overlap = [0, 0, 255]   # Blue for overlap (both masks)
-        
+            color_pred = [255, 0, 255]      # Magenta = prediction only
+            color_gt = [0, 255, 255]        # Cyan = ground truth only
+            color_overlap = [255, 255, 255] # White = overlap   
+            
             # Apply colors based on mask values
             rgb_array[(pred_mask_np != 0) & (gt_mask_np != 0)] = color_overlap  # Overlap → Blue
             rgb_array[(pred_mask_np != 0) & (gt_mask_np == 0)] = color_pred     # Prediction only → Red

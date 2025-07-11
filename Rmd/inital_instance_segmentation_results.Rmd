@@ -1,5 +1,5 @@
 ---
-title: "Cellpose SAM - Results and Documentation"
+title: "Inital Instance Segmentation - Results / Update"
 author: "Xavier Vesco"
 date: "`r Sys.Date()`"
 output:
@@ -42,13 +42,19 @@ instance segmentation in analysis. We also simulated Cellpose's use of
 "flows", which are maps of X and Y vectors that point towards the cell
 center, by generating flows using ground truth labels as seen below.
 
+These figures show the generated flows (y + x), ground truth instance
+segmentation (GT), the `compute_masks` output from Cellpose (Cellpose),
+connected components (CC), and watershed method (WSHD)
+
+-   *Different coloration represents unique cells.*
+
 ![](images/clipboard-1217539115.png)
 
 ![](images/clipboard-573799712.png)
 
 ### Tested Methods of Instance Segmentation
 
--   **Cellpose's compute_flows (CP)**: Compute's cell center's by
+-   **Cellpose's compute_flows (CP)**: Computes cell center's by
     following x and y vectors of a given cell
 
 -   **Connected Components (CC)**: distinguishes individual cells as
@@ -59,10 +65,10 @@ center, by generating flows using ground truth labels as seen below.
     the raw image, uses those as seeds, and grows regions outward by
     following intensity valleys (flooding from peaks downward).
 
-    This plot showscases using each of these approaches on the semantic
-    (1=Cell, 0=No Cell) ground truth labels of those 51 mentioned drug
-    screening images, and then comparing those instance segmentation
-    results to the ground truth per-cell labelling.
+    This plot shows each of these approaches on the semantic (1=Cell,
+    0=No Cell) ground truth labels of those 51 mentioned drug screening
+    images, and then comparing those instance segmentation results to
+    the ground truth per-cell labeling.
 
 -   **AP**: $(\frac{TP}{TP + FP + FN})$, **Recall**:
     $(\frac{TP}{TP + FN})$, **F1 Score:**
@@ -70,7 +76,7 @@ center, by generating flows using ground truth labels as seen below.
     [Precision : $(\frac{TP}{TP + FP})$]
 
     ```{r, echo=FALSE, message=FALSE}
-    plot_inst_g
+    plot_inst_gt
     ```
 
 Here, with some confidence, we can see that the "limiting factor" for
@@ -94,23 +100,22 @@ We tested many different approaches including:
 2.  U-Net segmentation of CHT tiles of the images above, with 25%
     overlap creating (\~96x96 pixel) tiles of the CHT region
     1.  One advantage of these images is less class imbalance, as there
-        is not the black space of the top and bottom of images flanking
-        the CHT
+        is not the black top and bottom of images flanking the CHT
 3.  The above training method, but first "coarsely" trained on stitched
-    10x runx mCherry image tiles and then trained further with our chem
-    screening directory tiled CHT images
+    10x *runx*-mCherry image tiles and then trained further with our
+    chem screening directory tiled CHT images
 
 ### Non-Cropped Full CHT Regions (1024x1024 pixels)
 
 ```{r, echo=FALSE}
-weight_ls_long
+wgt_loss_dc_plot
 ```
 
 Loss decay after \~epoch 25, with no greater than DICE = 0.20
 consistently for semantic segmentation (Cell = 1, No Cell = 0)
 
 ```{r}
-ofive_sum_stats_wgt_plot
+wgt_ap_plot
 ```
 
 This is the average metrics for instance segmentation during training
@@ -121,18 +126,29 @@ specificity for successful instance segmentation (cell-counting).
 
 ### Tiled Overlapping CHT Region Images (\~96x96 pixels)
 
+This model was just trained on images from the chem screening directory,
+without any input from the 10x stitched images that will be utilized in
+later models.
+
 ```{r, echo = FALSE}
-crop_ls_long
+crop_loss_dc_plot
 ```
 
 ```{r, echo = FALSE}
-ofive_sum_stats_crop_plot
+crop_ap_plot
 ```
 
 Here, we can see that there are moderate results on testing data for
-instance segmentation using this cropping method.
+instance segmentation using this cropping method. Average precision has
+converged to about 0.50 at I.O.U \>= 0.5, which still needs improvement
+when compared to published general cell segmentation software such as
+Cellpose or a Res-U-Net based fluorescent cell counter which perform at
+AP $\approx$ 0.8 and 0.9, respectively.
 
 #### Visualizing Model on Test Images
+
+$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{cyan}{\text{FN}}$
 
 ```{python, echo=FALSE}
 import sys
@@ -163,8 +179,250 @@ images_test_1_image_idx(
     overlay = True, 
     rgb_to_grey = 'rgb'
 )
+```
+
+Here, visualization of the model on image tiles from the test directory
+demonstrate that the model performs adequately on ROIs (cells) with high
+intensity, but is too conservative with less notable ROIs. Another
+consideration after visualizing the model is an Average Precision
+threshold of I.O.U \>= 0.5 may not be a perfect metric, as some of cells
+in which there is more green (FN) or red (FP) pixels than blue may still
+be considered successful segmentation due to the ambiguity of our ROIs.
+
+### Sequential Training on Stitched 10x *runx1*-mCherry images then Chem Screen Images (\~128x128 pixels)
+
+**First U-net Model (Training on Stitched 10x Images)**
+
+-   augmentation type: random vertical flips, Unif(0.8-1.2) brightness,
+    intensity, saturation factoring
+
+    -   3 training tiles generated from each unique tile
+
+-   Images were converted to gray scale using standard methods
+
+-   Batch size - 32
+
+-   Learning rate - $3\cdot\ 10^{-4}$
+
+-   Weight BCEWithLogitsLoss as previously described
+
+-   Training was stopped after no improvement in test loss for 10 epochs
+
+**Second U-net Model (Training on Chem Scren Images)**
+
+-   same image processing, augmentation as above
+
+-   Lower learning rate - $5\cdot\ 10^{-5}$
+
+-   Weight BCEWithLogitsLoss as previously described
+
+-   Training was stopped after no improvement in test loss for 20 epochs
+
+```{r, echo=FALSE}
+library(grid)
+library(gridExtra)
+
+
+grid.arrange(
+  seq_10x_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    labs(subtitle = "1. Stitched 10x") + 
+    guides(color = "none"),
+
+  seq_chem_screen_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    labs(subtitle = "2. Chem Screen"),
+
+  ncol = 2,
+  top = textGrob("Sequential HSPCs Semantic Segmentation", gp = gpar(fontsize = 20, font = 3))
+)
+```
+
+Looking at the instance segmentation results for the first model
+training on stitched 10x images
+
+```{r}
+seq_10x_ap_plot
+```
+
+Here, we can see that this model's learning was stopped before weight
+deterioration so it would not *"over learn"* on the features of these
+images, but now be "*fine-tuned*" on the true images of interest, the
+chemical screening directory.
+
+```{r}
+seq_chem_screen_ap_plot
+```
+
+While this model had better instance segmentation metric scores at
+extremely low epochs, there was no improvement in training on the chem
+screening images at higher epochs compared to the model trained just on
+images from the chemical screening.
+
+#### Visualizing Model on Stitched 10x Images
+
+$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{cyan}{\text{FN}}$
+
+```{python, echo=FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+
+from function_viz_1_image_test import images_test_1_image_idx
+
+random.seed(44303)
+rn_list = [random.randint(1, 51) for _ in range(5)]
+
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_hspcs_patch_split/test")
+
+model_path = os.path.expanduser("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_hspcs_07_10_2025_stitched_10x_hspcs_patch_split_withweights_ckpt.pth")
+
+images_test_1_image_idx(
+    image_dir_path=image_dir_path,
+    model_path=model_path,
+    idx=rn_list,
+    model_type = 'own',
+    pattern=False,
+    simp_npy=True,
+    img_ext=".png",
+    mask_ext="_seg.npy",
+    flow_threshold=None,
+    cellprob_threshold=None,
+    overlay = True, 
+    rgb_to_grey = 'stdgreyconv'
+)
 
 ```
 
-$\color{blue}{\text{TP}}$, $\color{red}{\text{FP}}$,
-$\color{green}{\text{FN}}$
+Again, this showcases that there is moderate results again, but the
+model for this 10x stitched directory may not be learning the shape, or
+convexity, of the ROI, but inferring based on values of higher
+intensity.
+
+### Training on combined directory with Stitched 10x runx1-mCherry images and chem screen Images (\~128x128 pixels)
+
+**U-net Model (Training on both directories)**
+
+-   20% of each stitched 10x and chem screen image tiles were moved to
+    test directory
+
+-   augmentation type: random vertical + horizontals flips,
+    Unif(0.8-1.2) brightness, intensity, saturation factoring
+
+    -   3 training tiles generated from each unique tile
+
+-   Images were converted to gray scale using standard methods
+
+-   Batch size - 32
+
+-   Learning rate - $3\cdot\ 10^{-4}$
+
+-   Weight BCEWithLogitsLoss as previously described
+
+-   Training was stopped after no improvement in test loss for 25 epochs
+
+```{r, echo=FALSE}
+comb_loss_dc_plot
+```
+
+```{r, echo=FALSE}
+comb_ap_10x_stitch_plot
+```
+
+```{r, echo=FALSE}
+comb_ap_chemscreen_plot
+```
+
+#### Visualizing Combined Model on Stitched 10x Images
+
+$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{cyan}{\text{FN}}$
+
+```{python, echo=FALSE, message=FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+
+from function_viz_1_image_test import images_test_1_image_idx
+
+random.seed(44303)
+rn_list = [random.randint(1, 51) for _ in range(5)]
+
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_hspcs_patch_split/test")
+
+model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_10_2025_chem_stitched_10x_comb_weight_ckpt.pth")
+
+images_test_1_image_idx(
+    image_dir_path=image_dir_path,
+    model_path=model_path,
+    idx=rn_list,
+    model_type = 'own',
+    pattern=False,
+    simp_npy=True,
+    img_ext=".png",
+    mask_ext="_seg.npy",
+    flow_threshold=None,
+    cellprob_threshold=None,
+    overlay = True, 
+    rgb_to_grey = 'stdgreyconv'
+)
+```
+
+#### Visualizing Combined Model on Chem Screen Images
+
+$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{cyan}{\text{FN}}$
+
+```{python, echo=FALSE, message=FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+
+from function_viz_1_image_test import images_test_1_image_idx
+
+random.seed(44303)
+rn_list = [random.randint(1, 51) for _ in range(5)]
+
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/patches_hspcs_cht_split/test")
+
+model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_10_2025_chem_stitched_10x_comb_weight_ckpt.pth")
+
+images_test_1_image_idx(
+    image_dir_path=image_dir_path,
+    model_path=model_path,
+    idx=rn_list,
+    model_type = 'own',
+    pattern=False,
+    simp_npy=True,
+    img_ext=".png",
+    mask_ext="_seg.npy",
+    flow_threshold=None,
+    cellprob_threshold=None,
+    overlay = True, 
+    rgb_to_grey = 'stdgreyconv'
+)
+```
+
+## Conclusion
+
+While these models are not ready for use in the laboratory, the existing
+training approaches may be beneficial as we generate more training
+images and implement new infrastructures such as ResUNet, Attention
+UNet, and others. One conclusion is that at least for the chemical
+screening images, accurate semantic segmentation is our "bottle-neck" as
+it seems from the 1st figure that a simple watershed method can convert
+semantic to instance segmentation with high specificity. Currently, my
+next approaches focus on improving semantic segmentation by implementing
+the previously discussed ML infrastructures in our training loops, and
+loss functions that weigh overcrowded areas where our current models
+under perform, or penalize ROIs with extremely low convexity.
