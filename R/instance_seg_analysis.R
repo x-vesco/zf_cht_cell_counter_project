@@ -240,3 +240,35 @@ att_comb_ap_metrics_cs <- att_comb_metrics |>
 
 att_comb_ap_10x_stitch_plot <- create_metrics_plot(df = att_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nAttention U-Net: Only 10x Stitch Tiles")
 att_comb_ap_chemscreen_plot <- create_metrics_plot(df = att_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nAttention U-Net: Only Chem Screen Tiles")
+
+## SMALL UNET
+small_unet_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/small_UNet_stdgreyconv_original_07_14_2025_chem_stitched_10x_comb_weight_ap_metrics.csv")
+small_unet_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/small_UNet_stdgreyconv_original_07_14_2025_chem_stitched_10x_comb_weight_met.csv")
+
+
+small_unet_ap_plot <- create_metrics_plot(df = small_unet_metrics, metric_hash = metric_hash, subtitle = "Small U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+small_unet_loss_dc_plot <- create_loss_plot(df = small_unet_losses, metric_hash = metric_hash, subtitle = "Small U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+
+small_unet_ap_metrics_10x_stitch <- small_unet_metrics |>
+  filter(str_detect(file, "^runx_mcherry"))
+small_unet_ap_metrics_cs <- small_unet_metrics |>
+  filter(!str_detect(file, "^runx_mcherry"))
+
+small_unet_ap_10x_stitch_plot <- create_metrics_plot(df = small_unet_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nSmall U-Net: Only 10x Stitch Tiles")
+small_unet_ap_chemscreen_plot <- create_metrics_plot(df = small_unet_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nSmall U-Net: Only Chem Screen Tiles")
+
+
+## R2UNET
+r2unet_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/r2unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_ap_metrics.csv")
+r2unet_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/r2unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_met.csv")
+
+r2unet_ap_plot <- create_metrics_plot(df = r2unet_metrics, metric_hash = metric_hash, subtitle = "R2-UNet: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+r2unet_loss_dc_plot <- create_loss_plot(df = r2unet_losses, metric_hash = metric_hash, subtitle = "R2-UNet: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+
+r2unet_ap_metrics_10x_stitch <- r2unet_metrics |>
+  filter(str_detect(file, "^runx_mcherry"))
+r2unet_ap_metrics_cs <- r2unet_metrics |>
+  filter(!str_detect(file, "^runx_mcherry"))
+
+r2unet_ap_10x_stitch_plot <- create_metrics_plot(df = r2unet_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nR2-UNet: Only 10x Stitch Tiles")
+r2unet_ap_chemscreen_plot <- create_metrics_plot(df = r2unet_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nR2-UNet: Only Chem Screen Tiles")

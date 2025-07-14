@@ -63,5 +63,5 @@ tenx_model_path = unf.train_unet(root_dir = comb_dir_new,
                weighted_BCEWithLogitsLoss = True,
                starting_model = None,
                number_non_improve = 25,
-               implementation = "r2unet")
+               implementation = "small_UNet")
 

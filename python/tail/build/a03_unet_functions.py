@@ -128,7 +128,56 @@ class UNet(nn.Module):
 
         out = self.out(up_4)
         return out
+### small Unet -- maybe b/c ROIs are so small ####
+class small_UNet(nn.Module):
+    def __init__(self, in_channels, num_classes, rgb_to_grey: str):
+        super().__init__()
+        
+        self.rgb_to_grey = rgb_to_grey
+        # Handle the two grayscale modes:
+        if self.rgb_to_grey == 'learn_grey':
+            # Learned grayscale
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            in_channels = 1  # after conversion, the network sees only 1 channel
+        elif self.rgb_to_grey == 'stdgreyconv':
+            # no learnable layer, but we will do a fixed grayscale in forward()
+            in_channels = 1
+            
+        self.down_convolution_1 = DownSample(in_channels, 64)
+        self.down_convolution_2 = DownSample(64, 128)
+        self.down_convolution_3 = DownSample(128, 256)
 
+        self.bottle_neck = DoubleConv(256, 512)
+
+        self.up_convolution_1 = UpSample(512, 256)
+        self.up_convolution_2 = UpSample(256, 128)
+        self.up_convolution_3 = UpSample(128, 64)
+
+        self.out = nn.Conv2d(in_channels=64, out_channels=num_classes, kernel_size=1)
+
+    def forward(self, x):
+
+        # If we have learned grayscale, pass through the learnable conv
+        if self.rgb_to_grey == 'learn_grey':
+            x = self.conv_rgb_fluid(x)
+        # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
+        elif self.rgb_to_grey == 'stdgreyconv':
+           x = transforms.functional.rgb_to_grayscale(x,num_output_channels= int(1))
+          
+        down_1, p1 = self.down_convolution_1(x)
+        down_2, p2 = self.down_convolution_2(p1)
+        down_3, p3 = self.down_convolution_3(p2)
+
+        b = self.bottle_neck(p3)
+
+        up_1 = self.up_convolution_1(b, down_3)
+        up_2 = self.up_convolution_2(up_1, down_2)
+        up_3 = self.up_convolution_3(up_2, down_1)
+        
+        out = self.out(up_3)
+        return out
+
+#### ----------------------------------------------------------------------#####
 #### creating attention-U-Net based on this github directory linked below
 #### https://github.com/LeeJunHyun/Image_Segmentation/blob/master/network.py
 class Attention_block(nn.Module):
@@ -584,6 +633,70 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     fractional_cells = detected_cells/max_cell
     return fractional_cells 
   
+### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
+def make_weights(hspcs_mask,  sigma = 25, maximum=chosen_weight):
+
+        if np.max(hspcs_mask) < 1:
+            full_weight_mask = np.ones((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
+        else:
+            hspcs_binary = hspcs_mask[hspcs_mask > 0].astype(int)
+            hspcs_objs = ndimage.find_objects(hspcs_mask)
+
+            for idx,obj in enumerate(hspcs_objs):
+                new_image = np.zeros_like(mask)
+                new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_mask[obj]
+
+                new_image = np.clip(new_image, 0, 1).astype(np.uint8)
+                new_image *= 255
+
+                inverted = cv2.bitwise_not(new_image)
+
+                distance = ndimage.distance_transform_edt(inverted)
+                w = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
+                w1 = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
+
+                for i in range(distance.shape[0]):
+
+                    for j in range(distance.shape[1]):
+
+                        if distance[i, j] != 0:
+
+                            w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
+
+                        else:
+
+                            w[i, j] = 1
+
+                weighted_mask = cv2.add(weighted_mask, w, mask = mask_sum)
+
+            # Complete from inner to edge with 1.5 as weight
+            weighted_mask = np.clip(weighted_mask, 1, weighted_mask.max())
+
+            mul = target/255
+            mul = mul.astype(np.float32)
+            mul = np.clip(mul,1,mul.max())
+
+            weighted_maskk = cv2.multiply(weighted_mask, mul)
+
+        if not maximum:
+            print('{} on {}'.format(ax_index, len(total)))
+            total[ax_index] = weighted_maskk
+
+        else:
+            if (weighted_maskk.max()/(maximum+0.0001))> 1:
+                break
+            weighted_maskk = weighted_maskk*1/maximum
+            target = np.clip(target, 0 , 1)
+            final_target = np.dstack((target, weighted_maskk, null))
+
+            mask_dir = SaveWeightMasks + '{}'.format(name)
+            print('saving {}'.format(name))
+            plt.imsave(fname=mask_dir,arr = final_target)
+
+
+    return
+
+
 
 def gen_original_dimension_mask(pred_mask, og_dimensions, padding, mask = True):
     '''
@@ -694,10 +807,8 @@ def train_unet(root_dir,
       weighted_tf = "weight"
     else:
       weighted_tf = "noweight"
-    if implementation == "attention":
-        save_name = (f"att_unet_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
-    if implementation == "r2unet":
-        save_name = (f"r2unet_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
+    if implementation != "Unet":
+        save_name = (f"{implementation}_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
     else:
         save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
     save_pth = (f"{save_name}_ckpt.pth")
@@ -746,6 +857,8 @@ def train_unet(root_dir,
         model = Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     elif implementation == "r2unet":
         model = R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "small_UNet":
+        model = small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     else:    
         model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     

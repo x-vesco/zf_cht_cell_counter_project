@@ -333,9 +333,14 @@ intensity.
 comb_loss_dc_plot
 ```
 
+*Filtering out just those 10x stitched non chem-screening runx-Mcherry
+images*
+
 ```{r, echo=FALSE}
 comb_ap_10x_stitch_plot
 ```
+
+*Now looking just at images in the chem screening*
 
 ```{r, echo=FALSE}
 comb_ap_chemscreen_plot
@@ -359,7 +364,7 @@ rn_list = [random.randint(1, 51) for _ in range(5)]
 
 image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_hspcs_patch_split/test")
 
-model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_10_2025_chem_stitched_10x_comb_weight_ckpt.pth")
+model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_10_2025_chebathcingm_stitched_10x_comb_weight_ckpt.pth")
 
 images_test_1_image_idx(
     image_dir_path=image_dir_path,
@@ -413,16 +418,90 @@ images_test_1_image_idx(
 )
 ```
 
+### Implementation on Alternative "U-Nets": R2UNet, Attention-UNet, & small-UNet
+
+Next, we sought to see if using alternative U-Net style network
+infrastructures would improve our results. Each of these approaches was
+tested with the combined stitched 10x & chem screen directory, with the
+same batch size, weighting, and hyperparameters when applicable. The
+three models are below:
+
+-   [**R2Unet**](https://arxiv.org/pdf/1802.06955) - Here, the
+    convolution blocks of UNet are replaced by Recurrent Residual
+    Convolutional Neural Networks (RRCNN) blocks, which allow for
+    convolutional layers to be applied multiple times at a given
+    location in the network, allowing each location to iterate on itself
+    to learn more "stable" features.
+
+-   [**Attention UNet**](https://arxiv.org/pdf/1804.03999) - these
+    attention gates learn important features during the expansion, which
+    allow the model to weigh areas more important to classifications.
+    This being said, due to the addition of all the parameters at these
+    gates, they may over train compared to "vanilla" UNets.
+
+-   **small-UNet** - this U-Net only has three downsampling layers, so
+    it is "shallower" – which may allow for less small ROIs to be lost,
+    but in return, cannot learn with the same level of "deep" patterns
+    and image attributes
+
+**R2Unet**
+
+```{r, echo=FALSE, message=FALSE}
+r2unet_loss_dc_plot
+```
+
+```{r, echo=FALSE, message=FALSE}
+r2unet_ap_plot
+```
+
+These are preliminary results, as I understand the underlying network
+better for R2UNet, there may be more apt hyperperameters to test during
+training.
+
+**Attention UNet**
+
+```{r, echo=FALSE, message=FALSE}
+att_comb_loss_dc_plot 
+```
+
+```{r, echo=FALSE, message=FALSE}
+att_comb_ap_plot 
+```
+
+Here, we see that the current attention U-Net network performs worse,
+with a lower AP at I.O.U $\ge$ 0.5 than the "vanilla" UNet
+implementation, with much more variance between epochs.
+
+**small UNet**
+
+*Filtering out just those 10x stitched non chem-screening runx-Mcherry
+images*
+
+```{r, echo=FALSE, message=FALSE}
+small_unet_loss_dc_plot
+```
+
+*Now looking just at images in the chem screening*
+
+```{r, echo=FALSE, message=FALSE}
+small_unet_ap_plot 
+```
+
+Here, when compared to a "vanilla" U-Net with one less
+contracting/expansive step, there is minimal loss in average precision,
+but we do not see any improvement.
+
+
 ## Conclusion
 
 While these models are not ready for use in the laboratory, the existing
 training approaches may be beneficial as we generate more training
-images and implement new infrastructures such as ResUNet, Attention
-UNet, and others. One conclusion is that at least for the chemical
-screening images, accurate semantic segmentation is our "bottle-neck" as
-it seems from the 1st figure that a simple watershed method can convert
-semantic to instance segmentation with high specificity. Currently, my
-next approaches focus on improving semantic segmentation by implementing
-the previously discussed ML infrastructures in our training loops, and
-loss functions that weigh overcrowded areas where our current models
-under perform, or penalize ROIs with extremely low convexity.
+images and implement new infrastructures. One conclusion is that at
+least for the chemical screening images, accurate semantic segmentation
+is our "bottle-neck" as it seems from the *1st figure* that a simple
+watershed method can convert semantic to instance segmentation with high
+specificity. Currently, my next approaches focus on improving semantic
+segmentation adding loss functions that weigh overcrowded areas where
+our current models under perform, understanding how the model performs
+according to the shape of the cell, and penalizing ROIs with shapes
+outlying an adjustable range of metrics.
