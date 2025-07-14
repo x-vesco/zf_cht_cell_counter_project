@@ -634,21 +634,23 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     return fractional_cells 
   
 ### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
-def make_weights(hspcs_mask,  sigma = 25, maximum=chosen_weight):
+def make_weights(hspcs_mask,  sigma = 3, maximum=5):
 
-        if np.max(hspcs_mask) < 1:
-            full_weight_mask = np.ones((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
-        else:
-            hspcs_binary = hspcs_mask[hspcs_mask > 0].astype(int)
-            hspcs_objs = ndimage.find_objects(hspcs_mask)
+    if np.max(hspcs_mask) < 1:
+        full_weight_mask = np.ones((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
+    else:
+        hspcs_binary = (hspcs_mask > 0).astype(int)
+        hspcs_objs = ndimage.find_objects(hspcs_mask)
+        
+        hspcs_inv = cv2.bitwise_not(hspcs_binary)
+        hspcs_surround = dilation(hspcs_binary, footprint_rectangle((20, 20)))
+        hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround)
 
             for idx,obj in enumerate(hspcs_objs):
-                new_image = np.zeros_like(mask)
+                new_image = np.zeros_like(hspcs_mask)
                 new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_mask[obj]
 
                 new_image = np.clip(new_image, 0, 1).astype(np.uint8)
-                new_image *= 255
-
                 inverted = cv2.bitwise_not(new_image)
 
                 distance = ndimage.distance_transform_edt(inverted)
@@ -667,34 +669,17 @@ def make_weights(hspcs_mask,  sigma = 25, maximum=chosen_weight):
 
                             w[i, j] = 1
 
-                weighted_mask = cv2.add(weighted_mask, w, mask = mask_sum)
+                ## only weights in areas close to cells -- but not in ROIs
+                weighted_mask = cv2.add(weighted_mask, w, mask = hspcs_ring)
 
-            # Complete from inner to edge with 1.5 as weight
+            # range is 1-max 
             weighted_mask = np.clip(weighted_mask, 1, weighted_mask.max())
 
-            mul = target/255
-            mul = mul.astype(np.float32)
-            mul = np.clip(mul,1,mul.max())
-
-            weighted_maskk = cv2.multiply(weighted_mask, mul)
-
-        if not maximum:
-            print('{} on {}'.format(ax_index, len(total)))
-            total[ax_index] = weighted_maskk
-
-        else:
-            if (weighted_maskk.max()/(maximum+0.0001))> 1:
-                break
-            weighted_maskk = weighted_maskk*1/maximum
-            target = np.clip(target, 0 , 1)
-            final_target = np.dstack((target, weighted_maskk, null))
-
-            mask_dir = SaveWeightMasks + '{}'.format(name)
-            print('saving {}'.format(name))
-            plt.imsave(fname=mask_dir,arr = final_target)
-
-
-    return
+            norm_weight_mask = (weighted_mask - weighted_mask.min()) / (weighted_mask.max() - weighted_mask.min())
+            ## creating file mask where heighest value is heighest value of pos weight
+            rescale_mask = (norm_weight_mask)*(maximum - 1) + 1
+          
+    return rescale_mask
 
 
 
