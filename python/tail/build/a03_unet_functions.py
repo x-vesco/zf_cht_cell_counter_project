@@ -31,7 +31,7 @@ from skimage.segmentation import watershed, relabel_sequential
 from skimage.feature import peak_local_max
 from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
 from skimage.measure import regionprops
-from skimage.morphology import remove_small_objects
+from skimage.morphology import remove_small_objects, dilation, footprint_rectangle
 from cellpose import io, metrics, dynamics
 
 ## loading in TailDataset
@@ -634,54 +634,78 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     return fractional_cells 
   
 ### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
-def make_weights(hspcs_mask,  sigma = 3, maximum=5):
-
-    if np.max(hspcs_mask) < 1:
-        full_weight_mask = np.ones((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
-    else:
-        hspcs_binary = (hspcs_mask > 0).astype(int)
-        hspcs_objs = ndimage.find_objects(hspcs_mask)
+def make_weights(hspcs_batch,  sigma = 3, maximum=5, print_img=False):
+    ## maximum is tensor 
+    if torch.is_tensor(maximum):
+        maximum = maximum.item()
         
-        hspcs_inv = cv2.bitwise_not(hspcs_binary)
-        hspcs_surround = dilation(hspcs_binary, footprint_rectangle((20, 20)))
-        hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround)
-
+    if hspcs_batch.ndim > 3:
+      hspcs_batch = torch.squeeze(hspcs_batch)
+    assert hspcs_batch.ndim == 3, "Expected input shape [B, H, W]"
+    weight_maps = []
+    
+    for i in range(hspcs_batch.shape[0]):
+        hspcs_mask = hspcs_batch[i].cpu().numpy()
+    
+        if np.max(hspcs_mask) < 1:
+            rescale_mask = np.ones((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
+        else:
+            hspcs_binary = (hspcs_mask > 0).astype(int)
+            hspcs_mask, _, _ = relabel_sequential(hspcs_mask) ## b/c crops may not be sequential
+            hspcs_objs = find_objects(hspcs_mask)
+            
+            ## creating areas where appropiate to have weights greater than 1 
+            hspcs_inv = cv2.bitwise_not(hspcs_binary)
+            hspcs_surround = dilation(hspcs_binary, footprint_rectangle((20, 20)))
+            hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround)
+            hspcs_ring = hspcs_ring.astype(np.uint8)
+          
+            ## storage for weights 
+            weighted_mask = np.zeros((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
+          
             for idx,obj in enumerate(hspcs_objs):
+                if obj is None:
+                    continue
+                  
                 new_image = np.zeros_like(hspcs_mask)
-                new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_mask[obj]
-
-                new_image = np.clip(new_image, 0, 1).astype(np.uint8)
-                inverted = cv2.bitwise_not(new_image)
-
-                distance = ndimage.distance_transform_edt(inverted)
+                new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_binary[obj]
+          
+                inverted = np.where(new_image == 0, 1, 0).astype(np.uint8)
+          
+                distance = distance_transform_edt(inverted)
                 w = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
                 w1 = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
-
+          
                 for i in range(distance.shape[0]):
-
+          
                     for j in range(distance.shape[1]):
-
+          
                         if distance[i, j] != 0:
-
+          
                             w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
-
+          
                         else:
-
+          
                             w[i, j] = 1
-
-                ## only weights in areas close to cells -- but not in ROIs
-                weighted_mask = cv2.add(weighted_mask, w, mask = hspcs_ring)
-
+          
+                    ## only weights in areas close to cells -- but not in ROIs
+                    weighted_mask = cv2.add(weighted_mask, w, mask = hspcs_ring)
+          
             # range is 1-max 
-            weighted_mask = np.clip(weighted_mask, 1, weighted_mask.max())
-
-            norm_weight_mask = (weighted_mask - weighted_mask.min()) / (weighted_mask.max() - weighted_mask.min())
+            full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
+          
+            norm_weight_mask = (full_weight_mask - full_weight_mask.min()) / (full_weight_mask.max() - full_weight_mask.min())
             ## creating file mask where heighest value is heighest value of pos weight
             rescale_mask = (norm_weight_mask)*(maximum - 1) + 1
           
-    return rescale_mask
-
-
+        weight_maps.append(torch.tensor(rescale_mask, dtype=torch.float32))
+        
+        if print_img:
+            plt.imshow(rescale_mask, cmap='plasma')
+            plt.show()
+    
+    ## needs to be stacked for multiplication again       
+    return torch.stack(weight_maps) 
 
 def gen_original_dimension_mask(pred_mask, og_dimensions, padding, mask = True):
     '''
@@ -855,50 +879,8 @@ def train_unet(root_dir,
     
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
 
-    # calculating average weight for class imbalence
-    all_weights = []
-    train_dir = os.path.join(root_dir, "train")
-    train_dir_terms = os.listdir(train_dir)
-    threshold = 124 #
 
 
-    for filename in train_dir_terms:
-      if filename.endswith(mask_suffix):
-          mask_path = os.path.join(train_dir, filename)
-          cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
-          if mask_type == "tail":
-              mask = Image.open(mask_path).convert("L")
-              mask_array = np.array(mask)
-              mask_np_binary = (mask_array > threshold).astype(np.uint8)
-              pos_pixels = np.count_nonzero(mask_np_binary)
-              neg_pixels = (np.size(mask_np_binary))-pos_pixels
-          elif mask_type == "hspc" and os.path.exists(cht_region_path):
-              cht = Image.open(cht_region_path).convert("L")
-              cht_array = np.array(cht)
-              cht_np_binary = (cht_array > 0).astype(np.uint8)
-              hspc_np = np.load(mask_path, allow_pickle=True)
-              hspc_np_binary = (hspc_np > 0).astype(int)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
-          elif mask_type == "hspc" and not os.path.exists(cht_region_path):
-              hspc_np = np.load(mask_path, allow_pickle=True)
-              hspc_np_binary = (hspc_np > 0).astype(int)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
-          else:
-              raise ValueError('mask_type: {mask_type} must be either "tail" or "hspc"')
-          if pos_pixels == 0:
-              print(f"Warning: no positive pixels in {filename}")
-              continue
-          all_weights.append(neg_pixels/(pos_pixels*2))
-          
-    if all_weights:
-        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
-        print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
-        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
-    else:
-        print("No valid masks found — using pos_weight = 1")
-        chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
 
 
 
@@ -961,6 +943,11 @@ def train_unet(root_dir,
                     cht_binary = cht_binary.float().to(device)
                     per_pix_loss = criterion(y_pred, mask)
                     scale_loss = per_pix_loss * cht_binary
+                    print(f"type(mask_int) {type(mask_int)}")
+                    print(f"shape mask_int {mask_int.shape}")
+                    near_cell_loss = make_weights(mask_int,  sigma = 4, maximum=chosen_weight, print_img=False)
+                    near_cell_loss = near_cell_loss.float().to(device)
+                    scale_loss = scale_loss * near_cell_loss
                     loss = scale_loss.sum() / cht_binary.sum()
                 else:
                     # If no CHT region, fallback to full loss
