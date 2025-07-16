@@ -25,7 +25,7 @@ improved by training on many cropped tiles of CHT*
 ## Introduction
 
 This report outlines the initial steps taken to transform the original
-progress -- consisting of an accurate (DICE \> 0.92) caudal
+progress -- consisting of an accurate (DICE $\approx$ 0.92) caudal
 hematopoietic tissue binary segmentation U-Net model to downstream
 accurate counting of the HSPCs in the given region.
 
@@ -33,9 +33,11 @@ accurate counting of the HSPCs in the given region.
 
 First, we wanted to see if there was an accurate semantic (1=Cell, 0=No
 Cell) segmentation for HSPCs, how much greater analysis / modeling would
-be needed to count individual cells (instance segmentation). The ground
-truths were 51 images of the CHT with instance segmentation labeling of
-HSPCs from the chemical drug screening. These images can be found at
+be needed to count individual cells (instance segmentation)?
+
+The ground truth instance segmentation were 51 images of the CHT with
+instance segmentation labeling of HSPCs from the chemical drug
+screening. These images can be found at
 `~/AI_Manuscript_Images/chem_screen_counted_images`. Each image was then
 converted to semantic segmentation and compared to the ground truth
 instance segmentation in analysis. We also simulated Cellpose's use of
@@ -84,8 +86,8 @@ instance segmentation, or an accurate cell count, for the chem screen
 images is accurate semantic segmentation, as simple approaches to
 convert semantic to instance segmentation have high specificity.
 
-This turns our focus on **accurate semantic segmentation of the caudal
-hematopoietic region**.
+This turns our focus on **accurate semantic segmentation of the HSPC
+cells.**
 
 ## Training HSPC Semantic Segmentation Approaches
 
@@ -104,6 +106,9 @@ We tested many different approaches including:
 3.  The above training method, but first "coarsely" trained on stitched
     10x *runx*-mCherry image tiles and then trained further with our
     chem screening directory tiled CHT images
+4.  A combined directory with both the stitched 10x *runx*-mCherry image
+    tiles and the chem screening directory tiled CHT images trained
+    concurrently
 
 ### Non-Cropped Full CHT Regions (1024x1024 pixels)
 
@@ -491,6 +496,73 @@ Here, when compared to a "vanilla" U-Net with one less
 contracting/expansive step, there is minimal loss in average precision,
 but we do not see any improvement.
 
+### Improving Loss Weights to Include Cell Surrounding Areas
+
+Next, I wanted to test if a limitation of the current modeling was that
+while cells were heavily weighted in the loss function, surrounding
+negative cells that are also important to accurate segmentation were now
+under weighed, which may lead to a model with consistent liberal
+predictions in areas with many cells.
+
+To combat this, I implemented a weight map approach as seen in an
+[Automated Cell Counting
+paper](https://www.nature.com/articles/s41598-021-01929-5) that
+generates weights that decrease moving away from centers of cells that
+sum together so local areas with more cells have the greatest weights.
+For each of our weights, the highest value from this weight map was
+assigned our positive weight class calculated for cells, so each weight
+map had the same maximum weight and weight of cells.
+
+Here is a visualization of these weight maps:
+
+```{python, echo=FALSE}
+import matplotlib.pyplot as plt
+import numpy as np
+import os 
+import random
+
+stitch_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
+
+cs_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch")
+
+random.seed(4609)
+
+for f in os.listdir(stitch_dir):
+    if f.endswith("_weight.npy"):
+        weight_path = os.path.join(stitch_dir, f)
+        seg = f.replace("_weight.npy", "_seg.npy")
+        seg_path = os.path.join(stitch_dir, seg)
+        weight_np = np.load(weight_path, allow_pickle = True)
+        seg_np = np.load(seg_path, allow_pickle = True)
+        if len(np.unique(seg_np)) > 10 and random.random() > 0.995:
+            fig, axs = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
+            axs[0].imshow(seg_np, cmap='nipy_spectral')
+            axs[0].set_title('cell seg - 10x stitched')
+            axs[0].axis('off')
+            im = axs[1].imshow(weight_np, cmap='plasma')
+            axs[1].set_title('mask weight')
+            axs[1].axis('off')
+            fig.colorbar(im, ax=axs[1], fraction=0.046, pad=0.04)
+            plt.show()
+            
+for f in os.listdir(cs_dir):
+    if f.endswith("_weight.npy"):
+        weight_path = os.path.join(cs_dir, f)
+        seg = f.replace("_weight.npy", "_seg.npy")
+        seg_path =  os.path.join(cs_dir, seg)
+        weight_np = np.load(weight_path, allow_pickle = True)
+        seg_np = np.load(seg_path, allow_pickle = True)
+        if len(np.unique(seg_np)) > 10 and random.random() > 0.99:
+            fig, axs = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
+            axs[0].imshow(seg_np, cmap='nipy_spectral')
+            axs[0].set_title('cell seg - chem screen')
+            axs[0].axis('off')
+            im = axs[1].imshow(weight_np, cmap='plasma')
+            axs[1].set_title('mask weight')
+            axs[1].axis('off')
+            fig.colorbar(im, ax=axs[1], fraction=0.046, pad=0.04)
+            plt.show()
+```
 
 ## Conclusion
 

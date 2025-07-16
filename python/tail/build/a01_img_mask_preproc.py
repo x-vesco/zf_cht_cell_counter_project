@@ -158,6 +158,8 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
           mask_path = os.path.join(root_dir,i+'_mask.png')
           png_path = os.path.join(root_dir,i+'.png')
           seg_npy_path = os.path.join(root_dir,i+'_seg.npy')
+          weight_npy_path = os.path.join(root_dir,i+'_weight.npy')
+
   
           # Open the TIFF image
           if not os.path.exists(png_path):
@@ -176,6 +178,9 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
               shutil.copy(seg_npy_path, os.path.join(new_dir,i+'_seg.npy'))
           if os.path.exists(png_path):
               shutil.copy(png_path, os.path.join(new_dir,i+'.png'))
+          if os.path.exists(weight_npy_path):
+              shutil.copy(weight_npy_path, os.path.join(new_dir,i+'_weight.npy'))
+    
 
   ## creating train and test subdirectories with png images + masks 
   convert_png_file_path_change(train_roots_all, root_dir, train_dir)

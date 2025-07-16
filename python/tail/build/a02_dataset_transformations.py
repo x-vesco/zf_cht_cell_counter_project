@@ -177,7 +177,7 @@ class TailDataset(Dataset):
     
         return [left, top, right, bottom]
 
-    def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary): 
+    def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map): 
         """
         Applies specific transformations to paired images/masks during training.
         """
@@ -191,11 +191,13 @@ class TailDataset(Dataset):
         ## converting to tensor
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
-
+        wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
+        
         ## adds necessary # of pixels -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
         cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
+        wgt_patch = TF.pad(wgt_patch, padding=padding, fill=1)
 
         if self.limiting_dim_16 > 1024:
             # 1) compute the new height/width
@@ -208,9 +210,8 @@ class TailDataset(Dataset):
             # if image_patch is already a Tensor (C,H,W) in [0..1]:
             image_patch = resize_img(image_patch)
             mask_patch  = resize_mask(mask_patch)
-            if torch.any(cht_binary > 0):
-                cht_binary = resize_mask(cht_binary)
-
+            cht_binary = resize_mask(cht_binary)
+            wgt_patch = resize_mask(wgt_patch)
             # print("  image:", image_patch.shape, 
             #       "  mask:", mask_patch.shape)
         
@@ -220,14 +221,17 @@ class TailDataset(Dataset):
             rot_angle = random.randint(-30, 30)
             image_patch = TF.rotate(image_patch, rot_angle)
             mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            wgt_patch = TF.rotate(wgt_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            if torch.any(cht_binary > 0):
+                cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
         elif aug_type == "normalize_rotation":
                     ## adding in random rotations
             rot_angle = random.randint(-30, 30)
             image_patch = TF.rotate(image_patch, rot_angle)
             mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            wgt_patch = TF.rotate(wgt_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
             if torch.any(cht_binary > 0):
                   cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
-            
             ## apply above rotation function -- taken from cellpose normalize99
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
@@ -237,11 +241,13 @@ class TailDataset(Dataset):
             if random.random() > 0.50:
                 image_patch = TF.hflip(image_patch)
                 mask_patch = TF.hflip(mask_patch)
+                wgt_patch = TF.hflip(wgt_patch)
                 if torch.any(cht_binary > 0):
                   cht_binary = TF.hflip(cht_binary)
             if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
+                wgt_patch = TF.vflip(wgt_patch)
                 if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)                
             ## apply above rotation function -- taken from cellpose normalize99
@@ -253,11 +259,13 @@ class TailDataset(Dataset):
             if random.random() > 0.50:
                 image_patch = TF.hflip(image_patch)
                 mask_patch = TF.hflip(mask_patch)
+                wgt_patch = TF.hflip(wgt_patch)
                 if torch.any(cht_binary > 0):
                     cht_binary = TF.hflip(cht_binary)                
             if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
+                wgt_patch = TF.vflip(wgt_patch)
                 if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)  
         elif aug_type == "original_hspcs":
@@ -265,6 +273,7 @@ class TailDataset(Dataset):
             if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
                 mask_patch = TF.vflip(mask_patch)
+                wgt_patch = TF.vflip(wgt_patch)
                 if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)                
         else: 
@@ -278,10 +287,10 @@ class TailDataset(Dataset):
         ## if i go back in change the automatic cell counting paper used these ranges:
             # brightness (0.65, 1.35),  contrast (0.5, 1.5),  saturation factor: (0,2)
 
-        return image_patch, mask_patch, padding, hw_og_dim, cht_binary
+        return image_patch, mask_patch, padding, hw_og_dim, cht_binary, wgt_patch
         
 
-    def my_test_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary):
+    def my_test_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map):
         """
         In testing, there is no specific need to transform the data, rotate or flip it. 
         Therefore, this function only creates a tensor object from the np.array input/target data
@@ -301,13 +310,15 @@ class TailDataset(Dataset):
 
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
+        wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
 
         ## adds even # of pixels  on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
         cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
-        
+        wgt_patch  = TF.pad(wgt_patch, padding=padding, fill=1)
+
         if self.limiting_dim_16 >= 1024:
             # 1) compute the new height/width
             target = math.ceil(self.limiting_dim_16 / 32) * 16
@@ -319,6 +330,7 @@ class TailDataset(Dataset):
             # if image_patch is already a Tensor (C,H,W) in [0..1]:
             image_patch = resize_img(image_patch)
             mask_patch  = resize_mask(mask_patch)
+            wgt_patch  = resize_mask(wgt_patch)
             if torch.any(cht_binary > 0):
                 cht_binary  = resize_mask(cht_binary)
             
@@ -329,7 +341,7 @@ class TailDataset(Dataset):
             image_patch_np = image_patch.cpu().numpy()
             image_patch_np = normalize9999(image_patch_np)
             image_patch = torch.from_numpy(image_patch_np)
-        return image_patch, mask_patch, padding, hw_og_dim, cht_binary
+        return image_patch, mask_patch, padding, hw_og_dim, cht_binary, wgt_patch
 
     def __getitem__(self, idx):
         """
@@ -358,13 +370,20 @@ class TailDataset(Dataset):
             cht_binary = torch.from_numpy((cht_np > 0).astype(int))
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
-
+        
+        wgt_npy_path = img_path.replace(".png", "_weight.npy")
+        if os.path.exists(wgt_npy_path):
+            wgt_map = np.load(wgt_npy_path, allow_pickle=True)
+        else:
+            wgt_map = np.ones((mask.shape[0], mask.shape[1]), dtype=np.float32)
+        
+            
         # Apply transformations
         if self.dataset_type == "train":
-            image, mask, padding_values, hw_og_dim, cht_binary = self.my_train_segmentation_transforms(self.aug_type, image, mask, cht_binary)
+            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
         elif self.dataset_type == "test":
-            image, mask, padding_values, hw_og_dim, cht_binary = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary)
+            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
 
-        return image, mask, img_path, padding_values, hw_og_dim, cht_binary
+        return image, mask, img_path, padding_values, hw_og_dim, cht_binary, wgt_patch
 
 

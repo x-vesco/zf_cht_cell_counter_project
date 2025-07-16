@@ -99,16 +99,16 @@ create_metrics_plot <- function(df,
     ) |>
     group_by(threshold, epoch, inst_seg_type, train_test) |>
     summarise(
-      avg_ap = mean(ap, na.rm=T),
+      avg_ap = base::mean(ap, na.rm=T),
       sd_ap = sd(ap, na.rm=T),
-      avg_tp = mean(tp, na.rm=T),
-      avg_fp = mean(fp, na.rm=T),
+      avg_tp = base::mean(tp, na.rm=T),
+      avg_fp = base::mean(fp, na.rm=T),
       sd_fp = sd(fp, na.rm=T),
-      avg_fn = mean(fn, na.rm=T),
+      avg_fn = base::mean(fn, na.rm=T),
       sd_fn = sd(fn, na.rm=T),
-      avg_arecall = mean(arecall, na.rm=T),
+      avg_arecall = base::mean(arecall, na.rm=T),
       sd_arecall = sd(arecall, na.rm=T),
-      avg_af1 = mean(af1, na.rm=T),
+      avg_af1 = base::mean(af1, na.rm=T),
       sd_af1 = sd(af1, na.rm=T))
 
 

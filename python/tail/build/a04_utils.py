@@ -2,15 +2,11 @@ import copy
 import os
 import random
 import shutil
-import zipfile
 from math import atan2, cos, sin, pi, log, sqrt
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-import torch.nn as nn
-import polars as pl
-import torch.nn.functional as F
 import torchvision.transforms as transforms
 from torchvision.transforms import InterpolationMode
 from PIL import Image
@@ -148,79 +144,82 @@ def make_and_save_weights(dir,
     for filename in dir_terms:
           seg_npy_path = os.path.join(dir, filename)
           weight_npy_path = seg_npy_path.replace(cell_ext, new_ext)
-      if filename.endswith(cell_ext) and not os.path.exists(weight_npy_path):
-          cell_seg = np.load(seg_npy_path, allow_pickle=True)
-          if not simp_npy:
-              cell_seg = cell_seg.item()
-              cell_seg = cell_seg["masks"].item()
-          ## start of "math" for creating these weight maps 
-          if np.max(cell_seg) < 1:
-              rescale_mask = np.ones((cell_seg.shape[0], cell_seg.shape[1]), dtype = np.float32)
-          else:
-              hspcs_binary = (cell_seg > 0).astype(int)
-              hspcs_mask, _, _ = relabel_sequential(cell_seg) ## b/c crops may not be sequential
-              hspcs_objs = find_objects(hspcs_mask)
-              
-              ## creating areas where appropiate to have weights greater than 1 
-              hspcs_inv = cv2.bitwise_not(hspcs_binary)
-              hspcs_surround = dilation(hspcs_binary, footprint_rectangle((20, 20)))
-              hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround)
-              hspcs_ring = hspcs_ring.astype(np.uint8)
-            
-              ## storage for weights 
-              weighted_mask = np.zeros((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
-            
-              for idx,obj in enumerate(hspcs_objs):
-                  if obj is None:
-                      continue
-                    
-                  new_image = np.zeros_like(hspcs_mask)
-                  new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_binary[obj]
-            
-                  inverted = np.where(new_image == 0, 1, 0).astype(np.uint8)
-            
-                  distance = distance_transform_edt(inverted)
-                  w = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
-                  w1 = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
-            
-                  for i in range(distance.shape[0]):
-            
-                      for j in range(distance.shape[1]):
-            
-                          if distance[i, j] != 0:
-            
-                              w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
-            
-                          else:
-            
-                              w[i, j] = 1
-            
-                      ## only weights in areas close to cells -- but not in ROIs
-                      weighted_mask = cv2.add(weighted_mask, w, mask = hspcs_ring)
-            
-              # range is 1-max 
-              full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
-            
-              norm_weight_mask = (full_weight_mask - full_weight_mask.min()) / (full_weight_mask.max() - full_weight_mask.min())
-              ## creating file mask where heighest value is heighest value of pos weight
-              rescale_mask = (norm_weight_mask)*(maximum - 1) + 1
-              ## saving mask as 2d np(float32) array 
-              rescale_mask = rescale_mask.astype(np.float32)
-              np.save(weight_npy_path, rescale_mask)
-  
-              if print_img:
-                  plt.imshow(rescale_mask, cmap='plasma')
-                  plt.show()
+          if filename.endswith(cell_ext) and not os.path.exists(weight_npy_path):
+              cell_seg = np.load(seg_npy_path, allow_pickle=True)
+              if not simp_npy:
+                  cell_seg = cell_seg.item()
+                  cell_seg = cell_seg["masks"].item()
+              ## start of "math" for creating these weight maps 
+              if np.max(cell_seg) < 1:
+                  rescale_mask = np.ones((cell_seg.shape[0], cell_seg.shape[1]), dtype = np.float32)
+              else:
+                  hspcs_binary = (cell_seg > 0).astype(int)
+                  hspcs_mask, _, _ = relabel_sequential(cell_seg) ## b/c crops may not be sequential
+                  hspcs_objs = find_objects(hspcs_mask)
+                  
+                  ## creating areas where appropiate to have weights greater than 1 
+                  hspcs_inv = cv2.bitwise_not(hspcs_binary)
+                  hspcs_surround = dilation(hspcs_binary, footprint_rectangle((20, 20)))
+                  hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround)
+                  hspcs_ring = hspcs_ring.astype(np.uint8)
+                
+                  ## storage for weights 
+                  weighted_mask = np.zeros((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
+                
+                  for idx,obj in enumerate(hspcs_objs):
+                      if obj is None:
+                          continue
+                        
+                      new_image = np.zeros_like(hspcs_mask)
+                      new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_binary[obj]
+                
+                      inverted = np.where(new_image == 0, 1, 0).astype(np.uint8)
+                
+                      distance = distance_transform_edt(inverted)
+                      w = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
+                      w1 = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
+                
+                      for i in range(distance.shape[0]):
+                
+                          for j in range(distance.shape[1]):
+                
+                              if distance[i, j] != 0:
+                
+                                  w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
+                
+                              else:
+                
+                                  w[i, j] = 1
+                
+                          ## only weights in areas close to cells -- but not in ROIs
+                          weighted_mask = cv2.add(weighted_mask, w, mask = hspcs_ring)
+                
+                  # range is 1-max 
+                  full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
+                
+                  norm_weight_mask = (full_weight_mask - full_weight_mask.min()) / (full_weight_mask.max() - full_weight_mask.min())
+                  ## creating file mask where heighest value is heighest value of pos weight
+                  rescale_mask = (norm_weight_mask)*(maximum - 1) + 1
+                  rescale_mask[hspcs_binary == 1] = maximum
+                  ## saving mask as 2d np(float32) array 
+                  rescale_mask = rescale_mask.astype(np.float32)
+                  np.save(weight_npy_path, rescale_mask)
       
-dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_cht_rot_crop")
+                  if print_img:
+                      plt.imshow(rescale_mask, cmap='plasma')
+                      plt.show()
+          
+dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
 
 chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
 cell_diam =  calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy")
 
-make_and_save_weights(dir,  
-                      simp_npy = True, 
-                      sigma=cell_diam, 
-                      maximum=chosen_weight, 
-                      print_img=False, 
-                      cell_ext = "_seg.npy", 
+make_and_save_weights(dir,
+                      simp_npy = True,
+                      sigma=cell_diam,
+                      maximum=chosen_weight,
+                      print_img=True,
+                      cell_ext = "_seg.npy",
                       new_ext = "_weight.npy")
+                      
+
