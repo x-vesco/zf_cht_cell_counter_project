@@ -353,10 +353,10 @@ def dir_image_proc_cht(root_dir, cht_train_dir, patch_dir = None,  print_img = T
           
           plt.show() 
         
-root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks'
-cht_train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions'
-patch_dir  =  '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_hspcs_patches_all'
-dir_image_proc_cht(root_dir = root_dir, cht_train_dir = cht_train_dir, patch_dir = patch_dir, print_img = True)
+# root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks'
+# cht_train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions'
+# patch_dir  =  '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_hspcs_patches_all'
+# dir_image_proc_cht(root_dir = root_dir, cht_train_dir = cht_train_dir, patch_dir = patch_dir, print_img = True)
 
 
 

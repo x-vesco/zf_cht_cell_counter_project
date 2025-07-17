@@ -826,15 +826,13 @@ def train_unet(root_dir,
                   print(f"Warning: no positive pixels in {filename}")
                   continue
               all_weights.append(neg_pixels/(pos_pixels*2))
-
-
-    if all_weights:
-        sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
-        print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
-        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
-    else:
-        print("No valid masks found — using pos_weight = 1")
-        chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
+      if all_weights:
+          sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
+          print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
+          chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
+      else:
+          print("No valid masks found — using pos_weight = 1")
+          chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
 
 
 

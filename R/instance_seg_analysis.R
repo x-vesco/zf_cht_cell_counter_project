@@ -9,8 +9,8 @@ metric_hash <- c(
   'tp'="True Positive",
   'fp'="False Positive",
   'fn'="False Negative",
-  'arecall'="Recall",
-  'af1' = "F-1 Score",
+  'recall'="Recall",
+  'f1' = "F-1 Score",
   'dc'= "DICE coefficient",
   'loss' = "Weighted Loss")
 
@@ -92,43 +92,41 @@ plot_inst_gt <- inst_long_met |>
 create_metrics_plot <- function(df,
                                 metric_hash = metric_hash,
                                 subtitle = "ADD SUBTITLE HERE") {
-  sum_stats <- df |>
-    mutate(
-      arecall = if_else((tp + fn) > 0, tp / (tp + fn), 0),
-      af1 = if_else((ap + arecall) > 0, (2 * ap * arecall) / (ap + arecall), 0)
-    ) |>
+  if ("implementation" %in% colnames(df)) {
+    df <- df |>
+      filter(inst_seg_type == "watershed_min_4") |>
+      select(-inst_seg_type)
+    df <- rename(df, inst_seg_type = implementation)
+    }
+
+  df_long <- df |>
     group_by(threshold, epoch, inst_seg_type, train_test) |>
     summarise(
-      avg_ap = base::mean(ap, na.rm=T),
-      sd_ap = sd(ap, na.rm=T),
-      avg_tp = base::mean(tp, na.rm=T),
-      avg_fp = base::mean(fp, na.rm=T),
-      sd_fp = sd(fp, na.rm=T),
-      avg_fn = base::mean(fn, na.rm=T),
-      sd_fn = sd(fn, na.rm=T),
-      avg_arecall = base::mean(arecall, na.rm=T),
-      sd_arecall = sd(arecall, na.rm=T),
-      avg_af1 = base::mean(af1, na.rm=T),
-      sd_af1 = sd(af1, na.rm=T))
+      total_tp = sum(tp, na.rm = TRUE),
+      total_fp = sum(fp, na.rm = TRUE),
+      total_fn = sum(fn, na.rm = TRUE),
 
+      summary_ap = total_tp / (total_tp + total_fp),
+      summary_recall = total_tp / (total_tp + total_fn),
 
-  sum_stats_long <- sum_stats |>
+      summary_tp = mean(tp, na.rm = TRUE),
+      summary_fp = mean(fp, na.rm = TRUE),
+      summary_fn = mean(fn, na.rm = TRUE),
+
+      summary_f1 = 2 * (summary_ap * summary_recall) / (summary_ap + summary_recall)
+    ) |>
     pivot_longer(
-      cols = starts_with("avg_") | starts_with("sd_"),
-      names_to = c("stat", "metric"),
-      names_pattern = "(avg|sd)_(.*)",
+      cols = starts_with("summary"),
+      names_to = "metric",
       values_to = "value"
     ) |>
-    pivot_wider(
-      names_from = stat,
-      values_from = value
-    ) |>
-    distinct(threshold, epoch, inst_seg_type, train_test, metric, avg, sd)
+    mutate(metric = sub("^summary_", "", metric))
 
-  ofive_sum_stats <- sum_stats_long |> filter(threshold == 0.5)
-  ofive_sum_stats_plot <- ggplot(ofive_sum_stats, aes(x = epoch, y = avg, color = inst_seg_type, linetype = train_test)) +
+
+  df_long_05 <- df_long |> filter(threshold == 0.5)
+  ofive_sum_stats_plot <- ggplot(df_long_05, aes(x = epoch, y = value, color = inst_seg_type, linetype = train_test)) +
     geom_line() +
-    facet_wrap(~metric, labeller = as_labeller(metric_hash), scales = "free_y") +
+    facet_wrap(~factor(metric, c("ap", "recall", "f1", "tp", "fp", "fn")), labeller = as_labeller(metric_hash), scales = "free_y") +
     theme_minimal() +
     labs(title = "Metrics: HSPCs Instance Segmentation (I.U.O >= 0.5)",
          subtitle = subtitle,
@@ -136,8 +134,18 @@ create_metrics_plot <- function(df,
          y = "Average across Files",
          linetype = "Train/Test Split") +
     scale_color_manual(
-      values = c("connected_comp" = "#1b9e77", "watershed_no_rmv" = "#7570b3", "watershed_min_4" = "chocolate4"),
-      labels = c("connected_comp" = "Connected\nComponents", "watershed_no_rmv" = "Watershed", "watershed_min_4" = "Watershed \n (n pixels >= 4)")
+      values = c("connected_comp" = "#1b9e77",
+                 "watershed_no_rmv" = "#7570b3",
+                 "watershed_min_4" = "chocolate4",
+                 "r2unet" = "#004949",
+                 "small_Unet" = "violet",
+                 "att_unet" = "lightblue2"),
+      labels = c("connected_comp" = "Connected\nComponents",
+                 "watershed_no_rmv" = "Watershed",
+                 "watershed_min_4" = "Watershed \n (n pixels >= 4)",
+                 "small_Unet" = "small UNet",
+                 "att_unet" = "Attention UNet",
+                 "r2unet"= "R2UNet")
     )
 
   return(ofive_sum_stats_plot)
@@ -227,48 +235,56 @@ seq_chem_screen_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_project
 seq_chem_screen_ap_plot <- create_metrics_plot(df = seq_chem_screen_ap_metrics, metric_hash = metric_hash, subtitle = "10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
 seq_chem_screen_loss_dc_plot <- create_loss_plot(df = seq_chem_screen_losses, metric_hash = metric_hash, subtitle = "10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
 
-att_comb_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/att_unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_ap_metrics.csv")
-att_comb_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/att_unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_met.csv")
-
-att_comb_ap_plot <- create_metrics_plot(df = att_comb_metrics, metric_hash = metric_hash, subtitle = "Attention U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
-att_comb_loss_dc_plot <- create_loss_plot(df = att_comb_losses, metric_hash = metric_hash, subtitle = "Attention U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
-
-att_comb_ap_metrics_10x_stitch <- att_comb_metrics |>
-  filter(str_detect(file, "^runx_mcherry"))
-att_comb_ap_metrics_cs <- att_comb_metrics |>
-  filter(!str_detect(file, "^runx_mcherry"))
-
-att_comb_ap_10x_stitch_plot <- create_metrics_plot(df = att_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nAttention U-Net: Only 10x Stitch Tiles")
-att_comb_ap_chemscreen_plot <- create_metrics_plot(df = att_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nAttention U-Net: Only Chem Screen Tiles")
+## ATTENTION UNET
+att_comb_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/att_unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_ap_metrics.csv") |>
+  mutate(implementation = "att_unet")
+att_comb_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/att_unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_met.csv") |>
+  mutate(implementation = "att_unet")
+att_comb_loss_dc_plot <- create_loss_plot(df = att_comb_losses, metric_hash = metric_hash)
 
 ## SMALL UNET
-small_unet_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/small_UNet_stdgreyconv_original_07_14_2025_chem_stitched_10x_comb_weight_ap_metrics.csv")
-small_unet_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/small_UNet_stdgreyconv_original_07_14_2025_chem_stitched_10x_comb_weight_met.csv")
-
-
-small_unet_ap_plot <- create_metrics_plot(df = small_unet_metrics, metric_hash = metric_hash, subtitle = "Small U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
-small_unet_loss_dc_plot <- create_loss_plot(df = small_unet_losses, metric_hash = metric_hash, subtitle = "Small U-Net: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
-
-small_unet_ap_metrics_10x_stitch <- small_unet_metrics |>
-  filter(str_detect(file, "^runx_mcherry"))
-small_unet_ap_metrics_cs <- small_unet_metrics |>
-  filter(!str_detect(file, "^runx_mcherry"))
-
-small_unet_ap_10x_stitch_plot <- create_metrics_plot(df = small_unet_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nSmall U-Net: Only 10x Stitch Tiles")
-small_unet_ap_chemscreen_plot <- create_metrics_plot(df = small_unet_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nSmall U-Net: Only Chem Screen Tiles")
-
+small_unet_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/small_UNet_stdgreyconv_original_07_14_2025_chem_stitched_10x_comb_weight_ap_metrics.csv") |>
+  mutate(implementation = "small_Unet")
+small_unet_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/small_UNet_stdgreyconv_original_07_14_2025_chem_stitched_10x_comb_weight_met.csv") |>
+  mutate(implementation = "small_Unet")
+small_unet_loss_dc_plot <- create_loss_plot(df = small_unet_losses, metric_hash = metric_hash)
 
 ## R2UNET
-r2unet_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/r2unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_ap_metrics.csv")
-r2unet_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/r2unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_met.csv")
+r2unet_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/r2unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_ap_metrics.csv") |>
+  mutate(implementation = "r2unet")
+r2unet_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/r2unet_stdgreyconv_original_07_11_2025_chem_stitched_10x_comb_weight_met.csv") |>
+  mutate(implementation = "r2unet")
+r2unet_loss_dc_plot <- create_loss_plot(df = r2unet_losses, metric_hash = metric_hash)
 
-r2unet_ap_plot <- create_metrics_plot(df = r2unet_metrics, metric_hash = metric_hash, subtitle = "R2-UNet: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
-r2unet_loss_dc_plot <- create_loss_plot(df = r2unet_losses, metric_hash = metric_hash, subtitle = "R2-UNet: Overlapping (25%) CHT-Cropped Tiles (~96x96 pix)")
+alt_implent_metrics <- rbind(att_comb_metrics, small_unet_metrics, r2unet_metrics)
+alt_implent_losses <- rbind(att_comb_losses, small_unet_losses, r2unet_losses)
+alt_implent_ap_plot <- create_metrics_plot(df = alt_implent_metrics, metric_hash = metric_hash, subtitle = "Comparing Networks: Combined Directory Training")
 
-r2unet_ap_metrics_10x_stitch <- r2unet_metrics |>
+## WEIGHT MAP UNET TRAINED SEQUENTIALLY
+wgt_seq_10x_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_16_2025_wgt_stch_hspcs_patch_split_weight_ap_metrics.csv")
+wgt_seq_10x_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_16_2025_wgt_stch_hspcs_patch_split_weight_met.csv")
+wgt_seq_10x_ap_plot <- create_metrics_plot(df = wgt_seq_10x_ap_metrics, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 1: 10X Stitch Images")
+wgt_seq_10x_loss_dc_plot <- create_loss_plot(df = wgt_seq_10x_losses, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 1: 10X Stitch Images")
+
+wgt_seq_chem_screen_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_16_2025_wgt_cs_hspcs_patch_split_weight_ap_metrics.csv")
+wgt_seq_chem_screen_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_16_2025_wgt_cs_hspcs_patch_split_weight_met.csv")
+wgt_seq_chem_screen_ap_plot <- create_metrics_plot(df = wgt_seq_chem_screen_ap_metrics, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
+wgt_seq_chem_screen_loss_dc_plot <- create_loss_plot(df = wgt_seq_chem_screen_losses, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
+
+## WEIGHTED COMBINED REGULAR UNET
+wgt_comb_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_17_2025_wgt_chem_stitched_10x_comb_weight_ap_metrics.csv")
+wgt_comb_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_17_2025_wgt_chem_stitched_10x_comb_weight_met.csv")
+
+wgt_comb_ap_plot <- create_metrics_plot(df = wgt_comb_ap_metrics, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOverlapping (25%) CHT-Cropped Tiles (~128x128 pix)")
+wgt_comb_loss_dc_plot <- create_loss_plot(df = wgt_comb_losses, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOverlapping (25%) CHT-Cropped Tiles (~128x128 pix)")
+
+
+## want to see if any particular imgtype was "training" better
+wgt_comb_ap_metrics_10x_stitch <- comb_ap_metrics |>
   filter(str_detect(file, "^runx_mcherry"))
-r2unet_ap_metrics_cs <- r2unet_metrics |>
+wgt_comb_ap_metrics_cs <- comb_ap_metrics |>
   filter(!str_detect(file, "^runx_mcherry"))
 
-r2unet_ap_10x_stitch_plot <- create_metrics_plot(df = r2unet_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nR2-UNet: Only 10x Stitch Tiles")
-r2unet_ap_chemscreen_plot <- create_metrics_plot(df = r2unet_ap_metrics_cs, metric_hash = metric_hash, subtitle = "Combined Chem Screen and 10X Stitched\nR2-UNet: Only Chem Screen Tiles")
+wgt_comb_ap_10x_stitch_plot <- create_metrics_plot(df = wgt_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly 10x Stitch Tiles")
+wgt_comb_ap_chemscreen_plot <- create_metrics_plot(df = wgt_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly Chem Screen Tiles")
+

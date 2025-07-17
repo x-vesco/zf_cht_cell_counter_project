@@ -28,9 +28,9 @@ import a02_dataset_transformations as tfm
 import a03_unet_functions as unf
 import image_proc_for_cht_seg as img_proc
 
-# model directory
+  ## model directory
 model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
-# where csv -- metrics will be saved
+  ## where csv -- metrics will be saved
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
   ## directories for ground truth labels
@@ -67,8 +67,8 @@ stitched_10x_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_proj
 chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split')
 # creating pngs for .json where black=bg 1(255,255,255)=ROI (CHT region)
 
-# prp.png_train_test_part(stitched_10x_hspcs_patches, stitched_10x_new, perc_test = 0.2)
-# prp.png_train_test_part(chem_screen_hspcs_patches, chem_screen_new, perc_test = 0.2)
+prp.png_train_test_part(stitched_10x_hspcs_patches, stitched_10x_new, perc_test = 0.2)
+prp.png_train_test_part(chem_screen_hspcs_patches, chem_screen_new, perc_test = 0.2)
 
 
 tenx_model_path = unf.train_unet(root_dir = stitched_10x_new,

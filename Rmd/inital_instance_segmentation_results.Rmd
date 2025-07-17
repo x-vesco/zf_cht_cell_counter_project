@@ -3,9 +3,9 @@ title: "Inital Instance Segmentation - Results / Update"
 author: "Xavier Vesco"
 date: "`r Sys.Date()`"
 output:
+  pdf_document: null
   html_document:
     df_print: paged
-  pdf_document: null
 editor_options:
   markdown:
     wrap: 72
@@ -152,7 +152,7 @@ AP $\approx$ 0.8 and 0.9, respectively.
 
 #### Visualizing Model on Test Images
 
-$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{gray}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
 $\color{cyan}{\text{FN}}$
 
 ```{python, echo=FALSE}
@@ -272,7 +272,7 @@ images from the chemical screening.
 
 #### Visualizing Model on Stitched 10x Images
 
-$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{gray}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
 $\color{cyan}{\text{FN}}$
 
 ```{python, echo=FALSE}
@@ -353,7 +353,7 @@ comb_ap_chemscreen_plot
 
 #### Visualizing Combined Model on Stitched 10x Images
 
-$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{gray}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
 $\color{cyan}{\text{FN}}$
 
 ```{python, echo=FALSE, message=FALSE}
@@ -369,7 +369,7 @@ rn_list = [random.randint(1, 51) for _ in range(5)]
 
 image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_hspcs_patch_split/test")
 
-model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_10_2025_chebathcingm_stitched_10x_comb_weight_ckpt.pth")
+model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_10_2025_chem_stitched_10x_comb_weight_ckpt.pth")
 
 images_test_1_image_idx(
     image_dir_path=image_dir_path,
@@ -389,7 +389,7 @@ images_test_1_image_idx(
 
 #### Visualizing Combined Model on Chem Screen Images
 
-$\color{grey}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{gray}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
 $\color{cyan}{\text{FN}}$
 
 ```{python, echo=FALSE, message=FALSE}
@@ -449,52 +449,57 @@ three models are below:
     but in return, cannot learn with the same level of "deep" patterns
     and image attributes
 
-**R2Unet**
+```{r, echo=FALSE}
+library(grid)
+library(gridExtra)
 
-```{r, echo=FALSE, message=FALSE}
-r2unet_loss_dc_plot
+
+grid.arrange(
+  att_comb_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    labs(subtitle = "Attention UNet") + 
+    theme(strip.text.y = element_blank()) +
+    guides(color = "none"),
+
+  small_unet_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    theme(strip.text.x = element_blank(), strip.text.y = element_blank()) +
+    labs(subtitle = "Small UNet") +
+    guides(color = "none"),
+ 
+  r2unet_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    theme(strip.text.x = element_blank(), strip.text.y = element_blank()) +
+    labs(subtitle = "R2UNet") +
+    guides(color = "none"),
+  ncol = 1,
+  nrow = 3,
+  top = textGrob("Varying Networks HSPCs Semantic Segmentation", gp = gpar(fontsize = 20, font = 3))
+)
 ```
 
 ```{r, echo=FALSE, message=FALSE}
-r2unet_ap_plot
+alt_implent_ap_plot 
 ```
 
-These are preliminary results, as I understand the underlying network
-better for R2UNet, there may be more apt hyperperameters to test during
-training.
-
-**Attention UNet**
-
-```{r, echo=FALSE, message=FALSE}
-att_comb_loss_dc_plot 
-```
-
-```{r, echo=FALSE, message=FALSE}
-att_comb_ap_plot 
-```
-
-Here, we see that the current attention U-Net network performs worse,
-with a lower AP at I.O.U $\ge$ 0.5 than the "vanilla" UNet
-implementation, with much more variance between epochs.
-
-**small UNet**
-
-*Filtering out just those 10x stitched non chem-screening runx-Mcherry
-images*
-
-```{r, echo=FALSE, message=FALSE}
-small_unet_loss_dc_plot
-```
-
-*Now looking just at images in the chem screening*
-
-```{r, echo=FALSE, message=FALSE}
-small_unet_ap_plot 
-```
-
-Here, when compared to a "vanilla" U-Net with one less
-contracting/expansive step, there is minimal loss in average precision,
-but we do not see any improvement.
+These, are preliminary results as I try to understand these models
+better but the drastic variance in weights, and then corresponding
+metrics for the Attention UNet and small UNet question my current
+implementation of those infrastructures. As discussed earlier, these
+models may over fit, especially Attention UNet, as it has a higher level
+of parameters due to added Attention gates. One highlight of these
+implementations is small UNet delivers moderate results, even though it
+is much less "deep" with less parameters than a typical 4 down sampling
+UNet implementation.
 
 ### Improving Loss Weights to Include Cell Surrounding Areas
 
@@ -564,6 +569,108 @@ for f in os.listdir(cs_dir):
             plt.show()
 ```
 
+With the weight maps, I retested two approaches: training on both
+directories sequentially and training on a combined directory like
+before.
+
+#### Sequential Training
+
+1.  First U-net Model (Training on Stitched 10x Images)
+
+2.  Second U-net Model (Training on Chem Screen Images)
+
+```{r, echo=FALSE}
+library(grid)
+library(gridExtra)
+
+
+grid.arrange(
+  wgt_seq_10x_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    labs(subtitle = "1. Stitched 10x") + 
+    guides(color = "none"),
+
+  wgt_seq_chem_screen_loss_dc_plot + 
+    theme(
+      plot.title = element_blank(),
+      plot.subtitle = element_text()
+    ) + 
+    labs(subtitle = "2. Chem Screen"),
+
+  ncol = 2,
+  top = textGrob("W/ Weight Map Sequential\nHSPCs Semantic Segmentation", gp = gpar(fontsize = 20, font = 3))
+)
+```
+
+Stitched 10x images
+
+```{r}
+wgt_seq_10x_ap_plot
+```
+
+Chem screen images
+
+```{r}
+wgt_seq_chem_screen_ap_plot
+```
+
+#### Combined Directory
+
+```{r, echo=FALSE}
+wgt_comb_loss_dc_plot
+```
+
+Focusing first on 10x stitched images
+
+```{r, echo=FALSE}
+wgt_comb_ap_10x_stitch_plot
+```
+
+Just chem screen images throughout training
+
+```{r}
+wgt_comb_ap_chemscreen_plot
+```
+
+#### Visualizing Combined Model on Chem Screen Images
+
+$\color{gray}{\text{TP}}$, $\color{magenta}{\text{FP}}$,
+$\color{cyan}{\text{FN}}$
+
+```{python, echo=FALSE, message=FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+
+from function_viz_1_image_test import images_test_1_image_idx
+
+random.seed(1234)
+rn_list = [random.randint(1, 51) for _ in range(5)]
+
+image_dir_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split/test")
+
+model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_17_2025_wgt_chem_stitched_10x_comb_weight_ckpt.pth")
+
+images_test_1_image_idx(
+    image_dir_path=image_dir_path,
+    model_path=model_path,
+    idx=rn_list,
+    model_type = 'own',
+    pattern=False,
+    simp_npy=True,
+    img_ext=".png",
+    mask_ext="_seg.npy",
+    flow_threshold=None,
+    cellprob_threshold=None,
+    overlay = True, 
+    rgb_to_grey = 'stdgreyconv'
+)
+```
+
 ## Conclusion
 
 While these models are not ready for use in the laboratory, the existing
@@ -572,8 +679,19 @@ images and implement new infrastructures. One conclusion is that at
 least for the chemical screening images, accurate semantic segmentation
 is our "bottle-neck" as it seems from the *1st figure* that a simple
 watershed method can convert semantic to instance segmentation with high
-specificity. Currently, my next approaches focus on improving semantic
-segmentation adding loss functions that weigh overcrowded areas where
-our current models under perform, understanding how the model performs
-according to the shape of the cell, and penalizing ROIs with shapes
-outlying an adjustable range of metrics.
+specificity. Currently, my next approaches focus on understanding how
+the model performs according to the shape of the cell, and penalizing
+ROIs with shapes outlying an adjustable range of metrics.
+
+If we look at our results, false positives seem to be a rate-limiting
+factor. Possibly a joint "algorithm" that takes into account the
+strength of the probability map for a given cell, and if its shape
+metrics are in bounds of other true ROIs, could reduce false positives.
+
+Additionally, as seen especially in the weight map trained models, the
+model throughout training performed much better on the chem screen
+images, which may be due to their greater intensity, less compact
+arrangement, and the larger number of patches of these images. When I
+train a combined directory again, I will look to create more
+augmentations of a given stitched 10x image to combat the "type of
+image" imbalance in the dataset.

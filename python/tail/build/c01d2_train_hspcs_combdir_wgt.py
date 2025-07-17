@@ -35,14 +35,14 @@ if not os.path.exists(comb_dir_new_train):
 if not os.path.exists(comb_dir_new_test):
     os.makedirs(comb_dir_new_test)
 
-# model directory
+ ## model directory
 model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
- ##where csv -- metrics will be saved
+ ## where csv -- metrics will be saved
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
  ## directory for both train_test splits -- taken from c01c directory 
-stitched_10x_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch')
-chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch')
+stitched_10x_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch_split')
+chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split')
 
 shutil.copytree(os.path.join(stitched_10x_new, 'train'), comb_dir_new_train, dirs_exist_ok=True)
 shutil.copytree(os.path.join(stitched_10x_new, 'test'), comb_dir_new_test, dirs_exist_ok=True)
@@ -63,5 +63,5 @@ tenx_model_path = unf.train_unet(root_dir = comb_dir_new,
                mask_type = "hspc",
                weighted_BCEWithLogitsLoss = True,
                starting_model = None,
-               number_non_improve = 20 )
+               number_non_improve = 20)
 

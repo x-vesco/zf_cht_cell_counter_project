@@ -1,0 +1,50 @@
+---
+title: "07_17_Sushi"
+output: powerpoint_presentation
+date: "2025-07-17"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+library(reticulate)
+library(tidyverse)
+library(knitr)
+reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
+source('~/xavier_workspace/cellpose_r_modeling/R/cellpose/cellpose_sam_analysis.R')
+```
+
+
+## Slide 1 
+```{python, echo=FALSE, warning=FALSE, message=FALSE}
+
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/test"))
+from regionprops_scratch import dir_image_proc_cht
+
+og_root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks')
+cht_train_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/delete_later_plz')
+
+three_piece_dir = og_root_dir.replace("chem_screen_test_images_original_size_masks", "temp_show_img_proc_delete")
+
+if not os.path.exists(three_piece_dir):
+    os.mkdir(three_piece_dir)
+if not os.path.exists(cht_train_dir):
+    os.mkdir(cht_train_dir)
+
+og_files = os.listdir(og_root_dir)
+og_imgs = []
+for i in og_files:
+  if i.endswith(".png") and not i.endswith("_mask.png"):
+      og_imgs.append(i)
+  
+random.seed(44320)
+rn_list = random.sample(og_imgs, 1)
+
+for img in rn_list:
+  mask = img.replace(".png", "_mask.png")
+  seg_npy = img.replace(".png", "_seg.npy")
+  shutil.copy(os.path.join(og_root_dir, img), os.path.join(three_piece_dir, img))
+  shutil.copy(os.path.join(og_root_dir, mask), os.path.join(three_piece_dir, mask))
+  shutil.copy(os.path.join(og_root_dir, seg_npy), os.path.join(three_piece_dir, seg_npy))
+
+dir_image_proc_cht(three_piece_dir, cht_train_dir, print_img=True)
+```
