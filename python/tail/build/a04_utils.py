@@ -208,18 +208,275 @@ def make_and_save_weights(dir,
                   if print_img:
                       plt.imshow(rescale_mask, cmap='plasma')
                       plt.show()
-          
-dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
 
-chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
-cell_diam =  calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy")
 
-make_and_save_weights(dir,
-                      simp_npy = True,
-                      sigma=cell_diam,
-                      maximum=chosen_weight,
-                      print_img=True,
-                      cell_ext = "_seg.npy",
-                      new_ext = "_weight.npy")
-                      
+def match_cells_to_rois_hungarian(cell_seg, notperf_cell_indices, notperf_roi_pairs, min_pos_dis):
+    from scipy.optimize import linear_sum_assignment
+    from math import sqrt
+
+    """
+     one-to-one assignment between unmatched cells and ROI points using the hungrian cost-reduction algo
+    returns:
+        used_cells: list of matched cell labels
+        used_rois: list of matched (y, x) roi pairs
+    """
+    cell_centers = []
+    for cell in notperf_cell_indices:
+        ys, xs = np.where(cell_seg == cell)
+        center_y = ys.mean()
+        center_x = xs.mean()
+        cell_centers.append((center_y, center_x))
+    
+    # cost matrix of distances
+    cost_matrix = np.zeros((len(cell_centers), len(notperf_roi_pairs)), dtype=np.float32)
+
+    for i, (cy, cx) in enumerate(cell_centers):
+        for j, (ry, rx) in enumerate(notperf_roi_pairs):
+            dist = sqrt((cy - ry)**2 + (cx - rx)**2)
+            cost_matrix[i, j] = dist
+
+    # optimal assignment
+    row_ind, col_ind = linear_sum_assignment(cost_matrix)
+
+    # apply threshold to filter out distant matches
+    used_cells = []
+    used_rois = []
+    for i, j in zip(row_ind, col_ind):
+        if cost_matrix[i, j] <= min_pos_dis:
+            used_cells.append(notperf_cell_indices[i])
+            used_rois.append(notperf_roi_pairs[j])
+    
+    return used_cells, used_rois
+
+
+def compute_annot_agreement_hungarian(roi_dir, 
+                            root_dir, 
+                            simp_npy, 
+                            name_of_annotator = "johndoe",
+                            print_overlap_img = True, 
+                            min_pos_dis = 3):
+    '''
+    arg:
+    roi_dir (str): path to file directory with .roi for images of interest 
+    root_dir (str): path to file directory with _seg.npy for images of interest
+    name_of_annotator: name of whoever did .roi annotations -- Konur is our gt atm
+    print_overlap_img (bol): print images that overlay masks according to agreement
+    
+    return:
+    roi_dir/inter_human_agreement_results/NAME.csv -- csv with results
+    IN FUTURE HAVE IT PRINT OFF IMAGES ------
+    '''
+    from read_roi import read_roi_file
+    import numpy as np
+    from datetime import datetime
+    import pandas as pd
+    from math import sqrt
+    
+    if not os.path.exists(roi_dir):
+      roi_dir = os.path.expanduser(roi_dir)
+    if not os.path.exists(root_dir):
+      root_dir = os.path.expanduser(root_dir)
+  
+    ## saving date of testing
+    mdy = datetime.now().strftime("%m%d%Y")
+    
+    ## save path for summmary stats csv
+    int_hum_dir = os.path.join(roi_dir, "inter_human_agreement_results")
+    if not os.path.exists(int_hum_dir):
+        os.makedirs(int_hum_dir)
+    root_basename = os.path.basename(root_dir)
+    csv_name = (f"interagreement_{name_of_annotator}_{mdy}_{root_basename}.csv")
+    csv_path = os.path.join(int_hum_dir, csv_name)
+    
+    ## directionary for all results
+    results = {}
+    
+    roi_terms = os.listdir(roi_dir)
+    
+    for file in roi_terms:
+        file_path = os.path.join(roi_dir, file)
+        alt_dir_path = os.path.join(root_dir, file)
+        if file_path.endswith('.roi'):
+            seg_npy_path = alt_dir_path.replace(".roi", "_seg.npy")
+            if os.path.exists(seg_npy_path):
+                cell_seg = np.load(seg_npy_path, allow_pickle=True)
+                if not simp_npy:
+                    cell_seg = cell_seg.item()
+                    cell_seg = cell_seg["masks"]
+                    
+                ## loading in .roi to readable format    
+                roi_loaded = read_roi_file(file_path)
+                roi_basename = os.path.basename(file_path)
+                root_name = roi_basename.replace(".roi","")
+                roi_data = roi_loaded[root_name]
+                roi_pairs_np = list(zip(roi_data['x'], roi_data['y']))
+            
+                ## find overlap
+                np_roi_pairs = [(y, x) for x, y in zip(roi_data['x'], roi_data['y'])]
+                seen_labels = set()
+                matched_cell_indices = []
+                notperf_cell_indices = []
+                notperf_roi_pairs = []
+                
+                for y, x in np_roi_pairs:
+                    label = cell_seg[y, x]
+                    if label != 0 and label not in seen_labels:
+                        matched_cell_indices.append(label)
+                        seen_labels.add(label)
+                    else:
+                        notperf_roi_pairs.append((y, x))                
+                ## find cells that do not have .roi points inside
+                uniq = np.unique(cell_seg)
+                if 0 in uniq:
+                    uniq_cells = np.delete(uniq, np.where(uniq == 0))
+                else:
+                    uniq_cells = uniq
+                notperf_cell_indices = uniq_cells[np.isin(uniq_cells, matched_cell_indices, invert=True)]
+                
+                ## use hungarian to match -- minimize far distances
+                used_cells, used_rois = match_cells_to_rois_hungarian(
+                    cell_seg, notperf_cell_indices, notperf_roi_pairs, min_pos_dis
+                )
+                
+
+                ## our actual not matches
+                nomatch_cell_indices = [cell for cell in notperf_cell_indices if cell not in used_cells]
+                nomatch_roi_pairs = [roi for roi in notperf_roi_pairs if roi not in used_rois]
+
+                ### need to match sure that there is no inersection of these two sets
+                assert len(set(matched_cell_indices).intersection(set(used_cells))) == 0
+
+                ## calculate summary stats
+                tp = len(matched_cell_indices) + len(used_cells)
+                fp = len(nomatch_roi_pairs)
+                fn = len(nomatch_cell_indices)  ## no such thing as tn
+                precision = tp / (tp+fp)
+                recall = tp / (tp + fn)
+                f1 = (2 * precision * recall) / (precision * recall)
+                iou = (2 * tp) / (2 * tp + fp + fn)
+                print(f"{root_name}: {tp} TP, {fp} FP, {fn} FN")
+                results[root_name] = {
+                        'nomatch_roi_pairs': nomatch_roi_pairs,
+                        'nomatch_cell_indices': nomatch_cell_indices,
+                        'tp': tp,
+                        'fp': fp,
+                        'fn': fn,
+                        'precision': precision, 
+                        'recall': recall,
+                        'f1': f1, 
+                        'iou': iou
+                    }
+                if print_overlap_img:
+                    from PIL import Image
+                    from matplotlib.colors import ListedColormap
+                    if os.path.exists(os.path.join(root_dir, root_name+'.tif')):
+                        load_img = Image.open(os.path.join(root_dir, root_name+'.tif'))
+                        np_img = np.array(load_img)
+                    elif os.path.exists(os.path.join(root_dir, root_name+'.png')):
+                        load_img = Image.open(os.path.join(root_dir, root_name+'.png'))
+                        np_img = np.array(load_img)
+                    else: ## will only show overlap if no image 
+                        np_img = np.zeros_like(cell_seg)
+                    
+                    overlay = np.zeros_like(cell_seg)
+                    
+                    for i in matched_cell_indices:
+                        overlay[cell_seg == i] = 1  
+                    for j in nomatch_cell_indices:
+                        overlay[cell_seg == j] = 2
+                    
+                    transparent_cmap = ListedColormap([
+                        [0, 0, 0, 0], # transparent background 
+                        [0.05769, 0.98076, 0.30769, 1.0], # neon green for matched cells
+                        [0.0, 1.0, 1.0, 1.0], # cyan for unmatched cells
+                    ])    
+                        
+                    import matplotlib.pyplot as plt
+                    fig, ax = plt.subplots(figsize=(10, 10))
+                    ax.imshow(np_img, cmap='gray')
+                    ax.imshow(overlay, cmap=transparent_cmap, alpha = 0.5)
+                    
+                    if nomatch_roi_pairs:
+                        nomatched_xy = [(x, y) for y, x in nomatch_roi_pairs]
+                        x_u, y_u = zip(*nomatched_xy)
+                        ax.scatter(x_u, y_u, c='magenta', s=3, label='Unmatched ROI Points')
+                        
+                    ax.legend()
+                    ax.axis('off')
+                    plt.title("Matched and Unmatched ROI Points with Cell Overlay")
+                    plt.tight_layout()
+                    plt.show()
+                    
+    rows = []
+    ## initial counts 
+    total_tp = total_fp = total_fn = 0
+    for root_name, data in results.items():
+        ## for summary row 
+        total_tp += data['tp']
+        total_fp += data['fp']
+        total_fn += data['fn']
+        
+        row = {
+              'root_name': root_name,
+              'nomatch_roi_pairs': str(data['nomatch_roi_pairs']),
+              'nomatch_cell_indices': str(data['nomatch_cell_indices']),
+              'tp': data['tp'],
+              'fp': data['fp'],
+              'fn': data['fn'],
+              'precision': data['precision'], 
+              'recall': data['recall'],
+              'f1': data['f1'], 
+              'iou': data['iou']
+                }
+        rows.append(row)
+            
+    ## summary stats  
+    summary_precision = total_tp / (total_tp + total_fp) if (total_tp + total_fp) > 0 else 0
+    summary_recall= total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else 0
+    summary_f1  = (2 * summary_precision * summary_recall) / (summary_precision + summary_recall) if (summary_precision + summary_recall) > 0 else 0
+    summary_iou = (2 * total_tp) / (2 * total_tp + total_fp + total_fn) if (2 * total_tp + total_fp + total_fn) > 0 else 0
+    print(f"Average Precision: {summary_precision:.2f}")
+    print(f"Average Recall: {summary_recall:.2f}")
+    print(f"Average F1: {summary_f1:.2f}")
+    print(f"Average IOU: {summary_iou:.2f}")  
+    
+    summary_row = {
+    'root_name': 'summary',
+    'matched_cell_ids': '',
+    'unmatched_points': '',
+    'unmatched_cell_ids': '',
+    'tp': total_tp,
+    'fp': total_fp,
+    'fn': total_fn,
+    'precision': summary_precision, 
+    'recall': summary_recall,
+    'f1': summary_f1, 
+    'iou': summary_iou
+    }
+    ## saving summary stats as last row!
+    rows.append(summary_row)
+    df = pd.DataFrame(rows)
+    df.to_csv(csv_path, index=False)
+
+root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")            
+roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/RECOUNTED_06172024")
+compute_annot_agreement_hungarian(roi_dir = roi_dir, 
+                            root_dir = root_dir, 
+                            simp_npy = False, 
+                            name_of_annotator = "johndoe",
+                            print_overlap_img = True, 
+                            min_pos_dis = 4)
+# dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
+# 
+# chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
+# cell_diam =  calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy")
+# 
+# make_and_save_weights(dir,
+#                       simp_npy = True,
+#                       sigma=cell_diam,
+#                       maximum=chosen_weight,
+#                       print_img=True,
+#                       cell_ext = "_seg.npy",
+#                       new_ext = "_weight.npy")
+#                       
 
