@@ -106,7 +106,9 @@ def calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy"):
     if not os.path.exists(dir):
         dir = os.path.expanduser(dir)
     
-    all_feret_diams = []
+    all_max_feret_diams = []
+    all_min_ax_lens = []
+    max_feret_min_ax_ratio = []
     dir_terms = os.listdir(dir)
     threshold = 124 
     for filename in dir_terms:
@@ -118,12 +120,18 @@ def calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy"):
               cell_seg = cell_seg["masks"].item()
           rp_cellseg = regionprops(cell_seg)
           for r in rp_cellseg:
-              all_feret_diams.append(r.feret_diameter_max) 
-    sd_feret = stdev(all_feret_diams)
-    avg_feret = sum(all_feret_diams) / len(all_feret_diams)
-    print(f"Average cell max feret diameter: {avg_feret} sd: {sd_feret}")
+              all_max_feret_diams.append(r.feret_diameter_max) 
+              all_min_ax_lens.append(r.minor_axis_length) ## approx lower minimum
+              if r.minor_axis_length > 0:
+                  max_feret_min_ax_ratio.append(float(r.feret_diameter_max / r.minor_axis_length))
+    sd_max_feret = stdev(all_max_feret_diams)
+    sd_min_ax_len = stdev(all_min_ax_lens)
+    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams)
+    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens)
+    print(f"Average cell MAX feret diameter: {avg_max_feret} sd: {sd_max_feret}")
+    print(f"Average cell MIN axis length: {avg_min_ax_len} sd: {sd_min_ax_len}")
     
-    return(float(avg_feret))
+    return(float(avg_max_feret), max_feret_min_ax_ratio)
     
 
   
@@ -458,19 +466,19 @@ def compute_annot_agreement_hungarian(roi_dir,
     df = pd.DataFrame(rows)
     df.to_csv(csv_path, index=False)
 
-root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")            
-roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/RECOUNTED_06172024")
-compute_annot_agreement_hungarian(roi_dir = roi_dir, 
-                            root_dir = root_dir, 
-                            simp_npy = False, 
-                            name_of_annotator = "johndoe",
-                            print_overlap_img = True, 
-                            min_pos_dis = 4)
+# root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")            
+# roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/RECOUNTED_06172024")
+# compute_annot_agreement_hungarian(roi_dir = roi_dir, 
+#                             root_dir = root_dir, 
+#                             simp_npy = False, 
+#                             name_of_annotator = "johndoe",
+#                             print_overlap_img = True, 
+#                             min_pos_dis = 4)
 # dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
 # 
 # chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
-# cell_diam =  calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy")
-# 
+# cell_diam, ratio =  calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy")
+#
 # make_and_save_weights(dir,
 #                       simp_npy = True,
 #                       sigma=cell_diam,

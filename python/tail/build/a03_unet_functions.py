@@ -457,7 +457,15 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
 
-def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, epoch, train_test):
+def compare_instance_seg(y_pred, 
+                         img, 
+                         mask, 
+                         image_path, 
+                         cht_binary, 
+                         thresholds, 
+                         epoch, 
+                         train_test,
+                         cellprob_thresholds):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -474,6 +482,9 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
     '''
     
     all_metrics = [] ## where all dictionaries will be appended to
+    if not cellprob_thresholds:
+        cellprob_thresholds = 0.5
+
     for ypd, ig, mk, im_pth, cht_bin in zip(y_pred, img, mask, image_path, cht_binary):
     
         ## img/mask vars must be np.arrays
@@ -489,87 +500,93 @@ def compare_instance_seg(y_pred, img, mask, image_path, cht_binary, thresholds, 
         ## printing true/falses
         print_hspcs = False
 
+        ## converting to probabilities from logits
+        y_probs = F.sigmoid(ypd)
+
         ## cleaning up y_pred to be binary label
-        ypd_cpy = ypd.detach().cpu().numpy()
+        y_probs = y_probs.detach().cpu().numpy()
         
         ## squeeze so no (1,1024,1024)
-        ypd_cpy = ypd_cpy.squeeze()
+        y_probs = y_probs.squeeze()
         mask_np = mask_np.squeeze()
         cht_binary_np = cht_binary_np.squeeze()
         img_np = img_np.squeeze()
 
-        ypd_cpy[ypd_cpy < 0] = 0
-        if ypd_cpy.shape != cht_binary_np.shape:
-            raise ValueError(f"predicted labels {ypd_cpy.shape} and CHT masks {cht_binary_np.shape} must be same shape")
+        
+        if y_probs.shape != cht_binary_np.shape:
+            raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         ## make sure only predicted cells are in cht  
-        ypd_cpy[(ypd_cpy > 0) & (cht_binary_np > 0)] = 1
-        
-        ## baseline connected components 
-        cc_label = label(ypd_cpy)
-        cc_label_mask = cc_label[0]
-        
-        ## do not want cc_label_mask with many 1-pixel peaks
-        cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
-        cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+        for cell_prob in cellprob_thresholds:
+          
+            y_bin = ((y_probs >= cell_prob) & (cht_binary_np > 0)).astype(np.uint8)
 
-        ## since cropping -- need to relabel the crops
-        mask_np, _, _ = relabel_sequential(mask_np)
-
-        # intensity-based peaks per component
-        coords = peak_local_max(
-            img_np,
-            labels=cc_label_mask_seq, 
-            threshold_rel = 0.3,
-            min_distance=2, 
-            num_peaks_per_label=5)
-        
-        # coords to marker image
-        local_max = np.zeros_like(img_np, dtype=bool)
-        local_max[tuple(coords.T)] = True
-        markers = ndi.label(local_max)[0]
-        
-        # apply watershed (only inside mask)
-        watershed_mask = watershed(-img_np, markers=markers, mask=ypd_cpy)
-        watershed_mask, _, _ = relabel_sequential(watershed_mask)
-      
-      
-        ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
-        watershed_min = remove_small_objects(watershed_mask, min_size=4)
-        watershed_min = watershed_min.astype(np.int32) * ((ypd_cpy > 0).astype(np.int32))
-        watershed_min, _, _ = relabel_sequential(watershed_min)
-
-        ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
-        # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
-        # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
-        # max_size_fraction=0.1, device=torch.device("cpu"))
-      
-        ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
-        inst_masks =  {
-        "connected_comp": cc_label_mask_seq,
-        "watershed_no_rmv": watershed_mask,
-        "watershed_min_4": watershed_min
-        }
-        
-        for name, array in inst_masks.items(): 
-            for thresh in thresholds:
-                ap, tp, fp, fn = map(float, metrics.average_precision(mask_np, array, threshold=thresh))
-                metric_dict = {
-                    "file": img_name,
-                    "threshold": thresh,
-                    "epoch": epoch,
-                    "inst_seg_type": name,
-                    "train_test": train_test,
-                    "ap": ap,
-                    "tp": tp,
-                    "fp": fp,
-                    "fn": fn
-                    }
-                all_metrics.append(metric_dict)
-                        
-    metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
-    mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
-    print("\n=== Average Metrics by Method and Threshold ===")
-    print(mean_by_method_thresh) ## check if human-readable
+            ## baseline connected components 
+            cc_label = label(y_bin)
+            cc_label_mask = cc_label[0]
+            
+            ## do not want cc_label_mask with many 1-pixel peaks
+            cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+            cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+    
+            ## since cropping -- need to relabel the crops
+            mask_np, _, _ = relabel_sequential(mask_np)
+    
+            # intensity-based peaks per component
+            coords = peak_local_max(
+                img_np,
+                labels=cc_label_mask_seq, 
+                threshold_rel = 0.3,
+                min_distance=2, 
+                num_peaks_per_label=5)
+            
+            # coords to marker image
+            local_max = np.zeros_like(img_np, dtype=bool)
+            local_max[tuple(coords.T)] = True
+            markers = ndi.label(local_max)[0]
+            
+            # apply watershed (only inside mask)
+            watershed_mask = watershed(-img_np, markers=markers, mask=y_bin)
+            watershed_mask, _, _ = relabel_sequential(watershed_mask)
+          
+          
+            ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
+            watershed_min = remove_small_objects(watershed_mask, min_size=4)
+            watershed_min = watershed_min.astype(np.int32) * ((y_bin > 0).astype(np.int32))
+            watershed_min, _, _ = relabel_sequential(watershed_min)
+    
+            ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
+            # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
+            # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
+            # max_size_fraction=0.1, device=torch.device("cpu"))
+          
+            ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
+            inst_masks =  {
+            "connected_comp": cc_label_mask_seq,
+            "watershed_no_rmv": watershed_mask,
+            "watershed_min_4": watershed_min
+            }
+            
+            for name, array in inst_masks.items(): 
+                for thresh in thresholds:
+                    ap, tp, fp, fn = map(float, metrics.average_precision(mask_np, array, threshold=thresh))
+                    metric_dict = {
+                        "file": img_name,
+                        "threshold": thresh,
+                        "cellprob_threshold": cell_prob,
+                        "epoch": epoch,
+                        "inst_seg_type": name,
+                        "train_test": train_test,
+                        "ap": ap,
+                        "tp": tp,
+                        "fp": fp,
+                        "fn": fn
+                        }
+                    all_metrics.append(metric_dict)
+                            
+        metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
+        mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        print("\n=== Average Metrics by Method and Threshold ===")
+        print(mean_by_method_thresh) ## check if human-readable
     return(metrics_df)
 
 
@@ -1030,6 +1047,7 @@ def train_unet(root_dir,
                                           thresholds = [0.25, 0.50, 0.75], 
                                           epoch=epoch,
                                           train_test = "test")
+                                          
                     ap_dfs.append(ap_metrics_df)
   
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
@@ -1230,15 +1248,19 @@ def train_unet(root_dir,
 ## TRAIN UNET FUNCTION END --------------------------------------------
 
 ##---------------------=TEST UNET FUNCTION START -------------------------------
-def test_unet(
-    model_dir: str,
-    model_name: str,
-    root_dir: str,
-    output_path: str,
-    batch_size: int(16),
-    perc_threshold: float(0.7), 
-    mask_type = "tail",
-    weighted_BCEWithLogitsLoss = False):
+def test_unet(model_path,
+              root_dir,  
+              output_path,
+              aug_type,
+              rgb_to_grey='rgb', 
+              batch_size = 16,
+              fract_cell_threshold = 0.7,
+              needs_interpol = False,
+              mask_type = "tail",
+              weighted_BCEWithLogitsLoss = False, 
+              starting_model = None,
+              number_non_improve = 10, 
+              implementation = "Unet"):
     
     """
     Function to load in datasets created by Torchvision transformations,
@@ -1250,17 +1272,52 @@ def test_unet(
     root_dir (str): file locations for images -- should have train + test folders inside
     output_path (str): path for csv of metrics on test images
     batch_size (int): number of images/masks per batch
-    perc_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+    fract_cell_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
     mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
 
     output:
     given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
     """
-    
+    ## loading in pandas for csv of hspcs counts
+    hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
+
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
+    if not os.path.exists(model_path):
+        model_path = os.path.expanduser(model_path)
+    if not os.path.exists(root_dir):
+        root_dir = os.path.expanduser(root_dir)
+    if not os.path.exists(output_path):
+        if output_path.startswith("~/"):
+            output_path = os.path.expanduser(output_path)
+        if not os.path.exists(output_path):
+            output_path = os.makedirs(output_path)
+    
+    ## getting the model name
+    model_name = os.path.basename(model_path)    
+  
     model_name_list = model_name.split('_')
-    rgb_to_grey, aug_type, weight_string, month_train, day_train, year_train, *rest = model_name_list
+    
+    if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
+        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+            implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
+            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+                weighted_BCEWithLogitsLoss = True
+            else: 
+                weighted_BCEWithLogitsLoss = False
+        else:    
+            implementation, rgb_to_grey, aug_type, weight_string, month_train, day_train, year_train, *rest = model_name_list
+    else:        
+        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+            rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
+            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+                weighted_BCEWithLogitsLoss = True
+            else: 
+                weighted_BCEWithLogitsLoss = False
+        else:    
+            print(model_name_list)
+            rgb_to_grey, aug_type, month_train, day_train, year_train, *rest = model_name_list
+
     root_dir_with_pth = '_'.join(rest)
     root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
     
@@ -1284,11 +1341,10 @@ def test_unet(
 
     
     # expanding output path
-    spec_output_path = os.path.expanduser(output_path) 
     csv_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
     metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
-    spec_output_csv = os.path.join(spec_output_path,csv_save_name)
-    metric_output_csv = os.path.join(spec_output_path,metric_save_name)
+    spec_output_csv = os.path.join(output_path,csv_save_name)
+    metric_output_csv = os.path.join(output_path,metric_save_name)
     
     # Create the test dataset / loader
     test_dataset = TailDataset(
@@ -1303,10 +1359,11 @@ def test_unet(
         test_dataset,
         batch_size=batch_size,
         shuffle=False)
-  
-    model_dir = os.path.expanduser(model_dir)
-    model_path = os.path.join(model_dir, model_name)
-  
+        
+    model_dir = os.path.dirname(model_path)
+    if not os.path.exists(model_dir):
+        model_dir = os.path.expanduser(model_dir)
+
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -1316,39 +1373,33 @@ def test_unet(
     ## loading in state dict -- this rn will be epoch 20
     model.load_state_dict(torch.load(model_path))
     
-    all_weights_poss = []
+    ap_dfs = []
+    all_weights = []
     root_dir_terms = os.listdir(root_dir)
     threshold = 128 # You can adjust this threshold as needed
     
-    for filename in train_dir_terms:
-      if filename.endswith(mask_suffix):
-          mask_path = os.path.join(train_dir, filename)
-          cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
-          if mask_type == "tail":
+    if mask_type == "tail":
+      for filename in train_dir_terms:
+          if filename.endswith(mask_suffix):
+              mask_path = os.path.join(train_dir, filename)
+              cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
               mask = Image.open(mask_path).convert("L")
               mask_array = np.array(mask)
               mask_np_binary = (mask_array > threshold).astype(np.uint8)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
-          elif mask_type == "hspc" and os.path.exists(cht_region_path):
-              cht = Image.open(cht_region_path).convert("L")
-              cht_array = np.array(cht)
-              cht_np_binary = (cht_array > 0).astype(np.uint8)
-              hspc_np = np.load(mask_path, allow_pickle=True)
-              hspc_np_binary = (hspc_np > 0).astype(int)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
-          elif mask_type == "hspc" and not os.path.exists(cht_region_path):
-              hspc_np = np.load(mask_path, allow_pickle=True)
-              hspc_np_binary = (hspc_np > 0).astype(int)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
-          else:
-              raise ValueError('mask_type: {mask_type} must be either "tail" or "hspc"')
-          if pos_pixels == 0:
-              print(f"Warning: no positive pixels in {filename}")
-              continue
-          all_weights.append(neg_pixels/(pos_pixels*2))
+              pos_pixels = np.count_nonzero(mask_np_binary)
+              neg_pixels = (np.size(mask_np_binary))-pos_pixels
+              if pos_pixels == 0:
+                  print(f"Warning: no positive pixels in {filename}")
+                  continue
+              all_weights.append(neg_pixels/(pos_pixels*2))
+      if all_weights:
+          sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
+          print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
+          chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
+      else:
+          print("No valid masks found — using pos_weight = 1")
+          chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
+
           
     if all_weights:
         avg_weight_val = sum(all_weights) / len(all_weights)
@@ -1360,9 +1411,9 @@ def test_unet(
     
     # i do not know if i need optomizer 
     if weighted_BCEWithLogitsLoss and mask_type == "hspc":
-          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
+          criterion = nn.BCEWithLogitsLoss(reduction='none')
     elif weighted_BCEWithLogitsLoss and mask_type == "tail":
-          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight, reduction='none')
+          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
     else:
           criterion = nn.BCEWithLogitsLoss()
 
@@ -1372,77 +1423,112 @@ def test_unet(
     test_running_dc = 0
     test_running_cell_perc = 0
     with torch.no_grad():
-        for idx, (img, mask, image_path, padding, hw_og_dim) in enumerate(tqdm(test_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
             img = img.float().to(device)
-            mask = mask.float().to(device)
+            
+            if mask_type == "hspc":
+                mask_int = mask
+                mask = mask.to(torch.float32)
+                mask = (mask > 0).float().to(device)            
+            elif mask_type == "tail":
+                mask = mask.float().to(device)
+            else:
+                print(f"Mask type: {mask_type} must be hspc or tail")
+                
             y_pred = model(img)
-            loss = criterion(y_pred, mask, reduction='none')
+            
+            if mask_type == "hspc":
+                if torch.any(cht_binary > 0):
+                    cht_binary = cht_binary.float().to(device)
+                    wgt_map = wgt_map.float().to(device)
+                    per_pix_loss = criterion(y_pred, mask)
+                    scale_loss = per_pix_loss * cht_binary * wgt_map
+                    loss = scale_loss.sum() / cht_binary.sum()
+                else:
+                    # if no CHT region, fallback to full loss
+                    loss = criterion(y_pred, mask)
+                    wgt_map = wgt_map.float().to(device)
+                    scale_loss = loss * wgt_map
+                    loss = torch.mean(scale_loss)
+            elif mask_type == "tail":
+                loss = criterion(y_pred, mask)
+            else:
+                print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
+        
             dc = dice_coefficient(y_pred, mask)
-            
-            ## for use with gen_original_dimension
-            y_pred_np = y_pred.cpu().detach().squeeze().numpy()
-
-            
-            # basename of root_dir
-            img_name = os.path.basename(image_path[0])
-            img_root_name = img_name.removesuffix(".png")
-            image_path_wo_png = (image_path[0]).removesuffix(".png")
-            seg_npy_path = image_path_wo_png+"_seg.npy"
-
-            ## run function that converts mask back to og image size
-            y_pred_og_size = gen_original_dimension_mask(y_pred_np, hw_og_dim, padding, mask = True)
-
-            new_mask_image_path = os.path.join(new_masks_root,img_root_name+'_mask.png')
-            new_image_path = os.path.join(new_masks_root,img_root_name+'.png')
-            new_seg_npy_path = os.path.join(new_masks_root,img_root_name+'_seg.npy')
-
-            ## saving mask as image
-            y_pred_og_mask = Image.fromarray(y_pred_og_size, mode="L")
-            y_pred_og_mask.save(new_mask_image_path)
-            ## copying over eq image
-            shutil.copy(image_path[0], new_image_path)
-            ## copying over seg_npy HSPCs file
-            shutil.copy(seg_npy_path, new_seg_npy_path)
-  
+            if mask_type == "hspc":
+                ap_metrics_df = compare_instance_seg(y_pred=y_pred, 
+                                      img=img, 
+                                      mask=mask_int, 
+                                      image_path=image_path, 
+                                      cht_binary=cht_binary, 
+                                      thresholds = [0.25, 0.50, 0.75], 
+                                      epoch=0,
+                                      train_test = "test", 
+                                      cellprob_thresholds = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80])
+                ap_dfs.append(ap_metrics_df)
+    
             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]
             tops = padding[1]
             rights = padding[2]
             bottoms = padding[3]
             
-            # test_all_cell_perc = []
-            # for i in range(img.shape[0]):  # i in [0..batch_size-1]
-            #     single_left = int(lefts[i].item())
-            #     single_top = int(tops[i].item())
-            #     single_right = int(rights[i].item())
-            #     single_bottom = int(bottoms[i].item())
-            # 
-            #     #  have one sample's in the form of integers:
-            #     single_padding = (single_left, single_top, single_right, single_bottom)
-            # 
-            #     # pass  to 'compute_detected_cell_percentage'
-            #     cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-            #                                                  image_path=image_path[i],
-            #                                                  padding=single_padding,
-            #                                                  perc_threshold=0.7)
-            #     if cell_perc is None:
-            #       # skip
-            #       continue
-            #     test_all_cell_perc.append(cell_perc)  
-            # if len(test_all_cell_perc) > 1:
-            # test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
-           
+            test_all_cell_perc = []
+            for i in range(img.shape[0]):  # i in [0..batch_size-1]
+              
+                # computing single image dice -- connecting to csv of counts
+                single_dice = dice_coefficient(y_pred[i], mask[i])
+                single_image_path = os.path.basename(image_path[i])
+                # check if the current image exists in the DataFrame's "real_path" column
+                df_check = hspcs_count_df.with_columns(
+                    pl.col("real_path").is_in([single_image_path]).alias("contains")
+                )
+                
+                if df_check.select(pl.col("contains").any()).item():
+                  hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
+                  hspcs_comb = hspcs_row.with_columns([
+                        pl.lit(single_dice).alias("single_dice"),
+                        pl.lit(idx).alias("batch_idx"),
+                        pl.lit(i).alias("term_idx"),
+                        pl.lit("test").alias("train_test_type")
+                  ])
+                  hspcs_counts_df_list.append(hspcs_comb)
+                # else:
+    
+                single_left = int(lefts[i].item())
+                single_top = int(tops[i].item())
+                single_right = int(rights[i].item())
+                single_bottom = int(bottoms[i].item())
+        
+                #  have one sample's in the form of integers:
+                single_padding = (single_left, single_top, single_right, single_bottom)
+                
+    
+                if needs_interpol:
+                  # pass  to 'compute_detected_cell_percentage'
+                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+                                                                 image_path=image_path[i],
+                                                                 padding=single_padding,
+                                                                 fract_cell_threshold=0.7)
+                    if cell_perc is None:
+                        continue ## skip
+                    test_all_cell_perc.append(cell_perc)  
+            
+            if needs_interpol:
+                test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
+                test_running_cell_perc += test_avg_cell_perc
+                    
             test_running_loss += loss.item()
             test_running_dc += dc.item()
-            # if type(test_avg_cell_perc) == float: 
-            #   test_running_cell_perc += test_avg_cell_perc.item()
-
-  
+            
         test_loss = test_running_loss / (idx + 1)
         test_dc = test_running_dc / (idx + 1)
-        # if len(test_running_cell_perc) > 1:
-        #   test_cell_perc = test_running_cell_perc / (idx + 1)
-  
+        
+        if needs_interpol:
+            test_cell_perc = test_running_cell_perc / (idx + 1)
+
+
     print("-" * 30)
     print(f"test loss: {test_loss:.4f}")
     print(f"test DICE: {test_dc:.4f}")

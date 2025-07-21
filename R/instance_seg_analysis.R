@@ -97,10 +97,16 @@ create_metrics_plot <- function(df,
       filter(inst_seg_type == "watershed_min_4") |>
       select(-inst_seg_type)
     df <- rename(df, inst_seg_type = implementation)
-    }
+  }
+
+  distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test")
+
+  if ("cellprob_threshold" %in% colnames(df)) {
+    distinct_terms <- c(distinct_terms, "cellprob_threshold")
+  }
 
   df_long <- df |>
-    group_by(threshold, epoch, inst_seg_type, train_test) |>
+    group_by(!!!syms(distinct_terms)) |>
     summarise(
       total_tp = sum(tp, na.rm = TRUE),
       total_fp = sum(fp, na.rm = TRUE),
@@ -124,7 +130,14 @@ create_metrics_plot <- function(df,
 
 
   df_long_05 <- df_long |> filter(threshold == 0.5)
-  ofive_sum_stats_plot <- ggplot(df_long_05, aes(x = epoch, y = value, color = inst_seg_type, linetype = train_test)) +
+  if ("cellprob_threshold" %in% colnames(df_long)) {
+    xvar = "cellprob_threshold"
+  }
+  else {
+    xvar = "epoch"
+  }
+
+  ofive_sum_stats_plot <- ggplot(df_long_05, aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
     geom_line() +
     facet_wrap(~factor(metric, c("ap", "recall", "f1", "tp", "fp", "fn")), labeller = as_labeller(metric_hash), scales = "free_y") +
     theme_minimal() +
@@ -167,7 +180,7 @@ create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBT
                  values_to = "value") |>
     distinct(group_a, metric, value, epochs_list) |>
     ggplot(aes(x = epochs_list, y = value, colour = group_a)) +
-    geom_line(size=1) +
+    geom_line(linewidth=1) +
     facet_wrap(~ metric, labeller = as_labeller(metric_hash), scale = "free_y") +
     theme_linedraw() +
     labs(title = "Loss/DICE Over Epochs: HSPCs Semantic Segemenation",
@@ -288,3 +301,5 @@ wgt_comb_ap_metrics_cs <- comb_ap_metrics |>
 wgt_comb_ap_10x_stitch_plot <- create_metrics_plot(df = wgt_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly 10x Stitch Tiles")
 wgt_comb_ap_chemscreen_plot <- create_metrics_plot(df = wgt_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly Chem Screen Tiles")
 
+testing_wgt_comb_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_chem_stitched_10x_comb_stdgreyconv_original_tested_07_21_2025_ap_metrics.csv")
+testing_wgt_comb_ap_plot <- create_metrics_plot(df = testing_wgt_comb_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Combined Directory + Weight Maps Model")
