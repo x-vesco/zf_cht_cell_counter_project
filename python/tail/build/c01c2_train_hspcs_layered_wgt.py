@@ -46,20 +46,20 @@ chem_screen_cht_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_p
  ## goal is to create tail model corsely trained on stitched 10x and then "fine-tune" on chem screen images
 stitched_10x_hspcs_patches = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch')
 chem_screen_hspcs_patches = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch')
-# 
-#  ## creating overlapping CHT patches in patch_dir
-# csph = img_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
-#                                                cht_train_dir = chem_screen_cht_dir,
-#                                                patch_dir = chem_screen_hspcs_patches,
-#                                                patch_height = None,
-#                                                print_img = False)
-# 
-#  ## using that found patch height to create patches on stitched images
-# img_proc.dir_image_proc_cht(root_dir = stitched_10x_gt_masks,
-#                              cht_train_dir = stitched_10x_cht_dir,
-#                              patch_dir = stitched_10x_hspcs_patches,
-#                              patch_height = csph,
-#                              print_img = False)
+
+ ## creating overlapping CHT patches in patch_dir
+csph, ratio = img_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+                                               cht_train_dir = chem_screen_cht_dir,
+                                               patch_dir = chem_screen_hspcs_patches,
+                                               patch_height = None,
+                                               print_img = False)
+
+ ## using that found patch height to create patches on stitched images
+img_proc.dir_image_proc_cht(root_dir = stitched_10x_gt_masks,
+                             cht_train_dir = stitched_10x_cht_dir,
+                             patch_dir = stitched_10x_hspcs_patches,
+                             patch_height = csph,
+                             print_img = False)
 
 
 # directory for both train_test splits

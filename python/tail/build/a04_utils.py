@@ -65,11 +65,19 @@ def compute_pos_weight(dir,
               cht_array = np.array(cht)
               cht_np_binary = (cht_array > 0).astype(np.uint8)
               hspc_np = np.load(mask_path, allow_pickle=True)
+              if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
+                  hspc_np = hspc_np.item()
+              if isinstance(hspc_np, dict):
+                  hspc_np = hspc_np["masks"]
               hspc_np_binary = (hspc_np > 0).astype(int)
               pos_pixels = np.count_nonzero(hspc_np_binary)
               neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
           elif mask_type == "hspc" and not os.path.exists(cht_region_path):
               hspc_np = np.load(mask_path, allow_pickle=True)
+              if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
+                  hspc_np = hspc_np.item()
+              if isinstance(hspc_np, dict):
+                  hspc_np = hspc_np["masks"]
               hspc_np_binary = (hspc_np > 0).astype(int)
               pos_pixels = np.count_nonzero(hspc_np_binary)
               neg_pixels = (np.size(hspc_np_binary))-pos_pixels
@@ -77,8 +85,8 @@ def compute_pos_weight(dir,
               raise ValueError('mask_type: {mask_type} must be either "tail" or "hspc"')
           if pos_pixels == 0:
               print(f"Warning: no positive pixels in {filename}")
-              continue
-          all_weights.append(neg_pixels/(pos_pixels*2))
+          else:    
+              all_weights.append(neg_pixels/(pos_pixels*2))
           
     if all_weights:
         if squareroot:
@@ -93,7 +101,7 @@ def compute_pos_weight(dir,
         
     return(chosen_weight)    
 
-def calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy"):
+def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     '''
     Computes the average diameter of cell for given directory
     
@@ -115,9 +123,10 @@ def calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy"):
       if filename.endswith(cell_ext):
           seg_npy_path = os.path.join(dir, filename)
           cell_seg = np.load(seg_npy_path, allow_pickle=True)
-          if not simp_npy:
+          if isinstance(cell_seg, np.ndarray) and cell_seg.dtype == object and cell_seg.size == 1:
               cell_seg = cell_seg.item()
-              cell_seg = cell_seg["masks"].item()
+          if isinstance(cell_seg, dict):
+              cell_seg = cell_seg["masks"]
           rp_cellseg = regionprops(cell_seg)
           for r in rp_cellseg:
               all_max_feret_diams.append(r.feret_diameter_max) 
@@ -137,7 +146,6 @@ def calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy"):
   
 ### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
 def make_and_save_weights(dir,  
-                          simp_npy = True, 
                           sigma=4.1, 
                           maximum=7, 
                           print_img=False, 
@@ -154,9 +162,10 @@ def make_and_save_weights(dir,
           weight_npy_path = seg_npy_path.replace(cell_ext, new_ext)
           if filename.endswith(cell_ext) and not os.path.exists(weight_npy_path):
               cell_seg = np.load(seg_npy_path, allow_pickle=True)
-              if not simp_npy:
+              if isinstance(cell_seg, np.ndarray) and cell_seg.dtype == object and cell_seg.size == 1:
                   cell_seg = cell_seg.item()
-                  cell_seg = cell_seg["masks"].item()
+              if isinstance(cell_seg, dict):
+                  cell_seg = cell_seg["masks"]           
               ## start of "math" for creating these weight maps 
               if np.max(cell_seg) < 1:
                   rescale_mask = np.ones((cell_seg.shape[0], cell_seg.shape[1]), dtype = np.float32)
@@ -355,15 +364,19 @@ def compute_annot_agreement_hungarian(roi_dir,
                 assert len(set(matched_cell_indices).intersection(set(used_cells))) == 0
 
                 ## calculate summary stats
+                count_first_annotator = len(np.unique(cell_seg)) - 1 ##-1 for no 0
+                count_second_annotator = len(roi_pairs_np)
                 tp = len(matched_cell_indices) + len(used_cells)
                 fp = len(nomatch_roi_pairs)
                 fn = len(nomatch_cell_indices)  ## no such thing as tn
-                precision = tp / (tp+fp)
-                recall = tp / (tp + fn)
-                f1 = (2 * precision * recall) / (precision * recall)
-                iou = (2 * tp) / (2 * tp + fp + fn)
+                precision = tp / (tp + fp) if (tp+fp) > 0 else 0
+                recall = tp / (tp + fn) if (tp + fn) > 0 else 0
+                f1 = (2 * precision * recall) / (precision * recall) if (precision * recall) > 0 else 0
+                iou = (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else 0
                 print(f"{root_name}: {tp} TP, {fp} FP, {fn} FN")
                 results[root_name] = {
+                        'count_first_annotator': count_first_annotator,
+                        'count_second_annotator': count_second_annotator,
                         'nomatch_roi_pairs': nomatch_roi_pairs,
                         'nomatch_cell_indices': nomatch_cell_indices,
                         'tp': tp,
@@ -417,15 +430,19 @@ def compute_annot_agreement_hungarian(roi_dir,
                     
     rows = []
     ## initial counts 
-    total_tp = total_fp = total_fn = 0
+    total_tp = total_fp = total_fn = total_count_one = total_count_two = 0
     for root_name, data in results.items():
         ## for summary row 
         total_tp += data['tp']
         total_fp += data['fp']
         total_fn += data['fn']
+        total_count_one += data['count_first_annotator']
+        total_count_two += data['count_second_annotator']
         
         row = {
               'root_name': root_name,
+              'count_first_annotator': data['count_first_annotator'],
+              'count_second_annotator': data['count_second_annotator'],
               'nomatch_roi_pairs': str(data['nomatch_roi_pairs']),
               'nomatch_cell_indices': str(data['nomatch_cell_indices']),
               'tp': data['tp'],
@@ -443,6 +460,10 @@ def compute_annot_agreement_hungarian(roi_dir,
     summary_recall= total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else 0
     summary_f1  = (2 * summary_precision * summary_recall) / (summary_precision + summary_recall) if (summary_precision + summary_recall) > 0 else 0
     summary_iou = (2 * total_tp) / (2 * total_tp + total_fp + total_fn) if (2 * total_tp + total_fp + total_fn) > 0 else 0
+    summary_count_one = total_count_one / len(rows)
+    summary_count_two = total_count_two / len(rows)
+    print(f"Annotator 1 - Avg # of Cells : {summary_count_one:.2f}")
+    print(f"Annotator 2 - Avg # of Cells : {summary_count_two:.2f}")
     print(f"Average Precision: {summary_precision:.2f}")
     print(f"Average Recall: {summary_recall:.2f}")
     print(f"Average F1: {summary_f1:.2f}")
@@ -450,6 +471,8 @@ def compute_annot_agreement_hungarian(roi_dir,
     
     summary_row = {
     'root_name': 'summary',
+    'count_first_annotator': summary_count_one,
+    'count_sec_annotator': summary_count_two,
     'matched_cell_ids': '',
     'unmatched_points': '',
     'unmatched_cell_ids': '',
@@ -466,25 +489,24 @@ def compute_annot_agreement_hungarian(roi_dir,
     df = pd.DataFrame(rows)
     df.to_csv(csv_path, index=False)
 
-# root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")            
-# roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/RECOUNTED_06172024")
-# compute_annot_agreement_hungarian(roi_dir = roi_dir, 
-#                             root_dir = root_dir, 
-#                             simp_npy = False, 
+# root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
+# roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
+# compute_annot_agreement_hungarian(roi_dir = roi_dir,
+#                             root_dir = root_dir,
+#                             simp_npy = False,
 #                             name_of_annotator = "johndoe",
-#                             print_overlap_img = True, 
-#                             min_pos_dis = 4)
-# dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
-# 
-# chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
-# cell_diam, ratio =  calc_average_cell_diameter(dir, simp_npy = True, cell_ext = "_seg.npy")
-#
-# make_and_save_weights(dir,
-#                       simp_npy = True,
-#                       sigma=cell_diam,
-#                       maximum=chosen_weight,
-#                       print_img=True,
-#                       cell_ext = "_seg.npy",
-#                       new_ext = "_weight.npy")
-#                       
+#                             print_overlap_img = True,
+#                             min_pos_dis = 5)
+
+dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch")
+
+chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
+cell_diam, ratio =  calc_average_cell_diameter(dir, cell_ext = "_seg.npy")
+
+make_and_save_weights(dir,
+                      sigma=cell_diam,
+                      maximum=chosen_weight,
+                      print_img=True,
+                      cell_ext = "_seg.npy",
+                      new_ext = "_weight.npy")
 

@@ -164,11 +164,8 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
           # Open the TIFF image
           if not os.path.exists(png_path):
               tif_load_image = Image.open(tif_path)
-            
-              # Convert the image to JPEG format
+              # convert and save to png
               png_image = tif_load_image.convert("RGB")
-            
-              # Save the JPEG image
               png_image.save(png_path)
           
           # ensure all have masks 

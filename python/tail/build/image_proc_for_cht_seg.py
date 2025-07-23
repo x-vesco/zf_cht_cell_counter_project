@@ -400,10 +400,8 @@ def dir_image_proc_cht(root_dir,
                                               mask_suffix = "_seg.npy", 
                                               squareroot = True)
       avg_diam = utils.calc_average_cell_diameter(patch_dir,
-                                                 simp_npy = True, 
                                                  cell_ext = "_seg.npy") 
       utils.make_and_save_weights(patch_dir,  
-                                  simp_npy = True, 
                                   sigma=avg_diam, 
                                   maximum=chosen_weight, 
                                   print_img=False, 
