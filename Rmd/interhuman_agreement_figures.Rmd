@@ -1,0 +1,170 @@
+---
+title: "Inital Instance Segmentation - Results / Update"
+author: "Xavier Vesco"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: null
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r, echo = FALSE, message = FALSE}
+library(reticulate)
+library(tidyverse)
+library(knitr)
+```
+
+```{r, echo = FALSE, message = FALSE}
+library(tidyverse)
+two_annotators_cor_plot <- function(csv_path, image_description, first_annot_name, second_annot_name) {
+  
+    interhum_agree <- read_csv(csv_path)
+    interhum_agree_no_sum <- interhum_agree[-nrow(interhum_agree), ]
+    
+    cor_bw <- cor(interhum_agree_no_sum$count_first_annotator, interhum_agree_no_sum$count_second_annotator)
+    
+    x_lab <- cat(first_annot_name, "# of Cells (Single Image)")
+    y_lab <- cat(second_annot_name, "# of Cells (Single Image)")
+
+    ggplot(interhum_agree_no_sum, aes(x = count_first_annotator, y = count_second_annotator)) +
+      geom_point() +
+      geom_smooth(method = "lm", se = FALSE, color = "lightblue3") +
+      annotate("text", x = Inf, y = -Inf, hjust = 1.1, vjust = -1,
+               label = paste0("R² = ", round(cor_bw, 3)),
+               size = 5) +
+      labs(title = "Correlation between Two Annotators",
+           subtitle = image_description,
+           x = x_lab,
+           y = y_lab
+      ) +
+      coord_fixed(ratio = 1)
+}
+```
+
+## Summary stats for inter-agreement
+
+Here, the first annotator was Konur, and the second annotator was
+Annika.
+
+More information on how agreement was calculated can be found in
+`tail/build/a04_utils.py`
+
+```{r, echo = FALSE}
+library(tidyverse)
+stitch_csv = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024/inter_human_agreement_results/interagreement_annika_07242025_06172024.csv"
+cs_csv = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_10122024_20x_counted/inter_human_agreement_results/interagreement_annika_07242025_10_12_2024.csv"
+stitch <-read_csv(stitch_csv)
+cs <- read_csv(cs_csv)
+
+print("Summmary Stats for 10x Stitched Images")
+stitch_clean <- (stitch[nrow(stitch), !is.na(unlist(stitch[nrow(stitch), ]))])
+print(stitch_clean[c(2,6,7,8,9,10)])
+
+print("Summary Stats for Chem Screen Images")
+cs_clean <- (cs[nrow(cs), !is.na(unlist(cs[nrow(cs), ]))])
+print(cs_clean[c(2,6,7,8,9,10)])
+
+```
+
+## Correlation b/w Individual Images
+
+```{r, echo=FALSE}
+stitch_csv = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024/inter_human_agreement_results/interagreement_annika_07242025_06172024.csv"
+
+two_annotators_cor_plot(csv_path = stitch_csv, 
+                        image_description = "50 Stitched 10x runx-mCherry images", 
+                        first_annot_name = "Konur", 
+                        second_annot_name = "Annika") 
+
+```
+
+```{r, echo=FALSE}
+cs_csv = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_10122024_20x_counted/inter_human_agreement_results/interagreement_annika_07242025_10_12_2024.csv"
+
+two_annotators_cor_plot(csv_path = cs_csv, 
+                        image_description = "40 chemical screening runx-mCherry images", 
+                        first_annot_name = "Konur", 
+                        second_annot_name = "Annika") 
+
+```
+
+## Visualization
+
+### 10x Stitched Directory
+
+Konur Annotations:
+
+-   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024`
+
+Annika's Annotations
+
+-   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024\`
+
+Visualized at random images Colors are as follows:
+
+-   Green mask - Agreement from both annotators
+
+-   Blue mask- Only 1st Annotator (Konur)
+
+-   Purple point - Only 2nd Annotator (Annika)
+
+```{python, echo=FALSE, message=FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/build"))
+
+import a04_utils as utils
+
+roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
+root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
+
+utils.compute_annot_agreement_hungarian(roi_dir = roi_dir,
+                                  root_dir = root_dir,
+                                  simp_npy = False,
+                                  name_of_annotator = "annika",
+                                  print_overlap_img = True,
+                                  min_pos_dis = 5)
+```
+
+### Chem Screen Directory
+
+Konur Annotations:
+
+-   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_images/10_12_2024`
+
+Annika's Annotations
+
+-   `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_10122024_20x_counted`
+
+Visualized at random images Colors are as follows:
+
+-   Green mask - Agreement from both annotators
+
+-   Blue mask- Only 1st Annotator (Konur)
+
+-   Purple point - Only 2nd Annotator (Annika)
+
+```{python, echo=FALSE, message=FALSE}
+import sys
+import random
+import os
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/build"))
+
+import a04_utils as utils
+
+roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_10122024_20x_counted")
+root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_images/10_12_2024")
+
+utils.compute_annot_agreement_hungarian(roi_dir = roi_dir,
+                                  root_dir = root_dir,
+                                  simp_npy = False,
+                                  name_of_annotator = "annika",
+                                  print_overlap_img = True,
+                                  min_pos_dis = 5)
+```
+
+

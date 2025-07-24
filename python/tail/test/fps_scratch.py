@@ -7,19 +7,7 @@ from scipy.spatial.distance import cdist
 import math
 from skimage.segmentation import relabel_sequential
 
-# Load the seg mask
-np_seg = np.load("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_cht_rot_crop/runx_mcherry_inX_mtd_72hpf_06242024_red_03_seg.npy", allow_pickle = True)
 
-np_seg_binary = (np_seg > 0).astype(int)
-
-## baseline connected components 
-cc_label = label(np_seg_binary)
-props_cc = regionprops(cc_label)
-
-
-def euclidean_dist(point, centroids):
-    dist = np.sqrt(np.sum((point - centroids) ** 2, axis=1))
-    return dist
 
 g = []
 np_seg_label = label(np_seg)
@@ -29,10 +17,28 @@ for n in np_seg_props:
 mean_size = np.median(g)
 ninety_fix_perc = np.percentile(g, 95)
 
-def fps_split(region, mean_cell_size, full_mask, start_index = 1, niter = 20):
+
+def euclidean_dist(point, centroids):
+    dist = np.sqrt(np.sum((point - centroids) ** 2, axis=1))
+    return dist
+
+
+def fps_split(region, mean_cell_area, full_mask, start_index = 1, niter = 20):
+    '''
+    args:
+    region: from regionprops -- should be one cell label w/ uniq integer
+    mean_cell_area:  for training: mean cell size of batch from ground truth
+                     for testing: take from training batch
+    start_index: index used in cell labelling
+    full_mask (np.array): 0 like array of CC array
+    niter: number of iterations of fps to find most "even" split of region
+                - needed because fps starts w/ random seed
+    returns:
+      full_mask but w/ relabelled area at region label
+    '''
     best_mask = None
     best_score = np.inf
-    n_pos_cell = max(1, math.floor(region.area / mean_size))
+    n_pos_cell = max(1, math.floor(region.area / mean_cell_area))
     hist = []
     coords = region.coords
     for itr in range(niter+1):
@@ -57,19 +63,82 @@ def fps_split(region, mean_cell_size, full_mask, start_index = 1, niter = 20):
     ## need idx for next cells         
     return start_index + n_pos_cell, n_pos_cell 
 
-hist = []  
-start_index = 1    
-after_fps_cc = np.ones(np_seg_binary.shape, dtype = int) * 0 ## to store the final relabelled mask
-for p in props_cc:
-  if p.area > ninety_fix_perc and p.area > (2*mean_size):
-    start_index, n_pos_cell = fps_split(region = p, 
-                            full_mask = after_fps_cc, 
-                            mean_cell_size = mean_size, 
-                            start_index = start_index, 
-                            niter = 100)
-  else:
-        for pt in p.coords: ## just relabelling to create unique labels
-            after_fps_cc[pt[0], pt[1]] = start_index
-        start_index += 1
-    
-      
+def fps_whole_one_img(wshd_mask, 
+                      mean_cell_area, 
+                      ninety_five_perc_area,
+                      niter = 20):
+    '''
+    args:
+    wshd_mask: watershed mask from compute_instance
+    mean_cell_area (flt):  for training: mean cell size of batch from ground truth
+                     for testing: take from training batch
+    ninety_five_perc_area (flt):  same as above but 95th percentile of cell area  
+    niter: number of iterations of fps to find most "even" split of region
+                - needed because fps starts w/ random seed
+    returns:
+      full_mask but w/ relabelled area at region label
+    '''
+    start_index = 1    
+    wshd_mask_binary = (wshd_mask > 0).astype('int')
+    props_wshd = regionprops(wshd_mask)
+    after_fps_mask = np.zeros(wshd_mask_binary.shape, dtype=int)
+    for p in props_wshd:
+      if p.area > ninety_five_perc_area and p.area > (2*mean_cell_area):
+        start_index, n_pos_cell = fps_split(region = p, 
+                                full_mask = after_fps_mask, 
+                                mean_cell_area = mean_cell_area, 
+                                start_index = start_index, 
+                                niter = niter)
+      else:
+            for pt in p.coords: ## just relabelling to create unique labels
+                after_fps_mask[pt[0], pt[1]] = start_index
+            start_index += 1
+    return(after_fps_mask)         
+
+# Load the seg mask
+np_seg = np.load("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stitched_10x_cht_rot_crop/runx_mcherry_inX_mtd_72hpf_06242024_red_04_seg.npy", allow_pickle = True)
+
+after_fps  = fps_whole_one_img(np_seg,
+                      mean_cell_area = mean_size,
+                      ninety_five_perc_area = ninety_fix_perc,
+                      niter = 20)
+
+        
+## from chat-gpt --- need to learn on own
+def randomized_label_map(label_image, seed=42):
+    unique_labels = np.unique(label_image)
+    rng = np.random.default_rng(seed)
+
+    # Exclude 0 from shuffling
+    labels_to_shuffle = unique_labels[unique_labels != 0]
+    shuffled_indices = rng.permutation(len(labels_to_shuffle)) + 1  # avoid 0
+
+    # Create mapping, keep 0 as 0
+    label_remap = {0: 0}
+    label_remap.update({orig: shuffled for orig, shuffled in zip(labels_to_shuffle, shuffled_indices)})
+
+    # Apply mapping
+    remapped = np.vectorize(label_remap.get)(label_image)
+
+    return remapped
+
+
+remapped = randomized_label_map(after_fps)
+
+plt.imshow(remapped, cmap = "nipy_spectral")
+plt.axis("off")
+plt.show()
+
+### FINDING TRAINING TO PLUG IN FOR TESTUNET 
+cell_areas = []
+train_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split/train"
+train_files = os.listdir(train_dir)
+for file in train_files:
+    if file.endswith("_seg.npy"):
+        mask = np.load(os.path.join(train_dir, file), allow_pickle = True)
+        np_seg_props = regionprops(mask)
+        for n in np_seg_props:
+            cell_areas.append(n.area)
+med_cell_area = np.median(cell_areas)
+ninety_five_perc_area = np.percentile(cell_areas, 95)
+

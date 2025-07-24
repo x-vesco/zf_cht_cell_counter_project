@@ -2,7 +2,7 @@ import copy
 import os
 import random
 import shutil
-from math import atan2, cos, sin, pi, log, sqrt
+from math import atan2, cos, sin, pi, log, sqrt, floor
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
@@ -15,8 +15,6 @@ from torch import optim, nn
 from torch.utils.data import DataLoader, random_split
 from torch.utils.data.dataset import Dataset
 from torchvision import transforms
-from torchvision.transforms import Grayscale
-from tqdm import tqdm
 from datetime import datetime
 import pandas as pd
 from statistics import stdev
@@ -29,6 +27,7 @@ from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform
 from skimage.measure import regionprops, label
 from skimage.morphology import remove_small_objects, dilation, footprint_rectangle
 from cellpose import io, metrics, dynamics
+from scipy.spatial.distance import cdist
 
 def compute_pos_weight(dir, 
                       mask_type = "hspc", 
@@ -288,6 +287,8 @@ def compute_annot_agreement_hungarian(roi_dir,
     from datetime import datetime
     import pandas as pd
     from math import sqrt
+    import re
+    import random
     
     if not os.path.exists(roi_dir):
       roi_dir = os.path.expanduser(roi_dir)
@@ -310,12 +311,36 @@ def compute_annot_agreement_hungarian(roi_dir,
     
     roi_terms = os.listdir(roi_dir)
     
+    ## for Blaser lab filenames -- take out when submit
+    def find_alt_match(file, alt_dir):
+        alt_dir_terms = os.listdir(alt_dir)
+        roi_basename = file.replace(".roi", "")
+        roi_list = roi_basename.split("_")
+        well = None
+        date = None
+        for r in roi_list:
+            if re.match(r"\d{8}", r):
+                date = r
+            elif re.fullmatch(r"[A-Z]\d{1,2}", r):
+                well = r
+        for fls in alt_dir_terms:
+            fls_list = fls.split("_")
+            if well in fls_list and date in fls_list and fls.endswith("_seg.npy"):
+                return os.path.join(alt_dir, fls)
+
+            
+
     for file in roi_terms:
         file_path = os.path.join(roi_dir, file)
         alt_dir_path = os.path.join(root_dir, file)
-        if file_path.endswith('.roi'):
-            seg_npy_path = alt_dir_path.replace(".roi", "_seg.npy")
-            if os.path.exists(seg_npy_path):
+        if file.endswith('.roi'):
+            if re.match(r"\d{8}", file):
+                seg_npy_path = find_alt_match(file, root_dir)
+            else:    
+                seg_npy_path = alt_dir_path.replace(".roi", "_seg.npy")
+            if seg_npy_path is not None and os.path.exists(seg_npy_path):
+                seg_npy_rootname = os.path.basename(seg_npy_path)
+                seg_npy_base = seg_npy_rootname.replace("_seg.npy", "")
                 cell_seg = np.load(seg_npy_path, allow_pickle=True)
                 if not simp_npy:
                     cell_seg = cell_seg.item()
@@ -373,7 +398,6 @@ def compute_annot_agreement_hungarian(roi_dir,
                 recall = tp / (tp + fn) if (tp + fn) > 0 else 0
                 f1 = (2 * precision * recall) / (precision * recall) if (precision * recall) > 0 else 0
                 iou = (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else 0
-                print(f"{root_name}: {tp} TP, {fp} FP, {fn} FN")
                 results[root_name] = {
                         'count_first_annotator': count_first_annotator,
                         'count_second_annotator': count_second_annotator,
@@ -387,18 +411,34 @@ def compute_annot_agreement_hungarian(roi_dir,
                         'f1': f1, 
                         'iou': iou
                     }
-                if print_overlap_img:
+                if print_overlap_img and random.random() > 0.9:
                     from PIL import Image
                     from matplotlib.colors import ListedColormap
-                    if os.path.exists(os.path.join(root_dir, root_name+'.tif')):
-                        load_img = Image.open(os.path.join(root_dir, root_name+'.tif'))
+                    if os.path.exists(os.path.join(root_dir, seg_npy_base+'.tif')):
+                        load_img = Image.open(os.path.join(root_dir, seg_npy_base+'.tif'))
                         np_img = np.array(load_img)
-                    elif os.path.exists(os.path.join(root_dir, root_name+'.png')):
-                        load_img = Image.open(os.path.join(root_dir, root_name+'.png'))
+                    elif os.path.exists(os.path.join(root_dir, seg_npy_base+'.png')):
+                        load_img = Image.open(os.path.join(root_dir, seg_npy_base+'.png'))
                         np_img = np.array(load_img)
                     else: ## will only show overlap if no image 
                         np_img = np.zeros_like(cell_seg)
+                        
+                    ## BOUNDING FROM CELLS
+                    ys, xs = np.where(cell_seg > 0)
+                    minr, maxr = ys.min(), ys.max()
+                    minc, maxc = xs.min(), xs.max()
                     
+                    if nomatch_roi_pairs:
+                        nomatched_xy = [(x, y) for y, x in nomatch_roi_pairs]
+                        x_u, y_u = zip(*nomatched_xy)
+                        if minr and maxr and minc and maxr:
+                            minr = min(minr, np.min(y_u))
+                            minc = min(minc, np.min(x_u))
+                            maxr = max(maxr, np.max(y_u))
+                            maxc = max(maxc, np.max(x_u))
+                            x_u = x_u - minc
+                            y_u = y_u - minr
+
                     overlay = np.zeros_like(cell_seg)
                     
                     for i in matched_cell_indices:
@@ -411,20 +451,22 @@ def compute_annot_agreement_hungarian(roi_dir,
                         [0.05769, 0.98076, 0.30769, 1.0], # neon green for matched cells
                         [0.0, 1.0, 1.0, 1.0], # cyan for unmatched cells
                     ])    
-                        
+
                     import matplotlib.pyplot as plt
                     fig, ax = plt.subplots(figsize=(10, 10))
-                    ax.imshow(np_img, cmap='gray')
-                    ax.imshow(overlay, cmap=transparent_cmap, alpha = 0.5)
-                    
+                    if minr and maxr and minc and maxr:
+                        ax.imshow(np_img[minr:maxr, minc:maxc])
+                    else:
+                        ax.imshow(np_img)
+                    if minr and maxr and minc and maxr:
+                        ax.imshow(overlay[minr:maxr, minc:maxc], cmap=transparent_cmap, alpha = 0.7)
+                    else:
+                        ax.imshow(overlay, cmap=transparent_cmap, alpha = 0.7)
                     if nomatch_roi_pairs:
-                        nomatched_xy = [(x, y) for y, x in nomatch_roi_pairs]
-                        x_u, y_u = zip(*nomatched_xy)
-                        ax.scatter(x_u, y_u, c='magenta', s=3, label='Unmatched ROI Points')
+                        ax.scatter(x_u, y_u, c='magenta', s=1)
                         
                     ax.legend()
                     ax.axis('off')
-                    plt.title("Matched and Unmatched ROI Points with Cell Overlay")
                     plt.tight_layout()
                     plt.show()
                     
@@ -489,6 +531,84 @@ def compute_annot_agreement_hungarian(roi_dir,
     df = pd.DataFrame(rows)
     df.to_csv(csv_path, index=False)
 
+def euclidean_dist(point, centroids):
+    dist = np.sqrt(np.sum((point - centroids) ** 2, axis=1))
+    return dist
+
+
+def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
+    '''
+    args:
+    region: from regionprops -- should be one cell label w/ uniq integer
+    med_cell_area:  for training: mean cell size of batch from ground truth
+                     for testing: take from training batch
+    start_index: index used in cell labelling
+    full_mask (np.array): 0 like array of CC array
+    niter: number of iterations of fps to find most "even" split of region
+                - needed because fps starts w/ random seed
+    returns:
+      full_mask but w/ relabelled area at region label
+    '''
+    best_mask = None
+    best_score = np.inf
+    n_pos_cell = max(1, floor(region.area / med_cell_area))
+    hist = []
+    coords = region.coords
+    for itr in range(niter+1):
+        fps = [coords[np.random.choice(len(coords))]]
+        for _ in range(1, n_pos_cell):
+            dists = cdist(coords, np.array(fps))
+            min_dists = np.min(dists, axis=1)
+            next_pt = coords[np.argmax(min_dists)]
+            fps.append(next_pt)
+            
+        dists_all = cdist(coords, fps)
+        nearest = np.argmin(dists_all, axis=1)
+        ## finding those with less variance b/w proportions
+        score = np.std(np.bincount(nearest, minlength = n_pos_cell))
+        if score < best_score:
+            best_score = score
+            best_mask = nearest.copy()
+            print(best_mask)
+    ## relabelling based on start_index
+    for i, pt in enumerate(coords):
+        full_mask[pt[0], pt[1]] = best_mask[i] + start_index
+    ## need idx for next cells         
+    return start_index + n_pos_cell, n_pos_cell 
+
+def fps_whole_one_img(wshd_mask, 
+                      med_cell_area, 
+                      ninety_five_perc_area,
+                      niter = 20):
+    '''
+    args:
+    wshd_mask: watershed mask from compute_instance
+    med_cell_area (flt):  for training: mean cell size of batch from ground truth
+                     for testing: take from training batch
+    ninety_five_perc_area (flt):  same as above but 95th percentile of cell area  
+    niter: number of iterations of fps to find most "even" split of region
+                - needed because fps starts w/ random seed
+    returns:
+      full_mask but w/ relabelled area at region label
+    '''
+    start_index = 1    
+    wshd_mask_binary = (wshd_mask > 0).astype('int')
+    props_wshd = regionprops(wshd_mask)
+    after_fps_mask = np.zeros(wshd_mask_binary.shape, dtype=int)
+    for p in props_wshd:
+      if p.area > ninety_five_perc_area and p.area > (2*med_cell_area):
+        start_index, n_pos_cell = fps_split(region = p, 
+                                full_mask = after_fps_mask, 
+                                med_cell_area = med_cell_area, 
+                                start_index = start_index, 
+                                niter = niter)
+      else:
+            for pt in p.coords: ## just relabelling to create unique labels
+                after_fps_mask[pt[0], pt[1]] = start_index
+            start_index += 1
+    return(after_fps_mask)        
+
+
 # root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
 # roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
 # compute_annot_agreement_hungarian(roi_dir = roi_dir,
@@ -498,15 +618,15 @@ def compute_annot_agreement_hungarian(roi_dir,
 #                             print_overlap_img = True,
 #                             min_pos_dis = 5)
 
-dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch")
+# dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
 
-chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
-cell_diam, ratio =  calc_average_cell_diameter(dir, cell_ext = "_seg.npy")
-
-make_and_save_weights(dir,
-                      sigma=cell_diam,
-                      maximum=chosen_weight,
-                      print_img=True,
-                      cell_ext = "_seg.npy",
-                      new_ext = "_weight.npy")
+# chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
+# cell_diam, ratio =  calc_average_cell_diameter(dir, cell_ext = "_seg.npy")
+# 
+# make_and_save_weights(dir,
+#                       sigma=cell_diam,
+#                       maximum=chosen_weight,
+#                       print_img=False,
+#                       cell_ext = "_seg.npy",
+#                       new_ext = "_weight.npy")
 

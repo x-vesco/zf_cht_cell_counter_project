@@ -150,12 +150,14 @@ create_metrics_plot <- function(df,
       values = c("connected_comp" = "#1b9e77",
                  "watershed_no_rmv" = "#7570b3",
                  "watershed_min_4" = "chocolate4",
+                 "fps" = "#201B7D",
                  "r2unet" = "#004949",
                  "small_Unet" = "violet",
                  "att_unet" = "lightblue2"),
       labels = c("connected_comp" = "Connected\nComponents",
                  "watershed_no_rmv" = "Watershed",
-                 "watershed_min_4" = "Watershed \n (n pixels >= 4)",
+                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
+                 "fps" = "Farthest Point\nSampling + Watershed",
                  "small_Unet" = "small UNet",
                  "att_unet" = "Attention UNet",
                  "r2unet"= "R2UNet")
@@ -303,3 +305,9 @@ wgt_comb_ap_chemscreen_plot <- create_metrics_plot(df = wgt_comb_ap_metrics_cs, 
 
 testing_wgt_comb_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_chem_stitched_10x_comb_stdgreyconv_original_tested_07_21_2025_ap_metrics.csv")
 testing_wgt_comb_ap_plot <- create_metrics_plot(df = testing_wgt_comb_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Combined Directory + Weight Maps Model")
+
+testing_wgt_stch_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_stch_hspcs_patch_split_stdgreyconv_original_tested_07_24_2025_ap_metrics.csv")
+testing_wgt_stch_fps_plot <- create_metrics_plot(df = testing_wgt_stch_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted 10x Stitched Model")
+
+testing_wgt_cs_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_cs_hspcs_patch_split_stdgreyconv_original_tested_07_24_2025_ap_metrics.csv")
+testing_wgt_cs_fps_plot <- create_metrics_plot(df = testing_wgt_cs_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted Chem Screen Model")

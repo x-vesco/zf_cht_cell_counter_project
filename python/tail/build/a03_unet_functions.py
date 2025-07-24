@@ -36,7 +36,7 @@ from cellpose import io, metrics, dynamics
 
 ## loading in TailDataset
 from a02_dataset_transformations import TailDataset
-
+import a04_utils as utils
 
 ## ALL THESE FUNCTIONS ARE FROM https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
 ##------------------------START OF SAID FUNCTIONS-------------------------------
@@ -465,7 +465,9 @@ def compare_instance_seg(y_pred,
                          thresholds, 
                          epoch, 
                          train_test,
-                         cellprob_thresholds):
+                         cellprob_thresholds,
+                         med_cell_area = 10, 
+                         ninety_five_perc_area = 19):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -476,6 +478,9 @@ def compare_instance_seg(y_pred,
         thresholds (list of ints): I.O.U >= thresholds for metrics (ap, tp, fn, fp)
         epoch (int): epoch in training loop
         train_test (str): training or testing loop
+        med_cell_area (flt): mean size of cells 
+                              for training: calculated from true masks 
+                              for testing:  taken from batch calculation
     Output:
         metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
             3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
@@ -484,7 +489,21 @@ def compare_instance_seg(y_pred,
     all_metrics = [] ## where all dictionaries will be appended to
     if not cellprob_thresholds:
         cellprob_thresholds = 0.5
-
+    
+    if train_test == "train":
+        cell_areas = []
+        for sigmask in mask:
+            mask_np = sigmask.cpu().numpy()
+            mask_np = label(mask_np)
+            np_seg_props = regionprops(mask_np)
+            for n in np_seg_props:
+                  cell_areas.append(n.area)
+        med_cell_area = np.median(cell_areas)
+        ninety_five_perc_area = np.percentile(cell_areas, 95)
+    else:
+        med_cell_area = med_cell_area
+        ninety_five_perc_area = ninety_five_perc_area
+              
     for ypd, ig, mk, im_pth, cht_bin in zip(y_pred, img, mask, image_path, cht_binary):
     
         ## img/mask vars must be np.arrays
@@ -554,6 +573,10 @@ def compare_instance_seg(y_pred,
             watershed_min = watershed_min.astype(np.int32) * ((y_bin > 0).astype(np.int32))
             watershed_min, _, _ = relabel_sequential(watershed_min)
     
+            fps_mask = utils.fps_whole_one_img(watershed_min, 
+                              med_cell_area = med_cell_area, 
+                              ninety_five_perc_area= ninety_five_perc_area,
+                              niter = 20)
             ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
             # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
             # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
@@ -562,8 +585,8 @@ def compare_instance_seg(y_pred,
             ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
             inst_masks =  {
             "connected_comp": cc_label_mask_seq,
-            "watershed_no_rmv": watershed_mask,
-            "watershed_min_4": watershed_min
+            "watershed_min_4": watershed_min,
+            "fps": fps_mask,
             }
             
             for name, array in inst_masks.items(): 
@@ -584,10 +607,13 @@ def compare_instance_seg(y_pred,
                     all_metrics.append(metric_dict)
                             
         metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
-        mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        if len(cellprob_thresholds) > 1:
+            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        else:
+            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
         print("\n=== Average Metrics by Method and Threshold ===")
         print(mean_by_method_thresh) ## check if human-readable
-    return(metrics_df)
+    return metrics_df, med_cell_area, ninety_five_perc_area
 
 
 def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_threshold = 0.7):
@@ -898,14 +924,17 @@ def train_unet(root_dir,
             dc = dice_coefficient(y_pred, mask)
             
             if mask_type == "hspc":
-                ap_metrics_df = compare_instance_seg(y_pred=y_pred, 
+                ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 
                                       image_path=image_path, 
                                       cht_binary=cht_binary, 
                                       thresholds = [0.25, 0.50, 0.75], 
                                       epoch=epoch,
-                                      train_test = "train")
+                                      train_test = "train",
+                                      cellprob_thresholds = [0.5], 
+                                      med_cell_area=med_cell_area, 
+                                      ninety_five_perc_area=ninety_five_perc_area)
                 ap_dfs.append(ap_metrics_df)
             
             if mask_type == "hspc":
@@ -1039,15 +1068,18 @@ def train_unet(root_dir,
             
                 dc = dice_coefficient(y_pred, mask)
                 if mask_type == "hspc":
-                    ap_metrics_df = compare_instance_seg(y_pred=y_pred, 
+                    ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
                                           img=img, 
                                           mask=mask_int, 
                                           image_path=image_path, 
                                           cht_binary=cht_binary, 
                                           thresholds = [0.25, 0.50, 0.75], 
                                           epoch=epoch,
-                                          train_test = "test")
-                                          
+                                          train_test = "test", 
+                                          cellprob_thresholds = [0.5],
+                                          med_cell_area=med_cell_area, 
+                                          ninety_five_perc_area=ninety_five_perc_area)
+                                
                     ap_dfs.append(ap_metrics_df)
   
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
@@ -1457,7 +1489,7 @@ def test_unet(model_path,
         
             dc = dice_coefficient(y_pred, mask)
             if mask_type == "hspc":
-                ap_metrics_df = compare_instance_seg(y_pred=y_pred, 
+                ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 
                                       image_path=image_path, 
@@ -1465,7 +1497,10 @@ def test_unet(model_path,
                                       thresholds = [0.25, 0.50, 0.75], 
                                       epoch=0,
                                       train_test = "test", 
-                                      cellprob_thresholds = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80])
+                                      cellprob_thresholds = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80],
+                                      med_cell_area=8.9980950365118, 
+                                      ninety_five_perc_area=14.0)
+
                 ap_dfs.append(ap_metrics_df)
     
             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
