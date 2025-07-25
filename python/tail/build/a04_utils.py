@@ -577,6 +577,7 @@ def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
     return start_index + n_pos_cell, n_pos_cell 
 
 def fps_whole_one_img(wshd_mask, 
+                      img_np,
                       med_cell_area, 
                       ninety_five_perc_area,
                       niter = 20):
@@ -596,7 +597,17 @@ def fps_whole_one_img(wshd_mask,
     props_wshd = regionprops(wshd_mask)
     after_fps_mask = np.zeros(wshd_mask_binary.shape, dtype=int)
     for p in props_wshd:
-      if p.area > ninety_five_perc_area and p.area > (2*med_cell_area):
+      minr, minc, maxr, maxc = p.bbox
+      img_local = img_np[minr:maxr, minc:maxc]
+      mask = np.zeros_like(img_local, dtype=bool)
+      coords_shift = p.coords - np.array([minr, minc])
+      mask[tuple(coords_shift.T)] = True
+      peaks = peak_local_max(
+          img_local,
+          labels=mask.astype(np.uint8),
+      )
+      peak_count = peaks.shape[0]
+      if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1:
         start_index, n_pos_cell = fps_split(region = p, 
                                 full_mask = after_fps_mask, 
                                 med_cell_area = med_cell_area, 

@@ -311,7 +311,10 @@ class TailDataset(Dataset):
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
         wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
-
+        
+        if wgt_patch.ndim == 2:
+            wgt_patch = wgt_patch.unsqueeze(0)
+            
         ## adds even # of pixels  on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
@@ -376,6 +379,7 @@ class TailDataset(Dataset):
             wgt_map = np.load(wgt_npy_path, allow_pickle=True)
         else:
             wgt_map = np.ones((mask.shape[0], mask.shape[1]), dtype=np.float32)
+            print(wgt_map.shape)
         
             
         # Apply transformations

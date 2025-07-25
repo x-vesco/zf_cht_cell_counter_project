@@ -102,7 +102,9 @@ create_metrics_plot <- function(df,
   distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test")
 
   if ("cellprob_threshold" %in% colnames(df)) {
+    if (unique(df$cellprob_threshold) > 1) {
     distinct_terms <- c(distinct_terms, "cellprob_threshold")
+    }
   }
 
   df_long <- df |>
@@ -309,5 +311,16 @@ testing_wgt_comb_ap_plot <- create_metrics_plot(df = testing_wgt_comb_metrics, m
 testing_wgt_stch_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_stch_hspcs_patch_split_stdgreyconv_original_tested_07_24_2025_ap_metrics.csv")
 testing_wgt_stch_fps_plot <- create_metrics_plot(df = testing_wgt_stch_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted 10x Stitched Model")
 
-testing_wgt_cs_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_cs_hspcs_patch_split_stdgreyconv_original_tested_07_24_2025_ap_metrics.csv")
+testing_wgt_cs_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_cs_hspcs_patch_split_stdgreyconv_original_tested_07_25_2025_ap_metrics.csv")
 testing_wgt_cs_fps_plot <- create_metrics_plot(df = testing_wgt_cs_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted Chem Screen Model")
+
+wgt_comb_dir_full_fps <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_25_2025_wgt_chem_stitched_10x_comb_weight_ap_metrics.csv")
+wgt_comb_dir_fps_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_25_2025_wgt_chem_stitched_10x_comb_weight_met.csv")
+wgt_comb_loss_dc_plot <- create_loss_plot(df = wgt_comb_dir_fps_losses, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOverlapping (25%) CHT-Cropped Tiles (~128x128 pix)")
+
+fps_wgt_comb_ap_metrics_10x_stitch <- wgt_comb_dir_full_fps |>
+  filter(str_detect(file, "^runx_mcherry"))
+fps_wgt_comb_ap_metrics_cs <- wgt_comb_dir_full_fps |>
+  filter(!str_detect(file, "^runx_mcherry"))
+fps_wgt_comb_ap_10x_stitch_plot <- create_metrics_plot(df = fps_wgt_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly 10x Stitch Tiles")
+fps_wgt_comb_ap_chemscreen_plot <- create_metrics_plot(df = fps_wgt_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly Chem Screen Tiles")

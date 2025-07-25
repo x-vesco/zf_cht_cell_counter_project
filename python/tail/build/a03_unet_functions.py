@@ -494,7 +494,7 @@ def compare_instance_seg(y_pred,
         cell_areas = []
         for sigmask in mask:
             mask_np = sigmask.cpu().numpy()
-            mask_np = label(mask_np)
+            mask_np, n_labels = label(mask_np)
             np_seg_props = regionprops(mask_np)
             for n in np_seg_props:
                   cell_areas.append(n.area)
@@ -574,9 +574,10 @@ def compare_instance_seg(y_pred,
             watershed_min, _, _ = relabel_sequential(watershed_min)
     
             fps_mask = utils.fps_whole_one_img(watershed_min, 
-                              med_cell_area = med_cell_area, 
-                              ninety_five_perc_area= ninety_five_perc_area,
-                              niter = 20)
+                                              img_np = img_np,
+                                              med_cell_area = med_cell_area, 
+                                              ninety_five_perc_area= ninety_five_perc_area,
+                                              niter = 20)
             ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
             # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
             # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
@@ -924,6 +925,8 @@ def train_unet(root_dir,
             dc = dice_coefficient(y_pred, mask)
             
             if mask_type == "hspc":
+                med_cell_area = None
+                ninety_five_perc_area = None ## will have to recalclate as train_test = train
                 ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 

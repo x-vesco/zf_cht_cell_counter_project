@@ -6,8 +6,7 @@ import numpy as np
 from scipy.spatial.distance import cdist
 import math
 from skimage.segmentation import relabel_sequential
-
-
+from skimage.feature import peak_local_max
 
 g = []
 np_seg_label = label(np_seg)
@@ -131,14 +130,32 @@ plt.show()
 
 ### FINDING TRAINING TO PLUG IN FOR TESTUNET 
 cell_areas = []
-train_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split/train"
+peak_counts = []
+train_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch_split/train"
 train_files = os.listdir(train_dir)
 for file in train_files:
     if file.endswith("_seg.npy"):
         mask = np.load(os.path.join(train_dir, file), allow_pickle = True)
+        img = Image.open(os.path.join(train_dir, file.replace("_seg.npy", ".png"))).convert('L')
+        img_np = np.array(img)
         np_seg_props = regionprops(mask)
         for n in np_seg_props:
             cell_areas.append(n.area)
+            ## bounding box 
+            minr, minc, maxr, maxc = n.bbox
+            img_local = img_np[minr:maxr, minc:maxc]
+            mask = np.zeros_like(img_local, dtype=bool)
+            coords_shift = n.coords - np.array([minr, minc])
+            mask[tuple(coords_shift.T)] = True
+            peaks = peak_local_max(
+                img_local,
+                labels=mask.astype(np.uint8),
+            )
+            peak_count = peaks.shape[0]
+            peak_counts.append(peak_count)
+
 med_cell_area = np.median(cell_areas)
+std_area = np.std(cell_areas)
+two_sd_area = np.mean(cell_areas) + 2 * std_area
 ninety_five_perc_area = np.percentile(cell_areas, 95)
 

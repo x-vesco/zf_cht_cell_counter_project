@@ -25,8 +25,8 @@ import polars as pl
 import a03_unet_functions as unf
 import a04_utils as utils
 
-model_name = ("stdgreyconv_original_07_24_2025_wgt_cs_hspcs_patch_split_weight_ckpt.pth")
-comb_dir_name = ("wgt_cs_hspcs_patch_split")
+model_name = ("stdgreyconv_original_07_24_2025_wgt_stch_hspcs_patch_split_weight_ckpt.pth")
+comb_dir_name = ("wgt_stch_hspcs_patch_split")
 base_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images")
 model_path = os.path.join(base_dir, "output", model_name)
 root_dir = os.path.join(base_dir, comb_dir_name)

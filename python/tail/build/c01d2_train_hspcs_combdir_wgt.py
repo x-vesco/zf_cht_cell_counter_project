@@ -44,10 +44,10 @@ output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/
 stitched_10x_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch_split')
 chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split')
 
-shutil.copytree(os.path.join(stitched_10x_new, 'train'), comb_dir_new_train, dirs_exist_ok=True)
-shutil.copytree(os.path.join(stitched_10x_new, 'test'), comb_dir_new_test, dirs_exist_ok=True)
-shutil.copytree(os.path.join(chem_screen_new, 'train'), comb_dir_new_train, dirs_exist_ok=True)
-shutil.copytree(os.path.join(chem_screen_new, 'test'), comb_dir_new_test, dirs_exist_ok=True)
+# shutil.copytree(os.path.join(stitched_10x_new, 'train'), comb_dir_new_train, dirs_exist_ok=True)
+# shutil.copytree(os.path.join(stitched_10x_new, 'test'), comb_dir_new_test, dirs_exist_ok=True)
+# shutil.copytree(os.path.join(chem_screen_new, 'train'), comb_dir_new_train, dirs_exist_ok=True)
+# shutil.copytree(os.path.join(chem_screen_new, 'test'), comb_dir_new_test, dirs_exist_ok=True)
 
 tenx_model_path = unf.train_unet(root_dir = comb_dir_new,
                model_path = model_dir,
