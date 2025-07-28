@@ -139,7 +139,7 @@ def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     print(f"Average cell MAX feret diameter: {avg_max_feret} sd: {sd_max_feret}")
     print(f"Average cell MIN axis length: {avg_min_ax_len} sd: {sd_min_ax_len}")
     
-    return(float(avg_max_feret), max_feret_min_ax_ratio)
+    return float(avg_max_feret), max_feret_min_ax_ratio
     
 
   
@@ -200,7 +200,9 @@ def make_and_save_weights(dir,
                           for j in range(distance.shape[1]):
                 
                               if distance[i, j] != 0:
-                
+                                  print(f"distance[{i},{j}] = {distance[i,j]}, type = {type(distance[i,j])}")
+                                  print(f"sigma = {sigma}, type = {type(sigma)}")
+
                                   w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
                 
                               else:
@@ -569,7 +571,6 @@ def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
         if score < best_score:
             best_score = score
             best_mask = nearest.copy()
-            print(best_mask)
     ## relabelling based on start_index
     for i, pt in enumerate(coords):
         full_mask[pt[0], pt[1]] = best_mask[i] + start_index
@@ -609,17 +610,18 @@ def fps_whole_one_img(wshd_mask,
       peak_count = peaks.shape[0]
       if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1:
         start_index, n_pos_cell = fps_split(region = p, 
-                                full_mask = after_fps_mask, 
-                                med_cell_area = med_cell_area, 
-                                start_index = start_index, 
-                                niter = niter)
+                                            full_mask = after_fps_mask, 
+                                            med_cell_area = med_cell_area, 
+                                            start_index = start_index, 
+                                            niter = niter)
       else:
             for pt in p.coords: ## just relabelling to create unique labels
                 after_fps_mask[pt[0], pt[1]] = start_index
             start_index += 1
     return(after_fps_mask)        
 
-
+    
+  
 # root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
 # roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
 # compute_annot_agreement_hungarian(roi_dir = roi_dir,

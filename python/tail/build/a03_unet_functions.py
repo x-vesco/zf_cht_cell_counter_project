@@ -29,6 +29,7 @@ import pandas as pd
 from scipy import ndimage as ndi
 from skimage.segmentation import watershed, relabel_sequential
 from skimage.feature import peak_local_max
+from skimage.color import rgb2gray
 from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform_edt, label
 from skimage.measure import regionprops
 from skimage.morphology import remove_small_objects
@@ -457,6 +458,32 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
 
+def check_sigmoid(x, threshold = 0.95):
+    """
+    Applies sigmoid only if input doesn't appear already sigmoid-transformed.
+    args:
+        x (np.ndarray or torch.Tensor): Input data.
+        threshold (flt): Proportion of values in (0.01, 0.99) required to assume sigmoid was already applied.
+    """
+    if isinstance(x, torch.Tensor): # tensor
+        in_range = (x >= 0) & (x <= 1)
+        if torch.all(in_range):
+            prop_midrange = ((x > 0.01) & (x < 0.99)).float().mean()
+            if prop_midrange > threshold:
+                return x
+        return F.sigmoid(x)
+    elif isinstance(x, np.ndarray): # np array
+        in_range = (x >= 0) & (x <= 1)
+        if np.all(in_range):
+            prop_midrange = np.mean((x > 0.01) & (x < 0.99))
+            if prop_midrange > threshold:
+                return x
+        return 1 / (1 + np.exp(-x))
+    else:
+        raise TypeError("Input must be a torch.Tensor or numpy.ndarray")
+
+
+## function for instance segmenation approaches 
 def compare_instance_seg(y_pred, 
                          img, 
                          mask, 
@@ -467,7 +494,8 @@ def compare_instance_seg(y_pred,
                          train_test,
                          cellprob_thresholds,
                          med_cell_area = 10, 
-                         ninety_five_perc_area = 19):
+                         ninety_five_perc_area = 19, 
+                         save_prob_maps = False):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -488,12 +516,15 @@ def compare_instance_seg(y_pred,
     
     all_metrics = [] ## where all dictionaries will be appended to
     if not cellprob_thresholds:
-        cellprob_thresholds = 0.5
+        cellprob_thresholds = [0.5]
     
     if train_test == "train":
         cell_areas = []
         for sigmask in mask:
-            mask_np = sigmask.cpu().numpy()
+            if isinstance(sigmask, torch.Tensor):
+                mask_np = sigmask.cpu().numpy()
+            elif isinstance(sigmask, np.ndarray):
+                mask_np = sigmask
             mask_np, n_labels = label(mask_np)
             np_seg_props = regionprops(mask_np)
             for n in np_seg_props:
@@ -511,26 +542,48 @@ def compare_instance_seg(y_pred,
         
         ## img/mask/cht_binary vars must be np.arrays
         grayscale_transform = Grayscale(num_output_channels=1)
-        img_grey = grayscale_transform(ig)
-        img_np = img_grey.cpu().numpy()
-        mask_np = mk.cpu().numpy()
-        cht_binary_np = cht_bin.cpu().numpy()
+        if isinstance(ig, torch.Tensor):
+            img_grey = grayscale_transform(ig)
+            img_np = img_grey.cpu().numpy()
+        elif isinstance(ig, np.ndarray):
+            img_np = rgb2gray(ig)
+        else:
+            raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
         
+        if isinstance(mk, torch.Tensor):
+            mask_np = mk.cpu().numpy()
+        elif isinstance(mk, np.ndarray):
+            mask_np = mk
+        else:
+            raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
+        
+        if isinstance(cht_bin, torch.Tensor):
+            cht_binary_np = cht_bin.cpu().numpy()
+        elif isinstance(cht_bin, np.ndarray):
+            cht_binary_np = cht_bin
+        else:
+            raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
+            
         ## printing true/falses
         print_hspcs = False
 
-        ## converting to probabilities from logits
-        y_probs = F.sigmoid(ypd)
+        if isinstance(ypd, torch.Tensor):
+            y_probs = check_sigmoid(ypd)
+            y_probs = y_probs.detach().cpu().numpy()  ## cleaning up y_pred to be binary label
+            y_probs = y_probs.squeeze()
+        elif isinstance(ypd, np.ndarray):
+            y_probs = check_sigmoid(ypd)
+            y_probs = y_probs.squeeze()
+        else:
+            raise TypeError("y_probs map type is {type(ypd)} not np.ndarray or .Tensor")   
 
-        ## cleaning up y_pred to be binary label
-        y_probs = y_probs.detach().cpu().numpy()
-        
+        probs_path = im_pth.replace(".png","_probs.npy")
+        np.save(probs_path, y_probs)
+
         ## squeeze so no (1,1024,1024)
-        y_probs = y_probs.squeeze()
         mask_np = mask_np.squeeze()
         cht_binary_np = cht_binary_np.squeeze()
         img_np = img_np.squeeze()
-
         
         if y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
@@ -541,13 +594,15 @@ def compare_instance_seg(y_pred,
 
             ## baseline connected components 
             cc_label = label(y_bin)
-            cc_label_mask = cc_label[0]
+            cc_label_mask, n_cells = cc_label
             
             ## do not want cc_label_mask with many 1-pixel peaks
             cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
             cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
     
             ## since cropping -- need to relabel the crops
+            if not np.issubdtype(mask_np.dtype, np.integer):
+                mask_np = mask_np.astype(np.int32)
             mask_np, _, _ = relabel_sequential(mask_np)
     
             # intensity-based peaks per component
@@ -937,7 +992,8 @@ def train_unet(root_dir,
                                       train_test = "train",
                                       cellprob_thresholds = [0.5], 
                                       med_cell_area=med_cell_area, 
-                                      ninety_five_perc_area=ninety_five_perc_area)
+                                      ninety_five_perc_area=ninety_five_perc_area,
+                                      save_prob_maps = False)
                 ap_dfs.append(ap_metrics_df)
             
             if mask_type == "hspc":
@@ -1081,7 +1137,8 @@ def train_unet(root_dir,
                                           train_test = "test", 
                                           cellprob_thresholds = [0.5],
                                           med_cell_area=med_cell_area, 
-                                          ninety_five_perc_area=ninety_five_perc_area)
+                                          ninety_five_perc_area=ninety_five_perc_area, 
+                                          save_prob_maps = False)
                                 
                     ap_dfs.append(ap_metrics_df)
   
@@ -1295,7 +1352,8 @@ def test_unet(model_path,
               weighted_BCEWithLogitsLoss = False, 
               starting_model = None,
               number_non_improve = 10, 
-              implementation = "Unet"):
+              implementation = "Unet", 
+              save_prob_maps = False):
     
     """
     Function to load in datasets created by Torchvision transformations,
@@ -1310,7 +1368,7 @@ def test_unet(model_path,
     fract_cell_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
     mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
-
+    save_prob_maps (bol): save the probability maps -- esp when computing for full image
     output:
     given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
     """
@@ -1502,7 +1560,8 @@ def test_unet(model_path,
                                       train_test = "test", 
                                       cellprob_thresholds = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80],
                                       med_cell_area=8.9980950365118, 
-                                      ninety_five_perc_area=14.0)
+                                      ninety_five_perc_area=14.0, 
+                                      save_prob_maps = True)
 
                 ap_dfs.append(ap_metrics_df)
     

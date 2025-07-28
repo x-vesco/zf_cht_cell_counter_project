@@ -13,13 +13,18 @@ from skimage.transform import rotate
 from skimage.io import imread
 
 import a04_utils as utils
-
-def find_img_strides(img_width, patch_height, min_prop_overlap):
-    n_patches_dbl = (img_width - patch_height) / (patch_height * (1 - min_prop_overlap)) + 1
-    print("n_patches_dbl:", n_patches_dbl)
-
-    n_patches = int(np.ceil(n_patches_dbl))
-    print("n_patches:", n_patches)
+import a03_unet_functions as unf
+def find_img_strides(img_width,
+                    patch_height,
+                    min_prop_overlap = None,
+                    n_patches = None):
+    if min_prop_overlap is None and n_patches is None:
+        raise ValueError("Either min_prop_overlap or n_patches needs to be defined")
+    if n_patches is None:
+        n_patches_dbl = (img_width - patch_height) / (patch_height * (1 - min_prop_overlap)) + 1
+        print("n_patches_dbl:", n_patches_dbl)
+        n_patches = int(np.ceil(n_patches_dbl))
+        print("n_patches:", n_patches)
 
     real_overlap = 1 - (img_width - patch_height) / (patch_height * (n_patches - 1))
     stride = (1 - real_overlap) * patch_height
@@ -27,6 +32,7 @@ def find_img_strides(img_width, patch_height, min_prop_overlap):
 
     starts = np.arange(0, img_width - patch_height + 1, stride).astype(int)
     ends = starts + patch_height
+    print(list(zip(starts, ends)))
     
     return list(zip(starts, ends))
 
@@ -88,9 +94,10 @@ def create_crops(img,
         if np.max(patch_mask) < 1.00001:
             patch_mask = (patch_mask * 255).astype(np.uint8)
         
-        new_mask_path = os.path.join(patch_dir,f"{root_name}_p{idx}_mask.png")
-        new_image_path = os.path.join(patch_dir,f"{root_name}_p{idx}.png")
-        new_seg_npy_path = os.path.join(patch_dir,f"{root_name}_p{idx}_seg.npy")
+        patch_suffix = f"_p{idx:02d}"
+        new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
+        new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
+        new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
 
         ## saving mask, image, and seg_npy to new, specified directory
         patch_img_png = Image.fromarray(patch_img_uint8, mode="RGB")
@@ -399,7 +406,7 @@ def dir_image_proc_cht(root_dir,
                                               mask_type = "hspc", 
                                               mask_suffix = "_seg.npy", 
                                               squareroot = True)
-      avg_diam = utils.calc_average_cell_diameter(patch_dir,
+      avg_diam, ratio = utils.calc_average_cell_diameter(patch_dir,
                                                  cell_ext = "_seg.npy") 
       utils.make_and_save_weights(patch_dir,  
                                   sigma=avg_diam, 
@@ -409,8 +416,165 @@ def dir_image_proc_cht(root_dir,
                                   new_ext = "_weight.npy")
   
   ## needed if looking to have model with same patch size     
-  return(max_sqr)
+  return max_sqr, cht_final_dim
 
+
+def assemble_prob_maps(large_img_filepath,
+                         large_img_dir,
+                         patch_dir, 
+                         cht_final_dim: int):
+    '''
+    Function to retile probability maps after running through trained U-Net models
+    args:
+    large_img_filepath (str): full file name of larger image's filepath
+    large_img_dir (str): directory of large imgs
+    patch_dir (str): directory with weight maps (_seg.npy)
+    '''
+    if not os.path.isdir(large_img_dir):
+        os.path.expanduser(large_img_dir)
+    if not os.path.isdir(patch_dir):
+        os.path.expanduser(patch_dir)
+    ## stitched directory for new probs maps, and corresponding images masks
+    stitch_dir = os.path.join(large_img_dir, "stitched")
+    if not os.path.isdir(stitch_dir):
+        os.makedirs(stitch_dir, exist_ok=True)
+
+    patches = sorted(os.listdir(patch_dir))
+    large_img_rootname = large_img_filepath.replace(".png", "")
+    large_img = Image.open(os.path.join(large_img_dir, large_img_filepath))
+    large_img_np = np.array(large_img)
+
+    patch_dims = []
+    patch_paths = []
+    patch_nps = []
+    hspcs_mask_nps = []
+    cht_seg_nps = []
+    img_nps = []
+    for pth in patches:
+        if pth.startswith(large_img_rootname) and pth.endswith("_probs.npy"):
+            patch_paths.append(pth)
+            hspcs_mask_pth = pth.replace("_probs.npy", "_seg.npy")
+            cht_seg_pth = pth.replace("_probs.npy", "_mask.png")
+            img_pth = pth.replace("_probs.npy", ".png")
+            patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)
+            hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
+            cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
+            img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
+            patch_nps.append(patch_np)
+            hspcs_mask_nps.append(hspcs_mask_np)
+            cht_seg_nps.append(cht_seg_np)
+            patch_dims.append(patch_np.shape)
+            img_nps.append(img_np)
+            
+    assert all(s == patch_dims[0] for s in patch_dims), "Not all patches have the same shape"
+    pimg_height, pimg_width, img_channels = img_nps[0].shape
+
+    patch_strides = find_img_strides(img_width = cht_final_dim,
+                                    patch_height = patch_dims[0][0],
+                                    min_prop_overlap = None,
+                                    n_patches = len(patch_nps))
+    ## zero map to add all together                                
+    reconfig_probs_map = np.zeros((patch_dims[0][0], cht_final_dim))
+    reconfig_hspcs_mask_map = np.zeros((patch_dims[0][0], cht_final_dim), dtype=np.uint16)
+    reconfig_cht_seg_map = np.zeros((patch_dims[0][0], cht_final_dim))
+    reconfig_img_map = np.zeros((patch_dims[0][0], cht_final_dim, img_channels))
+    reconfig_count_map = np.zeros((patch_dims[0][0], cht_final_dim))
+
+    for stride, path, probs, hspcs, cht, img in zip(patch_strides, patch_paths, patch_nps, hspcs_mask_nps, cht_seg_nps, img_nps):
+        start_x, end_x = stride 
+        reconfig_probs_map[:, start_x:end_x] += probs.squeeze()  # just in case (1, shape)
+        reconfig_cht_seg_map[:, start_x:end_x] += cht.squeeze()  # just in case (1, shape)
+        reconfig_img_map[:, start_x:end_x, :] += img.squeeze()  # just in case (1, shape)
+        reconfig_count_map[:, start_x:end_x] += 1  # counts if region was implemented upon
+        patch_hspcs = hspcs.squeeze()
+        target_region = reconfig_hspcs_mask_map[:, start_x:end_x]
+        mask_to_paste = (patch_hspcs > 0) & (target_region == 0) ## only paste where not mapped to 
+        target_region[mask_to_paste] = patch_hspcs[mask_to_paste] 
+        reconfig_hspcs_mask_map[:, start_x:end_x] = target_region ## write back into stitched mask
+
+
+    ## averaging by number of counts at given location 
+    reconfig_count_map[reconfig_count_map == 0] = 1 ## no zero divide 
+    reconfig_probs_map /= reconfig_count_map
+    reconfig_cht_seg_map /= reconfig_count_map
+    reconfig_cht_seg_map = (reconfig_cht_seg_map > 127).astype(np.uint8) * 255 ## make sure binary 
+    reconfig_img_map /= reconfig_count_map[:, :, np.newaxis] ## need to broadcast 3d
+    
+    ## saving images
+    img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8)  # clamp and convert
+    Image.fromarray(img_uint8).save(os.path.join(stitch_dir, f"{large_img_rootname}.png"))
+    
+    # Save mask as PNG (assumes 2D or 3-channel)
+    mask_uint8 = (np.clip(reconfig_cht_seg_map, 0, 255)).astype(np.uint8)
+    Image.fromarray(mask_uint8).save(os.path.join(stitch_dir, f"{large_img_rootname}_mask.png"))
+
+    ## saving nps
+    np.save(os.path.join(stitch_dir, f"{large_img_rootname}_probs.npy"), reconfig_probs_map)
+    np.save(os.path.join(stitch_dir, f"{large_img_rootname}_seg.npy"), reconfig_hspcs_mask_map)
+    
+    print(f"{large_img_rootname}: unique cell integers {np.unique(reconfig_hspcs_mask_map)}")
+    ## y_pred, img, mask, image_path, cht_binary -- in same order as compare_instance function
+    return reconfig_probs_map, reconfig_img_map, reconfig_hspcs_mask_map, large_img_filepath, reconfig_cht_seg_map
+
+
+def assemble_probs_per_dir(image_dir: str, 
+                           patch_dir : str, 
+                           cht_final_dim: int):
+    '''
+    args:
+    image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
+    patch_dir (str): path to a directory with all crops, including _probs.npy for each image
+    
+    returns:
+    ap_metrics_df (str): metrics for full-size images at image_dir/stitched dir
+    '''
+    if not os.path.isdir(image_dir):
+        os.path.expanduser(image_dir)
+    if not os.path.isdir(patch_dir):
+        os.path.expanduser(patch_dir)
+    ## get images
+    images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not f.endswith("_mask.png")]
+    
+    all_probs = []
+    all_imgs = []
+    all_hspcs = []
+    all_img_paths = []
+    all_cht_masks = []
+    for img in images:
+        output = assemble_prob_maps(large_img_filepath = img, 
+                                       large_img_dir = image_dir,
+                                       patch_dir = patch_dir, 
+                                       cht_final_dim = cht_final_dim)
+        prob_np, img_np, hspcs_np, img_path, cht_mask_np = output
+        all_probs.append(prob_np)
+        all_imgs.append(img_np)
+        all_hspcs.append(hspcs_np)
+        all_img_paths.append(img_path)
+        all_cht_masks.append(cht_mask_np)
+             
+    ap_metrics_df, _,_ = unf.compare_instance_seg(y_pred=all_probs, 
+                                                  img=all_imgs, 
+                                                  mask=all_hspcs, 
+                                                  image_path=all_img_paths, 
+                                                  cht_binary=all_cht_masks, 
+                                                  thresholds = [0.25, 0.50, 0.75], 
+                                                  epoch=0,
+                                                  train_test = "train",
+                                                  cellprob_thresholds = [0.5], 
+                                                  med_cell_area=None, 
+                                                  ninety_five_perc_area=None,
+                                                  save_prob_maps = False)
+                                              
+    metric_output_dir = os.path.join(image_dir, "stitched")
+    os.makedirs(metric_output_dir, exist_ok=True)
+    metric_output_csv = os.path.join(
+        metric_output_dir, 
+        f"{os.path.basename(image_dir)}_stitched_ap_metrics.csv"
+    )    
+    print("Saving to:", metric_output_csv)
+    print("Metric DataFrame shape:", ap_metrics_df.shape)
+    ap_metrics_df.to_csv(metric_output_csv, index=False)                                                
+                           
 # # add this import so we can explicitly display figures
 # from IPython.display import display
 
