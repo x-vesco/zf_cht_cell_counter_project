@@ -536,13 +536,13 @@ def compare_instance_seg(y_pred,
         ninety_five_perc_area = ninety_five_perc_area
               
     for ypd, ig, mk, im_pth, cht_bin in zip(y_pred, img, mask, image_path, cht_binary):
-    
+        
         ## img/mask vars must be np.arrays
         img_name = os.path.basename(im_pth)
         
         ## img/mask/cht_binary vars must be np.arrays
-        grayscale_transform = Grayscale(num_output_channels=1)
         if isinstance(ig, torch.Tensor):
+            grayscale_transform = Grayscale(num_output_channels=1)
             img_grey = grayscale_transform(ig)
             img_np = img_grey.cpu().numpy()
         elif isinstance(ig, np.ndarray):
@@ -563,39 +563,38 @@ def compare_instance_seg(y_pred,
             cht_binary_np = cht_bin
         else:
             raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
-            
-        ## printing true/falses
-        print_hspcs = False
+        
+        if cht_binary_np.max() > 1:
+            cht_binary_np = (cht_binary_np > 127).astype(np.uint8)
 
         if isinstance(ypd, torch.Tensor):
             y_probs = check_sigmoid(ypd)
             y_probs = y_probs.detach().cpu().numpy()  ## cleaning up y_pred to be binary label
             y_probs = y_probs.squeeze()
         elif isinstance(ypd, np.ndarray):
-            y_probs = check_sigmoid(ypd)
-            y_probs = y_probs.squeeze()
+            y_probs = ypd.squeeze()
         else:
             raise TypeError("y_probs map type is {type(ypd)} not np.ndarray or .Tensor")   
-
-        probs_path = im_pth.replace(".png","_probs.npy")
-        np.save(probs_path, y_probs)
+        
+        if save_prob_maps:
+            probs_path = im_pth.replace(".png","_probs.npy")
+            np.save(probs_path, y_probs)
 
         ## squeeze so no (1,1024,1024)
         mask_np = mask_np.squeeze()
         cht_binary_np = cht_binary_np.squeeze()
         img_np = img_np.squeeze()
-        
+
         if y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         ## make sure only predicted cells are in cht  
         for cell_prob in cellprob_thresholds:
-          
-            y_bin = ((y_probs >= cell_prob) & (cht_binary_np > 0)).astype(np.uint8)
+            yb = (y_probs >= cell_prob).astype(np.uint8)
+            yb = yb * cht_binary_np.astype(np.uint8)
 
             ## baseline connected components 
-            cc_label = label(y_bin)
+            cc_label = label(yb)
             cc_label_mask, n_cells = cc_label
-            
             ## do not want cc_label_mask with many 1-pixel peaks
             cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
             cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
@@ -619,25 +618,25 @@ def compare_instance_seg(y_pred,
             markers = ndi.label(local_max)[0]
             
             # apply watershed (only inside mask)
-            watershed_mask = watershed(-img_np, markers=markers, mask=y_bin)
+            watershed_mask = watershed(-img_np, markers=markers, mask=yb)
             watershed_mask, _, _ = relabel_sequential(watershed_mask)
-          
-          
+
             ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
             watershed_min = remove_small_objects(watershed_mask, min_size=4)
-            watershed_min = watershed_min.astype(np.int32) * ((y_bin > 0).astype(np.int32))
+            watershed_min = watershed_min.astype(np.int32) * ((yb > 0).astype(np.int32))
             watershed_min, _, _ = relabel_sequential(watershed_min)
-    
-            fps_mask = utils.fps_whole_one_img(watershed_min, 
+
+            fps_mask = utils.fps_whole_one_img(wshd_mask = watershed_min, 
                                               img_np = img_np,
                                               med_cell_area = med_cell_area, 
                                               ninety_five_perc_area= ninety_five_perc_area,
                                               niter = 20)
+                                              
             ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
             # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
             # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
             # max_size_fraction=0.1, device=torch.device("cpu"))
-          
+            
             ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
             inst_masks =  {
             "connected_comp": cc_label_mask_seq,
@@ -1350,10 +1349,9 @@ def test_unet(model_path,
               needs_interpol = False,
               mask_type = "tail",
               weighted_BCEWithLogitsLoss = False, 
-              starting_model = None,
-              number_non_improve = 10, 
               implementation = "Unet", 
-              save_prob_maps = False):
+              save_prob_maps = False, 
+              cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]):
     
     """
     Function to load in datasets created by Torchvision transformations,
@@ -1558,7 +1556,7 @@ def test_unet(model_path,
                                       thresholds = [0.25, 0.50, 0.75], 
                                       epoch=0,
                                       train_test = "test", 
-                                      cellprob_thresholds = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80],
+                                      cellprob_thresholds = cellprob_thresholds,
                                       med_cell_area=8.9980950365118, 
                                       ninety_five_perc_area=14.0, 
                                       save_prob_maps = True)

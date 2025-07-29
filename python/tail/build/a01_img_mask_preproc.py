@@ -64,7 +64,10 @@ def gen_all_labelme(root_dir):
                 pass
               
 ###---------------------------TRAIN AND TEST PARTITION-----------------------###
-def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
+def png_train_test_part(root_dir,
+                        new_dir, 
+                        perc_test = 0.2, 
+                        perc_val = None):
   """
   Creates a train and test directory with PNG images for custom dataset, with only
   those with seg_npy files added to test directory
@@ -100,7 +103,8 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
           print("Cannot check image dimensions as not .png or .tif")
       image_dim_check = Image.open(fp_check)
       check_w, check_h = image_dim_check.size
-      if check_h <= 2048 and check_w <= 2048:
+      print(f"THE DIMENSIONS {check_w}, {check_h}")
+      if check_h <= 3076 and check_w <= 3076:
           checked_root_names.append(root_name)
 
   for checked_name in checked_root_names:
@@ -119,30 +123,50 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
 
   ## target legnths 
   total_count = len(checked_root_names)
-  test_target = round(perc_test * total_count)  # 20% of total data
-  
-  if len_hspcs_annot <= test_target:
-    test_roots_hspcs = hspc_annot_names
-    test_roots_no_hspcs = random.sample(hspc_no_annot_names, k = round(test_target-len(test_roots_hspcs)))
-    test_roots_all = test_roots_hspcs + test_roots_no_hspcs
+  test_target = round(perc_test * total_count)  # X % of total data
+
+  if perc_val is not None:
+      val_target = round(perc_val * total_count) # X % of total data
   else:
-    test_roots_hspcs = random.sample(hspc_annot_names, k = test_target)
-    test_roots_all = test_roots_hspcs
+      val_target = 0
+    
+  if len(hspc_annot_names) >= test_target:
+      test_roots_hspcs = random.sample(hspc_annot_names, test_target)
+      hspc_annot_left = list(set(hspc_annot_names) - set(test_roots_hspcs))
+      test_roots_all = test_roots_hspcs
+      hspc_no_annot_left = hspc_no_annot_names
+  else:
+      test_roots_hspcs = hspc_annot_names
+      hspc_annot_left = []
+      remaining = test_target - len(test_roots_hspcs)
+      test_roots_no_hspcs = random.sample(hspc_no_annot_names, remaining)
+      hspc_no_annot_left = list(set(hspc_no_annot_names) - set(test_roots_no_hspcs))
+      test_roots_all = test_roots_hspcs + test_roots_no_hspcs
+  
+  ## validation test from "leftovers"
+  val_pool = list(set(hspc_annot_left + hspc_no_annot_left))
+  random.shuffle(val_pool)
+  val_roots_all = random.sample(val_pool, min(val_target, len(val_pool)))
     
   ## if not test sample, will be used as training image
-  train_roots_all = list(set(checked_root_names) - set(test_roots_all))
+  train_roots_all = list(set(checked_root_names) - set(test_roots_all) - set(val_roots_all)) 
   
-  print(f"There are {len(test_roots_all)} test images with {len(test_roots_hspcs)} HSPC annotations")
+  print(f"Test set: {len(test_roots_all)} with {len(test_roots_hspcs)} HSPC annotations")
+  print(f"Validation set: {len(val_roots_all)}")
+  print(f"Train set: {len(train_roots_all)}")
   
   ## creating train and test directories
   train_dir = os.path.join(new_dir,"train")
   test_dir = os.path.join(new_dir,"test")
+  val_dir = os.path.join(new_dir, "validation")
   ## create directory if doesn't exist 
   if not os.path.exists(train_dir):
       os.makedirs(train_dir)
   if not os.path.exists(test_dir):
       os.makedirs(test_dir)
-    
+  if not os.path.exists(val_dir) and perc_val is not None:
+      os.makedirs(val_dir)
+  
   def convert_png_file_path_change(roots, root_dir, new_dir):
       
       ## expand path 
@@ -182,4 +206,7 @@ def png_train_test_part(root_dir, new_dir, perc_test = 0.2):
   ## creating train and test subdirectories with png images + masks 
   convert_png_file_path_change(train_roots_all, root_dir, train_dir)
   convert_png_file_path_change(test_roots_all, root_dir, test_dir)
+  if perc_val is not None:
+      convert_png_file_path_change(val_roots_all, root_dir, val_dir)
+
   

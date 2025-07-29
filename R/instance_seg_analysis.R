@@ -102,7 +102,7 @@ create_metrics_plot <- function(df,
   distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test")
 
   if ("cellprob_threshold" %in% colnames(df)) {
-    if (unique(df$cellprob_threshold) > 1) {
+    if ( length(unique(df$cellprob_threshold)) > 1 ) {
     distinct_terms <- c(distinct_terms, "cellprob_threshold")
     }
   }
@@ -134,20 +134,56 @@ create_metrics_plot <- function(df,
   df_long_05 <- df_long |> filter(threshold == 0.5)
   if ("cellprob_threshold" %in% colnames(df_long)) {
     xvar = "cellprob_threshold"
+    xname = "Cell Probability Threshold"
   }
   else {
     xvar = "epoch"
+    xname = "Epoch"
   }
+  df_long_05 <- df_long_05 |>
+    mutate(facet_row = case_when(
+      metric %in% c("ap", "recall", "f1") ~ "Score",
+      metric %in% c("tp", "fp", "fn") ~ "Count"
+    ))
 
-  ofive_sum_stats_plot <- ggplot(df_long_05, aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
+  library(patchwork)
+  library(cowplot)
+  p_score <- ggplot(df_long_05 |> filter(facet_row == "Score"),
+                    aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
+                    geom_line(show.legend = FALSE) +
+                    facet_wrap(~factor(metric, c("ap", "recall", "f1")), labeller = as_labeller(metric_hash), scales = "fixed") +
+                    theme_cowplot() +
+                    background_grid() +
+                    theme(legend.position = "none",
+                          axis.title.x = element_blank()) +
+                    labs(y = "Average across Files") +
+                    scale_color_manual(
+                      values = c("connected_comp" = "#1b9e77",
+                                 "watershed_no_rmv" = "#7570b3",
+                                 "watershed_min_4" = "chocolate4",
+                                 "fps" = "#201B7D",
+                                 "r2unet" = "#004949",
+                                 "small_Unet" = "violet",
+                                 "att_unet" = "lightblue2"),
+                      labels = c("connected_comp" = "Connected\nComponents",
+                                 "watershed_no_rmv" = "Watershed",
+                                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
+                                 "fps" = "Farthest Point\nSampling + Watershed",
+                                 "small_Unet" = "small UNet",
+                                 "att_unet" = "Attention UNet",
+                                 "r2unet"= "R2UNet"))
+
+  p_count <- ggplot(df_long_05 |> filter(facet_row == "Count"),
+                    aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
     geom_line() +
-    facet_wrap(~factor(metric, c("ap", "recall", "f1", "tp", "fp", "fn")), labeller = as_labeller(metric_hash), scales = "free_y") +
-    theme_minimal() +
-    labs(title = "Metrics: HSPCs Instance Segmentation (I.U.O >= 0.5)",
-         subtitle = subtitle,
-         x = "Epoch",
+    facet_wrap(~factor(metric, c("tp", "fp", "fn")),
+               labeller = as_labeller(metric_hash), scales = "fixed") +
+    theme_cowplot() +
+    background_grid() +
+    labs(x = xname,
          y = "Average across Files",
-         linetype = "Train/Test Split") +
+         linetype = "Train/Test Split",
+         color = "Instance Type") +
     scale_color_manual(
       values = c("connected_comp" = "#1b9e77",
                  "watershed_no_rmv" = "#7570b3",
@@ -162,10 +198,18 @@ create_metrics_plot <- function(df,
                  "fps" = "Farthest Point\nSampling + Watershed",
                  "small_Unet" = "small UNet",
                  "att_unet" = "Attention UNet",
-                 "r2unet"= "R2UNet")
-    )
+                 "r2unet"= "R2UNet"))
 
-  return(ofive_sum_stats_plot)
+  final_plot <- (p_score / p_count) +
+    plot_layout(guides = "collect") +
+    plot_annotation(
+      title = "Metrics: HSPCs Instance Segmentation (I.U.O >= 0.5)",
+      subtitle = subtitle
+    ) &
+    theme(legend.position = "right")
+
+
+  return(final_plot)
 }
 
 create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBTITLE HERE")  {
@@ -324,3 +368,6 @@ fps_wgt_comb_ap_metrics_cs <- wgt_comb_dir_full_fps |>
   filter(!str_detect(file, "^runx_mcherry"))
 fps_wgt_comb_ap_10x_stitch_plot <- create_metrics_plot(df = fps_wgt_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly 10x Stitch Tiles")
 fps_wgt_comb_ap_chemscreen_plot <- create_metrics_plot(df = fps_wgt_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly Chem Screen Tiles")
+
+full_img_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/full_img_cs_rot_crop/stitched/full_img_cs_rot_crop_stitched_ap_metrics.csv")
+full_img_fps_ap_plot <- create_metrics_plot(df = full_img_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Full Chem Screen Images")

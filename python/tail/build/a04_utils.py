@@ -200,11 +200,7 @@ def make_and_save_weights(dir,
                           for j in range(distance.shape[1]):
                 
                               if distance[i, j] != 0:
-                                  print(f"distance[{i},{j}] = {distance[i,j]}, type = {type(distance[i,j])}")
-                                  print(f"sigma = {sigma}, type = {type(sigma)}")
-
                                   w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
-                
                               else:
                 
                                   w[i, j] = 1
@@ -554,7 +550,6 @@ def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
     best_mask = None
     best_score = np.inf
     n_pos_cell = max(1, floor(region.area / med_cell_area))
-    hist = []
     coords = region.coords
     for itr in range(niter+1):
         fps = [coords[np.random.choice(len(coords))]]
@@ -598,26 +593,27 @@ def fps_whole_one_img(wshd_mask,
     props_wshd = regionprops(wshd_mask)
     after_fps_mask = np.zeros(wshd_mask_binary.shape, dtype=int)
     for p in props_wshd:
-      minr, minc, maxr, maxc = p.bbox
-      img_local = img_np[minr:maxr, minc:maxc]
-      mask = np.zeros_like(img_local, dtype=bool)
-      coords_shift = p.coords - np.array([minr, minc])
-      mask[tuple(coords_shift.T)] = True
-      peaks = peak_local_max(
-          img_local,
-          labels=mask.astype(np.uint8),
-      )
-      peak_count = peaks.shape[0]
-      if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1:
-        start_index, n_pos_cell = fps_split(region = p, 
-                                            full_mask = after_fps_mask, 
-                                            med_cell_area = med_cell_area, 
-                                            start_index = start_index, 
-                                            niter = niter)
-      else:
-            for pt in p.coords: ## just relabelling to create unique labels
-                after_fps_mask[pt[0], pt[1]] = start_index
-            start_index += 1
+        minr, minc, maxr, maxc = p.bbox
+        img_local = img_np[minr:maxr, minc:maxc]
+        mask = np.zeros_like(img_local, dtype=bool)
+        coords_shift = p.coords - np.array([minr, minc])
+        mask[tuple(coords_shift.T)] = True
+        peaks = peak_local_max(
+            img_local,
+            labels=mask.astype(np.uint8),
+        )
+        peak_count = peaks.shape[0]
+
+        if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1:
+          start_index, n_pos_cell = fps_split(region = p, 
+                                              full_mask = after_fps_mask, 
+                                              med_cell_area = med_cell_area, 
+                                              start_index = start_index, 
+                                              niter = niter)
+        else:
+              for pt in p.coords: ## just relabelling to create unique labels
+                  after_fps_mask[pt[0], pt[1]] = start_index
+              start_index += 1
     return(after_fps_mask)        
 
     
