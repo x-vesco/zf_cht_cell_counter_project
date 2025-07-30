@@ -604,17 +604,17 @@ def fps_whole_one_img(wshd_mask,
         )
         peak_count = peaks.shape[0]
 
-        if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1:
-          start_index, n_pos_cell = fps_split(region = p, 
-                                              full_mask = after_fps_mask, 
-                                              med_cell_area = med_cell_area, 
-                                              start_index = start_index, 
-                                              niter = niter)
+        if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1 and p.area < (10*med_cell_area): ## added in last arguement bc computationally expensive
+            start_index, n_pos_cell = fps_split(region = p, 
+                                                full_mask = after_fps_mask, 
+                                                med_cell_area = med_cell_area, 
+                                                start_index = start_index, 
+                                                niter = niter)
         else:
-              for pt in p.coords: ## just relabelling to create unique labels
-                  after_fps_mask[pt[0], pt[1]] = start_index
-              start_index += 1
-    return(after_fps_mask)        
+            for pt in p.coords: ## just relabelling to create unique labels
+                after_fps_mask[pt[0], pt[1]] = start_index
+            start_index += 1
+    return after_fps_mask        
 
     
   

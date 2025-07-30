@@ -660,14 +660,16 @@ def compare_instance_seg(y_pred,
                         "fn": fn
                         }
                     all_metrics.append(metric_dict)
+                    
                             
-        metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
-        if len(cellprob_thresholds) > 1:
-            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
-        else:
-            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
-        print("\n=== Average Metrics by Method and Threshold ===")
-        print(mean_by_method_thresh) ## check if human-readable
+    metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
+    if len(cellprob_thresholds) > 1:
+        mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+    else:
+        mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
+    print("\n=== Average Metrics by Method and Threshold ===")
+    print(mean_by_method_thresh) ## check if human-readable
+    
     return metrics_df, med_cell_area, ninety_five_perc_area
 
 
@@ -1351,8 +1353,8 @@ def test_unet(model_path,
               weighted_BCEWithLogitsLoss = False, 
               implementation = "Unet", 
               save_prob_maps = False, 
-              cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]):
-    
+              cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
+              validation = False):
     """
     Function to load in datasets created by Torchvision transformations,
     And test already trained UNET model and print out metrics
@@ -1437,11 +1439,16 @@ def test_unet(model_path,
     spec_output_csv = os.path.join(output_path,csv_save_name)
     metric_output_csv = os.path.join(output_path,metric_save_name)
     
+    if validation:
+        dataset_type = "validation"
+    else:    
+        dataset_type = "test"
+    
     # Create the test dataset / loader
     test_dataset = TailDataset(
         root_path=root_dir,
         aug_type=aug_type,
-        dataset_type="test",  
+        dataset_type=dataset_type,  
         mask_type = mask_type, # specifically for test data
         train_transform=False  # no augmentations for test
     )
@@ -1648,5 +1655,4 @@ def test_unet(model_path,
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(metric_output_csv, index=False)
-
 

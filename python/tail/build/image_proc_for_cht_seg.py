@@ -134,7 +134,6 @@ def dir_image_proc_cht(root_dir,
   if not os.path.exists(patch_dir):
       patch_dir = os.path.expanduser(patch_dir)
 
-
   ## create directory if does not exist
   if not os.path.exists(cht_train_dir):
       os.makedirs(cht_train_dir)
@@ -217,17 +216,13 @@ def dir_image_proc_cht(root_dir,
           print(f"rot angle:{rot_angle}")
             
           ## rotate   
-          img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
-          mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
-          cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
-          print("Before rotation:", np.unique(mask_image))
-          print("After rotation:", np.unique(mask_image_rot))
-          print("Before rotation:", np.unique(cell_seg))
-          print("After rotation:", np.unique(cell_seg_rot))
-          
-          ## getting height and width for new image
-          height_img, width_img, chan_img = img_np_rot.shape
-    
+          img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=True)
+          mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(mask_image.dtype)
+          cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(cell_seg.dtype)
+          ## make srure still have same integers as before for labelling
+          assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
+          assert np.array_equal(np.sort(np.unique(cell_seg)), np.sort(np.unique(cell_seg_rot))), f"{img_path}\nCell Int Values are not equal\nBefore rotation: {np.unique(cell_seg)}\nAfter rotation: {np.unique(cell_seg_rot)}"
+
           # label connected components in the binary image
           labels_rot = label(mask_image_rot)
           
@@ -350,7 +345,7 @@ def dir_image_proc_cht(root_dir,
       shape_crop_pad_mask = crop_and_pad_mask.shape
       shape_crop_pad_img = crop_and_pad_img.shape
       shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
-      print(f"image has dimensions {shape_crop_pad_img} \n mask has dimensions {shape_crop_pad_mask} \n seg_npy has dimensions {shape_crop_and_pad_cell_seg} ")
+      print(f"image img_path\n :dimensions {shape_crop_pad_img} \n mask has dimensions {shape_crop_pad_mask} \n seg_npy has dimensions {shape_crop_and_pad_cell_seg} ")
       crop_and_pad_img_uint8 = (crop_and_pad_img * 255).astype(np.uint8)
       if np.max(crop_and_pad_mask) < 1.00001:
           crop_and_pad_mask = (crop_and_pad_mask * 255).astype(np.uint8)
@@ -401,7 +396,7 @@ def dir_image_proc_cht(root_dir,
                                               mask_type = "hspc", 
                                               mask_suffix = "_seg.npy", 
                                               squareroot = True)
-      avg_diam = utils.calc_average_cell_diameter(patch_dir,
+      avg_diam, ratio = utils.calc_average_cell_diameter(patch_dir,
                                                  cell_ext = "_seg.npy") 
       utils.make_and_save_weights(patch_dir,  
                                   sigma=avg_diam, 
@@ -411,12 +406,14 @@ def dir_image_proc_cht(root_dir,
                                   new_ext = "_weight.npy")
   
   ## needed if looking to have model with same patch size     
-  return max_sqr, cht_final_dim
+  return patch_height, cht_final_dim
 
-def assemble_prob_maps(large_img_filepath: str, 
-                                       large_img_dir: str,
-                                       patch_dir:str,, 
-                                       cht_final_dim = None)
+def assemble_prob_maps(large_img_filepath, 
+                       large_img_dir, 
+                       patch_dir = None, 
+                       cht_final_dim = None):
+                         
+    stitch_dir = os.path.join(large_img_dir, "stitched")
                                        
     patches = sorted(os.listdir(patch_dir))
     large_img_rootname = large_img_filepath.replace(".png", "")
@@ -511,6 +508,10 @@ def assemble_probs_per_dir(image_dir: str,
         os.path.expanduser(image_dir)
     if not os.path.isdir(patch_dir):
         os.path.expanduser(patch_dir)
+
+    metric_output_dir = os.path.join(image_dir, "stitched")
+    os.makedirs(metric_output_dir, exist_ok=True)
+    
     ## get images
     images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not f.endswith("_mask.png")]
     
@@ -545,8 +546,6 @@ def assemble_probs_per_dir(image_dir: str,
                                                   save_prob_maps = False)
     
                                               
-    metric_output_dir = os.path.join(image_dir, "stitched")
-    os.makedirs(metric_output_dir, exist_ok=True)
     metric_output_csv = os.path.join(
         metric_output_dir, 
         f"{os.path.basename(image_dir)}_stitched_ap_metrics.csv"

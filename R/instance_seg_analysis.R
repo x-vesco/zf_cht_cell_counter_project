@@ -31,7 +31,7 @@ three_dfs <- map(instance_types, function(x) {
            arecall = tp/(tp+fn)) |>
     mutate(af1 = (2*ap*arecall)/(ap+arecall))
   return(final_df)
-  })
+})
 
 
 ## "long" file that is easier to analyze for just i.o.u = 0.5
@@ -39,7 +39,7 @@ inst_met <- do.call(rbind, three_dfs)
 inst_long_met <- inst_met |>
   pivot_longer(cols = c(ap, arecall, af1, tp, fp, fn), names_to = "metric", values_to = "value") |>
   group_by(metric, inst_type, threshold) |>
-  mutate(avg_per_metric_thresh = round(base::mean(value, na.rm=TRUE),2)) |>
+  mutate(avg_per_metric_thresh = round(base::mean(value, na.rm=TRUE),3)) |>
   ungroup()
 
 labels_averages <- inst_long_met |>
@@ -103,7 +103,7 @@ create_metrics_plot <- function(df,
 
   if ("cellprob_threshold" %in% colnames(df)) {
     if ( length(unique(df$cellprob_threshold)) > 1 ) {
-    distinct_terms <- c(distinct_terms, "cellprob_threshold")
+      distinct_terms <- c(distinct_terms, "cellprob_threshold")
     }
   }
 
@@ -150,28 +150,28 @@ create_metrics_plot <- function(df,
   library(cowplot)
   p_score <- ggplot(df_long_05 |> filter(facet_row == "Score"),
                     aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
-                    geom_line(show.legend = FALSE) +
-                    facet_wrap(~factor(metric, c("ap", "recall", "f1")), labeller = as_labeller(metric_hash), scales = "fixed") +
-                    theme_cowplot() +
-                    background_grid() +
-                    theme(legend.position = "none",
-                          axis.title.x = element_blank()) +
-                    labs(y = "Average across Files") +
-                    scale_color_manual(
-                      values = c("connected_comp" = "#1b9e77",
-                                 "watershed_no_rmv" = "#7570b3",
-                                 "watershed_min_4" = "chocolate4",
-                                 "fps" = "#201B7D",
-                                 "r2unet" = "#004949",
-                                 "small_Unet" = "violet",
-                                 "att_unet" = "lightblue2"),
-                      labels = c("connected_comp" = "Connected\nComponents",
-                                 "watershed_no_rmv" = "Watershed",
-                                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
-                                 "fps" = "Farthest Point\nSampling + Watershed",
-                                 "small_Unet" = "small UNet",
-                                 "att_unet" = "Attention UNet",
-                                 "r2unet"= "R2UNet"))
+    geom_line(show.legend = FALSE) +
+    facet_wrap(~factor(metric, c("ap", "recall", "f1")), labeller = as_labeller(metric_hash), scales = "fixed") +
+    theme_cowplot() +
+    background_grid() +
+    theme(legend.position = "none",
+          axis.title.x = element_blank()) +
+    labs(y = "Average across Files") +
+    scale_color_manual(
+      values = c("connected_comp" = "#1b9e77",
+                 "watershed_no_rmv" = "#7570b3",
+                 "watershed_min_4" = "chocolate4",
+                 "fps" = "#201B7D",
+                 "r2unet" = "#004949",
+                 "small_Unet" = "violet",
+                 "att_unet" = "lightblue2"),
+      labels = c("connected_comp" = "Connected\nComponents",
+                 "watershed_no_rmv" = "Watershed",
+                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
+                 "fps" = "Farthest Point\nSampling + Watershed",
+                 "small_Unet" = "small UNet",
+                 "att_unet" = "Attention UNet",
+                 "r2unet"= "R2UNet"))
 
   p_count <- ggplot(df_long_05 |> filter(facet_row == "Count"),
                     aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
@@ -321,7 +321,7 @@ alt_implent_metrics <- rbind(att_comb_metrics, small_unet_metrics, r2unet_metric
 alt_implent_losses <- rbind(att_comb_losses, small_unet_losses, r2unet_losses)
 alt_implent_ap_plot <- create_metrics_plot(df = alt_implent_metrics, metric_hash = metric_hash, subtitle = "Comparing Networks: Combined Directory Training")
 
-## WEIGHT MAP UNET TRAINED SEQUENTIALLY
+  ## WEIGHT MAP UNET TRAINED SEQUENTIALLY
 wgt_seq_10x_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_16_2025_wgt_stch_hspcs_patch_split_weight_ap_metrics.csv")
 wgt_seq_10x_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_16_2025_wgt_stch_hspcs_patch_split_weight_met.csv")
 wgt_seq_10x_ap_plot <- create_metrics_plot(df = wgt_seq_10x_ap_metrics, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 1: 10X Stitch Images")
@@ -332,7 +332,7 @@ wgt_seq_chem_screen_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_pro
 wgt_seq_chem_screen_ap_plot <- create_metrics_plot(df = wgt_seq_chem_screen_ap_metrics, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
 wgt_seq_chem_screen_loss_dc_plot <- create_loss_plot(df = wgt_seq_chem_screen_losses, metric_hash = metric_hash, subtitle = "W/ Weight Map 10X Stitch --> Chem Screen HSPCs Segmentation Training\nLoop 2: Chem Screen Images")
 
-## WEIGHTED COMBINED REGULAR UNET
+  ## WEIGHTED COMBINED REGULAR UNET
 wgt_comb_ap_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_17_2025_wgt_chem_stitched_10x_comb_weight_ap_metrics.csv")
 wgt_comb_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_17_2025_wgt_chem_stitched_10x_comb_weight_met.csv")
 
@@ -340,7 +340,7 @@ wgt_comb_ap_plot <- create_metrics_plot(df = wgt_comb_ap_metrics, metric_hash = 
 wgt_comb_loss_dc_plot <- create_loss_plot(df = wgt_comb_losses, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOverlapping (25%) CHT-Cropped Tiles (~128x128 pix)")
 
 
-## want to see if any particular imgtype was "training" better
+  ## want to see if any particular imgtype was "training" better
 wgt_comb_ap_metrics_10x_stitch <- comb_ap_metrics |>
   filter(str_detect(file, "^runx_mcherry"))
 wgt_comb_ap_metrics_cs <- comb_ap_metrics |>
@@ -369,5 +369,7 @@ fps_wgt_comb_ap_metrics_cs <- wgt_comb_dir_full_fps |>
 fps_wgt_comb_ap_10x_stitch_plot <- create_metrics_plot(df = fps_wgt_comb_ap_metrics_10x_stitch, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly 10x Stitch Tiles")
 fps_wgt_comb_ap_chemscreen_plot <- create_metrics_plot(df = fps_wgt_comb_ap_metrics_cs, metric_hash = metric_hash, subtitle = "With Weight Maps: Combined Chem Screen and 10X Stitched\nOnly Chem Screen Tiles")
 
-full_img_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/full_img_cs_rot_crop/stitched/full_img_cs_rot_crop_stitched_ap_metrics.csv")
-full_img_fps_ap_plot <- create_metrics_plot(df = full_img_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Full Chem Screen Images")
+full_img_fps_metrics <- read_csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/full_img_rot_crop/validation/stitched/validation_stitched_ap_metrics.csv")
+full_img_fps_ap_plot <- create_metrics_plot(df = full_img_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Validation Full Chem Screen Images")
+full_img_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
+full_img_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")

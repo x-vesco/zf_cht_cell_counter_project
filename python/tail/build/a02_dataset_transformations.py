@@ -387,7 +387,8 @@ class TailDataset(Dataset):
             image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
         elif self.dataset_type == "test":
             image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
-
+        elif self.dataset_type == "validation":
+            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
         return image, mask, img_path, padding_values, hw_og_dim, cht_binary, wgt_patch
 
 
