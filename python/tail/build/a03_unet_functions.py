@@ -4,6 +4,7 @@ import random
 import shutil
 import zipfile
 from math import atan2, cos, sin, sqrt, pi, log
+from statistics import stdev
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
@@ -37,6 +38,7 @@ from cellpose import io, metrics, dynamics
 
 ## loading in TailDataset
 from a02_dataset_transformations import TailDataset
+from a02_dataset_transformations import InferenceDataset
 import a04_utils as utils
 
 ## ALL THESE FUNCTIONS ARE FROM https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
@@ -495,7 +497,8 @@ def compare_instance_seg(y_pred,
                          cellprob_thresholds,
                          med_cell_area = 10, 
                          ninety_five_perc_area = 19, 
-                         save_prob_maps = False):
+                         save_prob_maps = False,
+                         save_fps_img = False):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -515,31 +518,44 @@ def compare_instance_seg(y_pred,
     '''
     
     all_metrics = [] ## where all dictionaries will be appended to
-    if not cellprob_thresholds:
+    if not cellprob_thresholds or mask is None:
         cellprob_thresholds = [0.5]
-    
-    if train_test == "train":
-        cell_areas = []
-        for sigmask in mask:
-            if isinstance(sigmask, torch.Tensor):
-                mask_np = sigmask.cpu().numpy()
-            elif isinstance(sigmask, np.ndarray):
-                mask_np = sigmask
-            mask_np, n_labels = label(mask_np)
-            np_seg_props = regionprops(mask_np)
-            for n in np_seg_props:
-                  cell_areas.append(n.area)
-        med_cell_area = np.median(cell_areas)
-        ninety_five_perc_area = np.percentile(cell_areas, 95)
-    else:
-        med_cell_area = med_cell_area
-        ninety_five_perc_area = ninety_five_perc_area
-              
-    for ypd, ig, mk, im_pth, cht_bin in zip(y_pred, img, mask, image_path, cht_binary):
         
+    if mask is not None:
+        if train_test == "train":
+            cell_areas = []
+            for sigmask in mask:
+                if isinstance(sigmask, torch.Tensor):
+                    mask_np = sigmask.cpu().numpy()
+                elif isinstance(sigmask, np.ndarray):
+                    mask_np = sigmask
+                mask_np, n_labels = label(mask_np)
+                np_seg_props = regionprops(mask_np)
+                for n in np_seg_props:
+                      cell_areas.append(n.area)
+            med_cell_area = np.median(cell_areas)
+            ninety_five_perc_area = np.percentile(cell_areas, 95)
+        else:
+            med_cell_area = med_cell_area
+            ninety_five_perc_area = ninety_five_perc_area
+            
+    # iteration
+    if mask is not None and cht_binary is not None:
+        iterator = zip(y_pred, img, mask, image_path, cht_binary)
+    else:
+        iterator = zip(y_pred, img, image_path)
+    
+    # iterate
+    for items in iterator:
+        if mask is not None and cht_binary is not None:
+            ypd, ig, mk, im_pth, cht_bin = items
+        else:
+            ypd, ig, im_pth = items
+            mk = None
+            cht_bin = None          
         ## img/mask vars must be np.arrays
         img_name = os.path.basename(im_pth)
-        
+            
         ## img/mask/cht_binary vars must be np.arrays
         if isinstance(ig, torch.Tensor):
             grayscale_transform = Grayscale(num_output_channels=1)
@@ -550,22 +566,32 @@ def compare_instance_seg(y_pred,
         else:
             raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
         
-        if isinstance(mk, torch.Tensor):
-            mask_np = mk.cpu().numpy()
-        elif isinstance(mk, np.ndarray):
-            mask_np = mk
-        else:
-            raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
+        if mk:
+            if isinstance(mk, torch.Tensor):
+                mask_np = mk.cpu().numpy()
+                mask_np = mask_np.squeeze()
+            elif isinstance(mk, np.ndarray):
+                mask_np = mk
+                mask_np = mask_np.squeeze()
+            else:
+                raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
+                  ## since cropping -- need to relabel the crops
+            if not np.issubdtype(mask_np.dtype, np.integer):
+                mask_np = mask_np.astype(np.int32)
+            mask_np, _, _ = relabel_sequential(mask_np)
+  
         
-        if isinstance(cht_bin, torch.Tensor):
-            cht_binary_np = cht_bin.cpu().numpy()
-        elif isinstance(cht_bin, np.ndarray):
-            cht_binary_np = cht_bin
-        else:
-            raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
-        
-        if cht_binary_np.max() > 1:
-            cht_binary_np = (cht_binary_np > 127).astype(np.uint8)
+        if cht_bin:
+            if isinstance(cht_bin, torch.Tensor):
+                cht_binary_np = cht_bin.cpu().numpy()
+            elif isinstance(cht_bin, np.ndarray):
+                cht_binary_np = cht_bin
+            else:
+                raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
+            
+            if cht_binary_np.max() > 1:
+                cht_binary_np = (cht_binary_np > 127).astype(np.uint8)
+                cht_binary_np = cht_binary_np.squeeze()
 
         if isinstance(ypd, torch.Tensor):
             y_probs = check_sigmoid(ypd)
@@ -581,16 +607,16 @@ def compare_instance_seg(y_pred,
             np.save(probs_path, y_probs)
 
         ## squeeze so no (1,1024,1024)
-        mask_np = mask_np.squeeze()
-        cht_binary_np = cht_binary_np.squeeze()
         img_np = img_np.squeeze()
-
-        if y_probs.shape != cht_binary_np.shape:
+        
+        if cht_bin and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
+        
         ## make sure only predicted cells are in cht  
         for cell_prob in cellprob_thresholds:
             yb = (y_probs >= cell_prob).astype(np.uint8)
-            yb = yb * cht_binary_np.astype(np.uint8)
+            if cht_bin:
+                yb = yb * cht_binary_np.astype(np.uint8)
 
             ## baseline connected components 
             cc_label = label(yb)
@@ -598,11 +624,6 @@ def compare_instance_seg(y_pred,
             ## do not want cc_label_mask with many 1-pixel peaks
             cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
             cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
-    
-            ## since cropping -- need to relabel the crops
-            if not np.issubdtype(mask_np.dtype, np.integer):
-                mask_np = mask_np.astype(np.int32)
-            mask_np, _, _ = relabel_sequential(mask_np)
     
             # intensity-based peaks per component
             coords = peak_local_max(
@@ -637,39 +658,68 @@ def compare_instance_seg(y_pred,
             # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
             # max_size_fraction=0.1, device=torch.device("cpu"))
             
-            ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
-            inst_masks =  {
-            "connected_comp": cc_label_mask_seq,
-            "watershed_min_4": watershed_min,
-            "fps": fps_mask,
-            }
-            
-            for name, array in inst_masks.items(): 
-                for thresh in thresholds:
-                    ap, tp, fp, fn = map(float, metrics.average_precision(mask_np, array, threshold=thresh))
-                    metric_dict = {
-                        "file": img_name,
-                        "threshold": thresh,
-                        "cellprob_threshold": cell_prob,
-                        "epoch": epoch,
-                        "inst_seg_type": name,
-                        "train_test": train_test,
-                        "ap": ap,
-                        "tp": tp,
-                        "fp": fp,
-                        "fn": fn
-                        }
-                    all_metrics.append(metric_dict)
-                    
-                            
-    metrics_df = pd.DataFrame(all_metrics) ## df with all results per image 
-    if len(cellprob_thresholds) > 1:
-        mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
-    else:
-        mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
-    print("\n=== Average Metrics by Method and Threshold ===")
-    print(mean_by_method_thresh) ## check if human-readable
+            if mk is None and cht_bin is None:
+                fps_cellseg = regionprops(fps_mask)
+                
+                all_max_feret_diams = []
+                all_min_ax_lens = []
+                for f in fps_cellseg:
+                    all_max_feret_diams.append(f.feret_diameter_max) 
+                    all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
+                sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
+                sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
+                avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
+                avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
+                cell_count = len(np.unique(fps_mask)) - 1 
+                cell_max = np.max(fps_mask)
+                print(f"{img_name}:\nCell count: ({cell_count}) or cell_max: ({cell_max})")
+                metric_dict = {
+                  "file": img_name,
+                  "method": "connected_comp_fps",
+                  "cellprob_threshold": cell_prob,
+                  "cell_count": cell_count,
+                  "sd_max_feret": sd_max_feret,
+                  "sd_min_ax_len": sd_min_ax_len,
+                  "avg_max_feret": avg_max_feret,
+                  "avg_min_ax_len": avg_min_ax_len,
+                }
+                all_metrics.append(metric_dict)
+  
+            else:    
+                ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
+                inst_masks =  {
+                "connected_comp": cc_label_mask_seq,
+                "watershed_min_4": watershed_min,
+                "fps": fps_mask,
+                }
+                
+                for name, array in inst_masks.items(): 
+                    for thresh in thresholds:
+                        ap, tp, fp, fn = map(float, metrics.average_precision(mask_np, array, threshold=thresh))
+                        metric_dict = {
+                            "file": img_name,
+                            "threshold": thresh,
+                            "cellprob_threshold": cell_prob,
+                            "epoch": epoch,
+                            "inst_seg_type": name,
+                            "train_test": train_test,
+                            "ap": ap,
+                            "tp": tp,
+                            "fp": fp,
+                            "fn": fn
+                            }
+                        all_metrics.append(metric_dict)
+                        
+    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
     
+    if mask is not None and cht_binary is not None:
+        if len(cellprob_thresholds) > 1:
+            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        else:
+            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        print("\n=== Average Metrics by Method and Threshold ===")
+        print(mean_by_method_thresh) ## check if human-readable
+        
     return metrics_df, med_cell_area, ninety_five_perc_area
 
 
@@ -994,7 +1044,8 @@ def train_unet(root_dir,
                                       cellprob_thresholds = [0.5], 
                                       med_cell_area=med_cell_area, 
                                       ninety_five_perc_area=ninety_five_perc_area,
-                                      save_prob_maps = False)
+                                      save_prob_maps = False,
+                                      save_fps_img = False)
                 ap_dfs.append(ap_metrics_df)
             
             if mask_type == "hspc":
@@ -1139,7 +1190,8 @@ def train_unet(root_dir,
                                           cellprob_thresholds = [0.5],
                                           med_cell_area=med_cell_area, 
                                           ninety_five_perc_area=ninety_five_perc_area, 
-                                          save_prob_maps = False)
+                                          save_prob_maps = False,
+                                          save_fps_img = False)
                                 
                     ap_dfs.append(ap_metrics_df)
   
@@ -1566,7 +1618,8 @@ def test_unet(model_path,
                                       cellprob_thresholds = cellprob_thresholds,
                                       med_cell_area=8.9980950365118, 
                                       ninety_five_perc_area=14.0, 
-                                      save_prob_maps = True)
+                                      save_prob_maps = True,
+                                      save_fps_img = False)
 
                 ap_dfs.append(ap_metrics_df)
     
@@ -1655,4 +1708,134 @@ def test_unet(model_path,
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(metric_output_csv, index=False)
+
+##---------------------=TEST UNET FUNCTION START -------------------------------
+def run_unet(model_path,
+              root_dir,  
+              output_path,
+              aug_type,
+              rgb_to_grey='rgb', 
+              batch_size = 16,
+              fract_cell_threshold = 0.7,
+              needs_interpol = False,
+              mask_type = "tail",
+              implementation = "Unet", 
+              save_prob_maps = True):
+    """
+    Function to load in datasets created by Torchvision transformations,
+    And test already trained UNET model and print out metrics
+
+    input:
+    model_dir (str): directory for state directory of UNet models
+    model_name (str): name of model in directory 
+    root_dir (str): file locations for images -- should have train + test folders inside
+    output_path (str): path for csv of metrics on test images
+    batch_size (int): number of images/masks per batch
+    fract_cell_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+    mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
+    weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
+    save_prob_maps (bol): save the probability maps -- esp when computing for full image
+    output:
+    given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
+    """
+    ## loading in pandas for csv of hspcs counts
+    hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
+
+    ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
+    if not os.path.exists(model_path):
+        model_path = os.path.expanduser(model_path)
+    if not os.path.exists(root_dir):
+        root_dir = os.path.expanduser(root_dir)
+    if not os.path.exists(output_path):
+        if output_path.startswith("~/"):
+            output_path = os.path.expanduser(output_path)
+        if not os.path.exists(output_path):
+            output_path = os.makedirs(output_path)
+    
+    ## getting the model name
+    model_name = os.path.basename(model_path)    
+    model_name_list = model_name.split('_')
+    
+    if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
+        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+            implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, weighted_tf, ext = model_name_list
+            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+                weighted_BCEWithLogitsLoss = True
+            else: 
+                weighted_BCEWithLogitsLoss = False
+        else:    
+            implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
+    else:      
+        implementation = "Unet"
+        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+            rgb_to_grey, aug_type, month_train, day_train, year_train,  *rest, weighted_tf, ext= model_name_list
+            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+                weighted_BCEWithLogitsLoss = True
+            else: 
+                weighted_BCEWithLogitsLoss = False
+        else:    
+            print(model_name_list)
+            rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
+
+    training_dir_clean = '_'.join(rest)
+    training_dir_clean = training_dir_clean.rsplit('.', 1)[0]
+    
+    ## saving date of testing
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+    
+    ## root name 
+    root_samples_name = os.path.basename(root_dir)
+
+    # expanding output path
+    csv_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
+    metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
+    spec_output_csv = os.path.join(output_path,csv_save_name)
+    metric_output_csv = os.path.join(root_dir,metric_save_name)
+
+    # Create the test dataset / loader
+    inf_dataset = InferenceDataset(image_dir=root_dir)
+
+    inf_loader = DataLoader(
+        inf_dataset,
+        batch_size=batch_size,
+        shuffle=True)
+        
+    # device should be cuda 
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    # using Adam optomizer 
+    if implementation == "attention":
+        model = Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "r2unet":
+        model = R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "small_UNet":
+        model = small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    else:    
+        model = UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+
+    ## loading in state dict -- this rn will be epoch 20
+    model.load_state_dict(torch.load(model_path))
+    
+    ap_dfs = []
+    for idx, (img, image_path) in enumerate(tqdm(inf_loader, position=0, leave=True)):
+        img = img.float().to(device)
+        y_pred = model(img)
+        ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
+                              img=img, 
+                              mask=None, 
+                              image_path=image_path, 
+                              cht_binary=None, 
+                              thresholds = [0.25, 0.50, 0.75], 
+                              epoch=0,
+                              train_test = "test", 
+                              cellprob_thresholds = [0.5],
+                              med_cell_area=8.9980950365118, 
+                              ninety_five_perc_area=14.0, 
+                              save_prob_maps = True,
+                              save_fps_img = False)
+        ap_dfs.append(ap_metrics_df)   
+        print("Returned df:\n", ap_metrics_df)
+        print("Shape:", ap_metrics_df.shape)
+    metrics_df = pd.concat(ap_dfs)    
+    metrics_df.to_csv(metric_output_csv, index=False)
 

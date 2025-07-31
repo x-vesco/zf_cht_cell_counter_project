@@ -69,41 +69,51 @@ def create_crops(img,
     ## creating bounding box crop images and masks
     crop_img = img[bb_minr:bb_maxr, bb_minc:bb_maxc]
     crop_mask = mask[bb_minr:bb_maxr, bb_minc:bb_maxc]
-    crop_cell_seg =  seg_npy[bb_minr:bb_maxr, bb_minc:bb_maxc]
     ## pad_width=((2, 1), (3, 2)) specifies padding:
     ## 2 rows at the top, 1 at the bottom.
     ## 3 columns on the left, 2 on the right.
     ## adding on padding if do not fit desired dimensions 
     crop_and_pad_mask = np.pad(crop_mask, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
     crop_and_pad_img = np.pad(crop_img, ((pad_minr, pad_maxr), (pad_minc, pad_maxc), (0,0)), mode = 'constant')
-    crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
     shape_crop_pad_mask = crop_and_pad_mask.shape
     shape_crop_pad_img = crop_and_pad_img.shape
-    shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
-    
-    assert shape_crop_pad_mask == shape_crop_and_pad_cell_seg, \
-        f"Shape mismatch: mask {shape_crop_pad_mask} vs seg {shape_crop_and_pad_cell_seg}"
+
+    if seg_npy is not None:
+        crop_cell_seg =  seg_npy[bb_minr:bb_maxr, bb_minc:bb_maxc]
+        crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
+        shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
+        assert shape_crop_pad_mask == shape_crop_and_pad_cell_seg, \
+            f"Shape mismatch: mask {shape_crop_pad_mask} vs seg {shape_crop_and_pad_cell_seg}"
 
     for idx, p in enumerate(stride_pairs):
+        patch_suffix = f"_p{idx:02d}"
         patch_img = crop_and_pad_img[:, p[0]:p[1], :] 
         patch_mask = crop_and_pad_mask[:, p[0]:p[1]]
-        patch_seg_npy =  crop_and_pad_cell_seg[:, p[0]:p[1]]
+        stride_patch_dc = patch_height - (p[1] - p[0])
+        print(f"Diff between patch_height {stride_patch_dc}")
+        if stride_patch_dc > 0: ## patch right side with 0s if that disconnect 
+            patch_img = np.pad(patch_img, ((0, 0), (0, stride_patch_dc), (0, 0)), mode='constant')
+            patch_mask = np.pad(patch_mask, ((0, 0), (0, stride_patch_dc)), mode='constant')
+
         
+        if seg_npy is not None:
+            patch_seg_npy =  crop_and_pad_cell_seg[:, p[0]:p[1]]
+            if stride_patch_dc > 0: ## adding to right for these images also 
+                patch_seg_npy = np.pad(patch_seg_npy, ((0, 0), (0, stride_patch_dc)), mode='constant')
+            new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
+            np.save(new_seg_npy_path, patch_seg_npy)
+
         patch_img_uint8 = (patch_img * 255).astype(np.uint8)
         if np.max(patch_mask) < 1.00001:
             patch_mask = (patch_mask * 255).astype(np.uint8)
         
-        patch_suffix = f"_p{idx:02d}"
         new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
         new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
-        new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
-
         ## saving mask, image, and seg_npy to new, specified directory
         patch_img_png = Image.fromarray(patch_img_uint8, mode="RGB")
         patch_mask_png = Image.fromarray(patch_mask, mode="L")
         patch_img_png.save(new_image_path)
         patch_mask_png.save(new_mask_path)
-        np.save(new_seg_npy_path, patch_seg_npy)
         
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
@@ -117,7 +127,7 @@ def dir_image_proc_cht(root_dir,
   In this directory we need three aspects to each image in the same directory:
     {root_file_name}.png -- RGB "raw" original dimension image
     {root_file_name}_mask.png -- interpolated predicted CHT mask
-    {root_file_name}_seg.npy -- labeled cells
+    OPTIONAL -- {root_file_name}_seg.npy -- labeled cells 
     
   This function will output another directory (cht_train_new) with same images but proccessed for CHT segmenation
     {cht_train_dir}/{root_file_name}.png 
@@ -159,99 +169,99 @@ def dir_image_proc_cht(root_dir,
       cht_mask_path = os.path.join(root_dir, f"{root_name}_mask.png")
       seg_cell_path = os.path.join(root_dir, f"{root_name}_seg.npy")
 
-      if os.path.exists(img_path) and os.path.exists(cht_mask_path) and os.path.exists(seg_cell_path):
-        # read seg_npy with HSPCS segmentation
-        cell_seg = np.load(seg_cell_path, allow_pickle=True).item()
-        cell_seg = cell_seg["masks"]
-        assert isinstance(cell_seg, np.ndarray), "Variable is not a NumPy array"
+      if os.path.exists(img_path) and os.path.exists(cht_mask_path): 
+      
+          if os.path.exists(seg_cell_path):
+              # read seg_npy with HSPCS segmentation
+              cell_seg = np.load(seg_cell_path, allow_pickle=True).item()
+              cell_seg = cell_seg["masks"]
+              assert isinstance(cell_seg, np.ndarray), "Variable is not a NumPy array"
   
-        # label connected components in the binary image
-        mask_image = imread(cht_mask_path, as_gray=True)
-        labels = label(mask_image)
-        
-        # compute region properties for each object using regionprops
-        regions = regionprops(labels)
-        
-        if regions:
-          img = Image.open(img_path)
-          img_np = np.array(img)
-          img_grey = img.convert('L')
-          img_np_grey = np.array(img_grey)
-          
-          ## basically, here we are first smoothing out image 
-          z = gaussian(img_np_grey, sigma = 2) 
-          x = threshold_otsu(z) ## applying thresholding
-          bw = z > x ## creating binary mask
-          bw = area_closing(bw, area_threshold = 100) ## closing
-          bw = remove_small_objects(bw, min_size = 20) ## removing any small images
-          labels_fish = label(bw)
-          regions_fish = regionprops(labels_fish)
-          poss_fish_body = max(regions_fish, key=lambda r: r.area) ## getting object with largest area
-        
-          ## calculate centroid of fish 
-          y_fish, x_fish = poss_fish_body.centroid
-          
-          ## find the largest region of cht 
-          largest_region = max(regions, key=lambda r: r.area)
-          
-          ## calculate centroid of cht mask
-          y_mask, x_mask = largest_region.centroid
-          
-          ## orientation of the largest obj of cht mask
-          mask_orientation = largest_region.orientation
-    
-          ## getting vector between y and x centroids
-          delta_centroid_y = y_mask - y_fish
-          delta_centroid_x = x_mask - x_fish
-  
-          ## orientation is in radians, ranging from -pi/2 to pi/2 counter-clockwise
-          ## first possibility of an orientation change    
-          if delta_centroid_y >= 0:
-              rot_angle = 90-np.degrees(mask_orientation)
-          elif delta_centroid_y < 0:
-              rot_angle = 270-np.degrees(mask_orientation)
-          else:
-            print("Diff between centroids was not valid number")
-            
-          print(f"rot angle:{rot_angle}")
-            
-          ## rotate   
-          img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=True)
-          mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(mask_image.dtype)
-          cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(cell_seg.dtype)
-          ## make srure still have same integers as before for labelling
-          assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
-          assert np.array_equal(np.sort(np.unique(cell_seg)), np.sort(np.unique(cell_seg_rot))), f"{img_path}\nCell Int Values are not equal\nBefore rotation: {np.unique(cell_seg)}\nAfter rotation: {np.unique(cell_seg_rot)}"
-
           # label connected components in the binary image
-          labels_rot = label(mask_image_rot)
-          
+          mask_image = imread(cht_mask_path, as_gray=True)
+          labels = label(mask_image)
+        
           # compute region properties for each object using regionprops
-          regions_rot = regionprops(labels_rot)
+          regions = regionprops(labels)
+        
+          if regions:
+            img = Image.open(img_path)
+            img_np = np.array(img)
+            img_grey = img.convert('L')
+            img_np_grey = np.array(img_grey)
           
-          ## find the largest region of cht 
-          cht_region_rot = max(regions_rot, key=lambda r: r.area)
-          
-          minr, minc, maxr, maxc = cht_region_rot.bbox
-          
-          # width is limiting dimension -- height needed for crops 
-          width = maxc - minc
-          height = maxr - minr
-  
-          cht_info[root_name] = {
-              "img_path": img_path,
-              "cht_mask_path": cht_mask_path,
-              "seg_cell_path": seg_cell_path,
-              "minr": minr,
-              "minc": minc,
-              "maxr": maxr,
-              "maxc": maxc,
-              "width": width,
-              "height": height,
-              "img_np_rot": img_np_rot,
-              "mask_image_rot": mask_image_rot, 
-              "cell_seg_rot": cell_seg_rot
-          }
+            ## basically, here we are first smoothing out image 
+            z = gaussian(img_np_grey, sigma = 2) 
+            x = threshold_otsu(z) ## applying thresholding
+            bw = z > x ## creating binary mask
+            bw = area_closing(bw, area_threshold = 100) ## closing
+            bw = remove_small_objects(bw, min_size = 20) ## removing any small images
+            labels_fish = label(bw)
+            regions_fish = regionprops(labels_fish)
+            poss_fish_body = max(regions_fish, key=lambda r: r.area) ## getting object with largest area
+        
+            ## calculate centroid of fish 
+            y_fish, x_fish = poss_fish_body.centroid
+            ## find the largest region of cht 
+            largest_region = max(regions, key=lambda r: r.area)
+            ## calculate centroid of cht mask
+            y_mask, x_mask = largest_region.centroid
+            ## orientation of the largest obj of cht mask
+            mask_orientation = largest_region.orientation
+            ## getting vector between y and x centroids
+            delta_centroid_y = y_mask - y_fish
+            delta_centroid_x = x_mask - x_fish
+    
+            ## orientation is in radians, ranging from -pi/2 to pi/2 counter-clockwise
+            ## first possibility of an orientation change    
+            if delta_centroid_y >= 0:
+                rot_angle = 90-np.degrees(mask_orientation)
+            elif delta_centroid_y < 0:
+                rot_angle = 270-np.degrees(mask_orientation)
+            else:
+                print("Diff between centroids was not valid number")
+              
+            print(f"rot angle:{rot_angle}")
+            ## rotate   
+            img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=True)
+            mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(mask_image.dtype)
+            ## make sure still have same integers as before for labelling
+            assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
+            
+            if os.path.exists(seg_cell_path):
+                cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(cell_seg.dtype)
+                assert np.array_equal(np.sort(np.unique(cell_seg)), np.sort(np.unique(cell_seg_rot))), f"{img_path}\nCell Int Values are not equal\nBefore rotation: {np.unique(cell_seg)}\nAfter rotation: {np.unique(cell_seg_rot)}"
+            else:
+                cell_seg_rot = None
+                
+            # label connected components in the binary image
+            labels_rot = label(mask_image_rot)
+            
+            # compute region properties for each object using regionprops
+            regions_rot = regionprops(labels_rot)
+            
+            ## find the largest region of cht 
+            cht_region_rot = max(regions_rot, key=lambda r: r.area)
+            minr, minc, maxr, maxc = cht_region_rot.bbox
+            
+            # width is limiting dimension -- height needed for crops 
+            width = maxc - minc
+            height = maxr - minr
+            
+            cht_info[root_name] = {
+                "img_path": img_path,
+                "cht_mask_path": cht_mask_path,
+                "seg_cell_path": seg_cell_path,
+                "minr": minr,
+                "minc": minc,
+                "maxr": maxr,
+                "maxc": maxc,
+                "width": width,
+                "height": height,
+                "img_np_rot": img_np_rot,
+                "mask_image_rot": mask_image_rot, 
+                "cell_seg_rot": cell_seg_rot
+            }
   
   if cht_final_dim is None:  
       cht_final_dim = max(info["width"] for info in cht_info.values())
@@ -329,23 +339,25 @@ def dir_image_proc_cht(root_dir,
       bb_maxr = min(height_img, bb_maxr)
       bb_minc = max(0, bb_minc)
       bb_maxc = min(width_img, bb_maxc)
-  
+      
+      if cell_seg_rot is not None:
+          crop_cell_seg =  cell_seg_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
+          crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
+          shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
+          np.save(new_seg_npy_path, crop_and_pad_cell_seg)
+
       ## creating bounding box crop images and masks
       crop_img = img_np_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
       crop_mask = mask_image_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
-      crop_cell_seg =  cell_seg_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
       ## pad_width=((2, 1), (3, 2)) specifies padding:
       ## 2 rows at the top, 1 at the bottom.
       ## 3 columns on the left, 2 on the right.
       ## adding on padding if do not fit desired dimensions 
       crop_and_pad_mask = np.pad(crop_mask, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
       crop_and_pad_img = np.pad(crop_img, ((pad_minr, pad_maxr), (pad_minc, pad_maxc), (0,0)), mode = 'constant')
-      crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
   
       shape_crop_pad_mask = crop_and_pad_mask.shape
       shape_crop_pad_img = crop_and_pad_img.shape
-      shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
-      print(f"image img_path\n :dimensions {shape_crop_pad_img} \n mask has dimensions {shape_crop_pad_mask} \n seg_npy has dimensions {shape_crop_and_pad_cell_seg} ")
       crop_and_pad_img_uint8 = (crop_and_pad_img * 255).astype(np.uint8)
       if np.max(crop_and_pad_mask) < 1.00001:
           crop_and_pad_mask = (crop_and_pad_mask * 255).astype(np.uint8)
@@ -359,7 +371,6 @@ def dir_image_proc_cht(root_dir,
       new_mask_png = Image.fromarray(crop_and_pad_mask, mode="L")
       new_image_png.save(new_image_path)
       new_mask_png.save(new_mask_path)
-      np.save(new_seg_npy_path, crop_and_pad_cell_seg)
     
       
       if print_img == True:
@@ -390,8 +401,8 @@ def dir_image_proc_cht(root_dir,
           plt.imshow(crop_and_pad_mask,  cmap = "gray")
           plt.show()
   
-  print("All patches seg_npy and image patches have been produced")
-  if create_weight_maps and patch_dir is not None:
+  print("All patches and image patches have been produced")
+  if create_weight_maps and patch_dir is not None and not any(info["cell_seg_rot"] is None for info in cht_info.values()):
       chosen_weight = utils.compute_pos_weight(patch_dir, 
                                               mask_type = "hspc", 
                                               mask_suffix = "_seg.npy", 
@@ -411,10 +422,12 @@ def dir_image_proc_cht(root_dir,
 def assemble_prob_maps(large_img_filepath, 
                        large_img_dir, 
                        patch_dir = None, 
-                       cht_final_dim = None):
+                       cht_final_dim = None,
+                       validation = True):
                          
-    stitch_dir = os.path.join(large_img_dir, "stitched")
-                                       
+    stitch_dir = large_img_dir.replace(os.path.basename(large_img_dir), "stitched")
+    os.makedirs(stitch_dir, exist_ok = True)
+    
     patches = sorted(os.listdir(patch_dir))
     large_img_rootname = large_img_filepath.replace(".png", "")
     large_img = Image.open(os.path.join(large_img_dir, large_img_filepath))
@@ -429,73 +442,99 @@ def assemble_prob_maps(large_img_filepath,
     for pth in patches:
         if pth.startswith(large_img_rootname) and pth.endswith("_probs.npy"):
             patch_paths.append(pth)
-            hspcs_mask_pth = pth.replace("_probs.npy", "_seg.npy")
-            cht_seg_pth = pth.replace("_probs.npy", "_mask.png")
             img_pth = pth.replace("_probs.npy", ".png")
             patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)
-            hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
-            cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
             img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
-            patch_nps.append(patch_np)
-            hspcs_mask_nps.append(hspcs_mask_np)
+            cht_seg_pth = pth.replace("_probs.npy", "_mask.png")
+            cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
             cht_seg_nps.append(cht_seg_np)
-            patch_dims.append(patch_np.shape)
+            print("Loaded img shape:", img_np.shape)
+            patch_nps.append(patch_np)
             img_nps.append(img_np)
+            patch_dims.append(patch_np.shape)
+            if validation:
+                hspcs_mask_pth = pth.replace("_probs.npy", "_seg.npy")
+                hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
+                hspcs_mask_nps.append(hspcs_mask_np)
             
     assert all(s == patch_dims[0] for s in patch_dims), "Not all patches have the same shape"
-    pimg_height, pimg_width, img_channels = img_nps[0].shape
-
+    ph, pw, img_channels = img_np.shape ## just taking from last one      
+    
     patch_strides = find_img_strides(img_width = cht_final_dim,
                                     patch_height = patch_dims[0][0],
                                     min_prop_overlap = None,
                                     n_patches = len(patch_nps))
     ## zero map to add all together                                
     reconfig_probs_map = np.zeros((patch_dims[0][0], cht_final_dim))
-    reconfig_hspcs_mask_map = np.zeros((patch_dims[0][0], cht_final_dim), dtype=np.uint16)
-    reconfig_cht_seg_map = np.zeros((patch_dims[0][0], cht_final_dim))
     reconfig_img_map = np.zeros((patch_dims[0][0], cht_final_dim, img_channels))
     reconfig_count_map = np.zeros((patch_dims[0][0], cht_final_dim))
+    reconfig_cht_seg_map = np.zeros((patch_dims[0][0], cht_final_dim))
 
-    for stride, path, probs, hspcs, cht, img in zip(patch_strides, patch_paths, patch_nps, hspcs_mask_nps, cht_seg_nps, img_nps):
+    if validation:
+        reconfig_hspcs_mask_map = np.zeros((patch_dims[0][0], cht_final_dim), dtype=np.uint16)
+
+    if validation:
+        iterator = zip(patch_strides, patch_paths, patch_nps, cht_seg_nps, img_nps, hspcs_mask_nps)
+    else:
+        iterator = zip(patch_strides, patch_paths, patch_nps, cht_seg_nps, img_nps)
+
+    for items in iterator:
+        if validation:
+            stride, path, probs, cht, img, hspcs = items
+        else:
+            stride, path, probs, cht, img = items
+
         start_x, end_x = stride 
+        
+        if validation:
+            patch_hspcs = hspcs.squeeze()
+            target_region = reconfig_hspcs_mask_map[:, start_x:end_x]
+            mask_to_paste = (patch_hspcs > 0) & (target_region == 0) ## only paste where not mapped to 
+            target_region[mask_to_paste] = patch_hspcs[mask_to_paste] 
+            reconfig_hspcs_mask_map[:, start_x:end_x] = target_region ## write back into stitched mask
+            
         reconfig_probs_map[:, start_x:end_x] += probs.squeeze()  # just in case (1, shape)
-        reconfig_cht_seg_map[:, start_x:end_x] += cht.squeeze()  # just in case (1, shape)
         reconfig_img_map[:, start_x:end_x, :] += img.squeeze()  # just in case (1, shape)
+        reconfig_cht_seg_map[:, start_x:end_x] += cht.squeeze()  # just in case (1, shape)
         reconfig_count_map[:, start_x:end_x] += 1  # counts if region was implemented upon
-        patch_hspcs = hspcs.squeeze()
-        target_region = reconfig_hspcs_mask_map[:, start_x:end_x]
-        mask_to_paste = (patch_hspcs > 0) & (target_region == 0) ## only paste where not mapped to 
-        target_region[mask_to_paste] = patch_hspcs[mask_to_paste] 
-        reconfig_hspcs_mask_map[:, start_x:end_x] = target_region ## write back into stitched mask
-
 
     ## averaging by number of counts at given location 
     reconfig_count_map[reconfig_count_map == 0] = 1 ## no zero divide 
     reconfig_probs_map /= reconfig_count_map
+    reconfig_img_map /= reconfig_count_map[:, :, np.newaxis] ## need to broadcast 3d
+    reconfig_cht_seg_map = reconfig_cht_seg_map.astype(np.float32)
     reconfig_cht_seg_map /= reconfig_count_map
     reconfig_cht_seg_map = (reconfig_cht_seg_map > 127).astype(np.uint8) * 255 ## make sure binary 
-    reconfig_img_map /= reconfig_count_map[:, :, np.newaxis] ## need to broadcast 3d
-    
+
     ## saving images
     img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8)  # clamp and convert
     Image.fromarray(img_uint8).save(os.path.join(stitch_dir, f"{large_img_rootname}.png"))
-    
+    ## saving nps
+    np.save(os.path.join(stitch_dir, f"{large_img_rootname}_probs.npy"), reconfig_probs_map)
     # Save mask as PNG (assumes 2D or 3-channel)
     mask_uint8 = (np.clip(reconfig_cht_seg_map, 0, 255)).astype(np.uint8)
     Image.fromarray(mask_uint8).save(os.path.join(stitch_dir, f"{large_img_rootname}_mask.png"))
 
-    ## saving nps
-    np.save(os.path.join(stitch_dir, f"{large_img_rootname}_probs.npy"), reconfig_probs_map)
-    np.save(os.path.join(stitch_dir, f"{large_img_rootname}_seg.npy"), reconfig_hspcs_mask_map)
-    
-    print(f"{large_img_rootname}: unique cell integers {np.unique(reconfig_hspcs_mask_map)}")
-    ## y_pred, img, mask, image_path, cht_binary -- in same order as compare_instance function
-    return reconfig_probs_map, reconfig_img_map, reconfig_hspcs_mask_map, large_img_filepath, reconfig_cht_seg_map
-
+    if validation:
+        np.save(os.path.join(stitch_dir, f"{large_img_rootname}_seg.npy"), reconfig_hspcs_mask_map)
+        print(f"{large_img_rootname}: unique cell integers {np.unique(reconfig_hspcs_mask_map)}")
+            
+    if validation:
+        return (reconfig_probs_map, 
+                reconfig_img_map, 
+                reconfig_hspcs_mask_map, 
+                large_img_filepath, 
+                reconfig_cht_seg_map)
+    else:
+        return (reconfig_probs_map, 
+                reconfig_img_map, 
+                large_img_filepath,
+                reconfig_cht_seg_map)
 
 def assemble_probs_per_dir(image_dir: str, 
                            patch_dir : str, 
-                           cht_final_dim: int):
+                           cht_final_dim: int,
+                           validation = True):
     '''
     args:
     image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
@@ -509,9 +548,6 @@ def assemble_probs_per_dir(image_dir: str,
     if not os.path.isdir(patch_dir):
         os.path.expanduser(patch_dir)
 
-    metric_output_dir = os.path.join(image_dir, "stitched")
-    os.makedirs(metric_output_dir, exist_ok=True)
-    
     ## get images
     images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not f.endswith("_mask.png")]
     
@@ -524,13 +560,23 @@ def assemble_probs_per_dir(image_dir: str,
         output = assemble_prob_maps(large_img_filepath = img, 
                                        large_img_dir = image_dir,
                                        patch_dir = patch_dir, 
-                                       cht_final_dim = cht_final_dim)
-        prob_np, img_np, hspcs_np, img_path, cht_mask_np = output
+                                       cht_final_dim = cht_final_dim,
+                                       validation = validation)
+        if len(output) == 5:
+            prob_np, img_np, hspcs_np, img_path, cht_mask_np = output
+            all_hspcs.append(hspcs_np)
+            all_cht_masks.append(cht_mask_np)
+        elif len(output) == 4:
+            prob_np, img_np, img_path, cht_mask_np = output
+        else:
+          raise ValueError("Should be 4 or 5 value output from assemble_prob_maps\n as no cell ground truths for inference")
+        
         all_probs.append(prob_np)
         all_imgs.append(img_np)
-        all_hspcs.append(hspcs_np)
         all_img_paths.append(img_path)
-        all_cht_masks.append(cht_mask_np)
+        
+    if not validation:
+        all_hspcs = None
 
     ap_metrics_df, _,_ = unf.compare_instance_seg(y_pred=all_probs, 
                                                   img=all_imgs, 
@@ -541,15 +587,15 @@ def assemble_probs_per_dir(image_dir: str,
                                                   epoch=0,
                                                   train_test = "train",
                                                   cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], 
-                                                  med_cell_area=None, 
-                                                  ninety_five_perc_area=None,
-                                                  save_prob_maps = False)
-    
+                                                  med_cell_area=9.5, 
+                                                  ninety_five_perc_area=17,
+                                                  save_prob_maps = False,
+                                                  save_fps_img = True)
                                               
     metric_output_csv = os.path.join(
-        metric_output_dir, 
+        image_dir, 
         f"{os.path.basename(image_dir)}_stitched_ap_metrics.csv"
-    )    
+    ) 
     print("Saving to:", metric_output_csv)
     print("Metric DataFrame shape:", ap_metrics_df.shape)
     ap_metrics_df.to_csv(metric_output_csv, index=False)                                                
