@@ -103,22 +103,16 @@ after_fps  = fps_whole_one_img(np_seg,
                       niter = 20)
 
         
-## from chat-gpt --- need to learn on own
 def randomized_label_map(label_image, seed=42):
     unique_labels = np.unique(label_image)
     rng = np.random.default_rng(seed)
-
-    # Exclude 0 from shuffling
+    # no 0 in shuffling 
     labels_to_shuffle = unique_labels[unique_labels != 0]
     shuffled_indices = rng.permutation(len(labels_to_shuffle)) + 1  # avoid 0
-
-    # Create mapping, keep 0 as 0
     label_remap = {0: 0}
     label_remap.update({orig: shuffled for orig, shuffled in zip(labels_to_shuffle, shuffled_indices)})
-
-    # Apply mapping
+    # apply mapping
     remapped = np.vectorize(label_remap.get)(label_image)
-
     return remapped
 
 

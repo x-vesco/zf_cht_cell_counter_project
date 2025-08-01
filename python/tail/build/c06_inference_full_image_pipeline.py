@@ -1,26 +1,6 @@
 import copy
 import sys
 import os
-import random
-import shutil
-import zipfile
-from math import atan2, cos, sin, sqrt, pi, log
-import pandas as pd
-import matplotlib.pyplot as plt
-import numpy as np
-import torch
-import cv2
-import torch.nn as nn
-import torch.nn.functional as F
-import torchvision.transforms as transforms
-from PIL import Image
-from numpy import linalg as LA
-from torch import optim, nn
-from torch.utils.data import DataLoader, random_split
-from torch.utils.data.dataset import Dataset
-from torchvision import transforms
-from tqdm import tqdm
-import polars as pl
 
 ## loading in all functions to complete pipeline
 import a01_img_mask_preproc as prp
@@ -47,7 +27,7 @@ unf.run_unet(model_path = model_path,
               batch_size = 16,
               fract_cell_threshold = 0.7,
               needs_interpol = False,
-              mask_type = "tail",
+              mask_type = "hspc",
               implementation = "Unet",
               save_prob_maps = True)
 

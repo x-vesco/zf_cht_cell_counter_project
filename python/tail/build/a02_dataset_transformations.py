@@ -47,7 +47,7 @@ def normalize9999(Y, lower=0.01, upper=99.99, downsample=False):
         X[:] = 0
     return X 
 
-class InferenceDataset(Dataset):
+class PatchInferenceDataset(Dataset):
     def __init__(self, image_dir):
         self.image_dir = image_dir
         self.image_paths = self._collect_image_paths()
@@ -82,6 +82,99 @@ class InferenceDataset(Dataset):
         image = TF.to_tensor(image)
         return image, path
 
+class TailInferenceDataset(Dataset):
+    def __init__(self, image_dir, aug_type):
+        self.image_dir = image_dir
+        self.image_paths = self._collect_image_paths()
+        self.aug_type = aug_type ## adding in augmentation type 
+
+        # finding max value -- will be used to run through segmentation model!!
+        self.max_height = 0
+        self.max_width = 0
+        for path in self.image_paths:
+            img = Image.open(path)
+            w, h = img.size
+            self.max_width = max(self.max_width, w)
+            self.max_height = max(self.max_height, h)
+
+        # pad up to nearest multiple of 16
+        max_dim = max(self.max_height, self.max_width)
+        self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
+        print(f"Inference images will be padded to: {self.limiting_dim_16}x{self.limiting_dim_16}")
+
+    def correcting_dimensions(self, image):
+        width, height = image.size
+        add_height = self.limiting_dim_16 - height
+        add_width = self.limiting_dim_16 - width
+        top = add_height // 2
+        left = add_width // 2
+        bottom = add_height - top if add_height > 0 else 0
+        right = add_width - left if add_width > 0 else 0
+        assert len((left, top, right, bottom)) == 4, f"Expected 4 pad values, got {len(left, top, right, bottom)}"
+        
+        return (left, top, right, bottom)
+
+    def segmentation_transform(self, image_patch):
+        """
+        Create uniform shape and size for these images 
+        Args:
+            image_patch (np.array): input data array (image) 480x640 pixels
+        Returns:
+            set of float 32 tensors: input patch (each 640x640 pixels)
+        """
+        ## running function to find correct padding -- see above
+        padding = self.correcting_dimensions(image_patch)
+        ## finding (HeightxWidth for previous )
+        hw_og_dim = image_patch.size
+        
+        image_patch = TF.to_tensor(image_patch)
+        ## adds even # of pixels  on each test image + mask
+        ## saving padding later to use compute_cell_percentage function
+        image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
+
+        if self.limiting_dim_16 >= 1024:
+            # 1) compute the new height/width
+            target = math.ceil(self.limiting_dim_16 / 32) * 16
+            # at top‐level, define your resize transforms:
+            resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
+            # if image_patch is already a Tensor (C,H,W) in [0..1]:
+            image_patch = resize_img(image_patch)
+        if self.aug_type in ("normalize_rotation", "normalize_original"):
+            image_patch_np = image_patch.cpu().numpy()
+            image_patch_np = normalize9999(image_patch_np)
+            image_patch = torch.from_numpy(image_patch_np)
+        return image_patch, padding, hw_og_dim
+
+    def _collect_image_paths(self):
+        files = os.listdir(self.image_dir)
+        base_to_ext = {}
+
+        for fname in files:
+            if fname.endswith("_mask.png"):
+                continue
+            base, ext = os.path.splitext(fname)
+            ext = ext.lower()
+            if ext not in ['.png', '.tif', '.tiff', '.jpeg']:
+                continue
+            if base not in base_to_ext or ext == '.png':
+                base_to_ext[base] = ext
+
+        image_paths = [
+            os.path.join(self.image_dir, base + ext)
+            for base, ext in base_to_ext.items()
+        ]
+        return image_paths
+
+    def __len__(self):
+        return len(self.image_paths)
+
+    def __getitem__(self, idx):
+        path = self.image_paths[idx]
+        image = Image.open(path).convert('RGB')
+        img, padding, hw_og_dim = self.segmentation_transform(image)
+        padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
+        hw_og_dim = torch.tensor(hw_og_dim, dtype=torch.int64)  # shape (2,)
+        return img, path, padding, hw_og_dim
 
 class TailDataset(Dataset):
     """ 
@@ -133,12 +226,10 @@ class TailDataset(Dataset):
             self.max_height = max(self.max_height, height)
             self.max_width = max(self.max_width, width)
         
-        # Step 1: get the limiting square dimension rounded up to nearest multiple of 16
+        # get the limiting square dimension rounded up to nearest multiple of 16
         max_dim = max(self.max_height, self.max_width)
         self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
-
         print(f"All images will be padded/cropped to: {self.limiting_dim_16}x{self.limiting_dim_16}")
-
 
         # ensuring that training data is as large as needs to be for many augmentations 
         if self.dataset_type == "train":

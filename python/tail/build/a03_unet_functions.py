@@ -38,7 +38,8 @@ from cellpose import io, metrics, dynamics
 
 ## loading in TailDataset
 from a02_dataset_transformations import TailDataset
-from a02_dataset_transformations import InferenceDataset
+from a02_dataset_transformations import PatchInferenceDataset
+from a02_dataset_transformations import TailInferenceDataset
 import a04_utils as utils
 
 ## ALL THESE FUNCTIONS ARE FROM https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
@@ -466,6 +467,10 @@ def check_sigmoid(x, threshold = 0.95):
     args:
         x (np.ndarray or torch.Tensor): Input data.
         threshold (flt): Proportion of values in (0.01, 0.99) required to assume sigmoid was already applied.
+        
+    returns:
+        sigmoid - transformed value if <threshold of values are b/w 0-1
+            in original provided format
     """
     if isinstance(x, torch.Tensor): # tensor
         in_range = (x >= 0) & (x <= 1)
@@ -484,7 +489,39 @@ def check_sigmoid(x, threshold = 0.95):
     else:
         raise TypeError("Input must be a torch.Tensor or numpy.ndarray")
 
+def randomized_label_map(label_image: np.ndarray, seed: int = 42) -> np.ndarray:
+    """
+    Remap each non-zero label in `label_image` to a unique random value in [1, 255].
+    Zeros remain zeros.
+    args:
+        label_image (np.ndarray): 2D array of integer labels.
+        seed (int): RNG seed for reproducibility.
+    returns:
+        np.ndarray: Same img as `label_image` with remapped labels
+    """
+    unique_labels = np.unique(label_image)
+    # exclude background=0
+    labels_to_shuffle = unique_labels[unique_labels != 0]
 
+    if len(labels_to_shuffle) > 255:
+        raise ValueError(
+            f"Too many labels ({len(labels_to_shuffle)}) to map uniquely into 1–255."
+        )
+    rng = np.random.default_rng(seed)
+    # sample without replacement from 1..255
+    new_values = rng.choice(
+        np.arange(1, 256, dtype=np.uint8),
+        size=len(labels_to_shuffle),
+        replace=False
+    )
+    # build the remapping dict
+    label_remap = {0: 0}
+    label_remap.update(zip(labels_to_shuffle.tolist(), new_values.tolist()))
+
+    # apply mapping
+    remapped = np.vectorize(label_remap.get, otypes=[np.uint8])(label_image)
+    return remapped
+  
 ## function for instance segmenation approaches 
 def compare_instance_seg(y_pred, 
                          img, 
@@ -498,7 +535,7 @@ def compare_instance_seg(y_pred,
                          med_cell_area = 10, 
                          ninety_five_perc_area = 19, 
                          save_prob_maps = False,
-                         save_fps_img = False):
+                         save_fps_dir = None):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -652,7 +689,31 @@ def compare_instance_seg(y_pred,
                                               med_cell_area = med_cell_area, 
                                               ninety_five_perc_area= ninety_five_perc_area,
                                               niter = 20)
-                                              
+            if save_fps_dir is not None:                                         
+                splatter_mask = randomized_label_map(fps_mask)
+                dpi = 300  # or 600 if you like
+                if isinstance(ig, torch.Tensor):
+                    ig_col = ig.cpu().numpy()
+                else:
+                    ig_col = ig
+                ig_col_float = ig_col / 255    
+
+                #   2‐row figure
+                fig, axes = plt.subplots(
+                    nrows=2, ncols=1,
+                    figsize=(6, 6),
+                    dpi=dpi,
+                    constrained_layout=True)
+                    
+                axes[0].imshow(splatter_mask, cmap='nipy_spectral', interpolation='nearest')
+                axes[0].axis('off')
+                axes[1].imshow(np.clip(ig_col_float, 0.0, 1.0), interpolation='nearest')
+                axes[1].axis('off')
+                save_path = os.path.join(save_fps_dir, f"{os.path.splitext(im_pth)[0]}_cellseg.png")
+                print("Saving image to:", save_path)
+                fig.savefig(save_path, dpi=dpi, bbox_inches='tight', pad_inches=0)
+                plt.close(fig)
+                
             ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
             # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
             # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
@@ -784,47 +845,82 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     return fractional_cells 
   
 
-def gen_original_dimension_mask(pred_mask, og_dimensions, padding, mask = True):
+def gen_original_dimension_mask(pred_mask, 
+                                og_dimensions, 
+                                padding,
+                                cellprob_threshold = 0.5):
     '''
     pred_mask(np_array) : predicted mask for interpolated, resized (shrunk) images
     og_dimensions(tuple of 2 integers): should by WidthXHeight of original image
     padding(tuple: 4 of two integers): padding that created original larger, square image that was subsequently interpolated
     '''
     ## previous padding that created large square image before OG interpolation
-    prev_left_pad = padding[0]
-    prev_top_pad = padding[1]
-    prev_right_pad = padding[2]
-    prev_bottom_pad = padding[3]
-    
+    prev_left_pad, prev_top_pad, prev_right_pad, prev_bottom_pad = padding
+
     large_square_height = int(prev_top_pad + prev_bottom_pad +og_dimensions[1])
     large_square_width = int(prev_left_pad + prev_right_pad + og_dimensions[0])
     
     if large_square_width != large_square_height:
-      print(f"Height ({large_square_height}) and Width ({large_square_width}) are not equal")
-      return None
-    
+      raise ValueError(f"Height ({large_square_height}) and Width ({large_square_width}) are not equal")
+
     ## calculate cutoff points
     right_slice_dim = large_square_height-prev_right_pad
     top_slice_dim = large_square_height-prev_top_pad
     
-    if mask == True:
-      pred_mask_copy = pred_mask
-      pred_mask_copy[pred_mask_copy < 0] = 0
-      pred_mask_copy[pred_mask_copy > 0] = 1
-      pil = Image.fromarray((pred_mask_copy * 255).astype(np.uint8))
+    if isinstance(pred_mask, torch.Tensor):
+        y_probs = check_sigmoid(pred_mask)
+        y_probs = y_probs.detach().cpu().numpy()  ## cleaning up y_pred to be binary label
+        y_probs = y_probs.squeeze()
+    elif isinstance(pred_mask, np.ndarray):
+        y_probs = check_sigmoid(pred_mask)
+        y_probs = y_probs.squeeze()
     else:
-      pil = Image.fromarray(pred_mask_copy.astype(np.uint8))
-  
-    
+        raise TypeError("y_probs map type is {type(ypd)} not np.ndarray or .Tensor")
+      
+    yb = (y_probs >= cellprob_threshold).astype(np.uint8)
+    pil = Image.fromarray((yb * 255).astype(np.uint8))
+
     resize_square_mask = transforms.Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
     large_square_pred_mask = resize_square_mask(pil)
     
     # back to numpy, and restore 0/1 or 0/1/2/3/4/...N for cells
     large_square_pred_mask_np = np.array(large_square_pred_mask)
       
-    og_image = large_square_pred_mask_np[prev_bottom_pad:top_slice_dim, prev_left_pad:right_slice_dim]
+    y0, y1 = prev_top_pad, prev_top_pad + og_dimensions[1]
+    x0, x1 = prev_left_pad, prev_left_pad + og_dimensions[0]
+    og_image = large_square_pred_mask_np[y0:y1, x0:x1]
     return(og_image)
 
+def gen_original_dimension_mask_batchwise(
+    y_pred, 
+    paths, 
+    padding, 
+    hw_og_dim, 
+    cellprob_threshold=0.5
+):
+    """
+    y_pred (Tensor[B,...]): model outputs for B images
+    paths (List[str] length B): original image filepaths
+    padding_batch (Tensor[B,4]): per-sample (left,top,right,bottom)
+    og_dim_batch   (Tensor[B,2]): per-sample (orig_w,orig_h)
+    """
+    # Iterate over each sample in the batch
+    for pmask, im_path, pad_tensor, og_tensor in zip(y_pred, paths, padding, hw_og_dim):
+        #Convert to plain Python tuples
+        pad    = tuple(pad_tensor.tolist())   # (left, top, right, bottom)
+        og_dim = tuple(og_tensor.tolist())    # (orig_w, orig_h)
+
+        print(f"IN BATCHWISE PADDING {pad}")
+
+        #  save the mask
+        mk_path = im_path.replace(".png", "_mask.png")
+        og_dim_mask = gen_original_dimension_mask(
+            pred_mask         = pmask,
+            og_dimensions     = og_dim,
+            padding           = pad,
+            cellprob_threshold= cellprob_threshold
+        )
+        Image.fromarray(og_dim_mask).save(mk_path)
                 
 ## unique_model_path
 #model_path = os.path.join(output_path,save_pth)
@@ -1045,7 +1141,7 @@ def train_unet(root_dir,
                                       med_cell_area=med_cell_area, 
                                       ninety_five_perc_area=ninety_five_perc_area,
                                       save_prob_maps = False,
-                                      save_fps_img = False)
+                                      save_fps_dir = None)
                 ap_dfs.append(ap_metrics_df)
             
             if mask_type == "hspc":
@@ -1191,7 +1287,7 @@ def train_unet(root_dir,
                                           med_cell_area=med_cell_area, 
                                           ninety_five_perc_area=ninety_five_perc_area, 
                                           save_prob_maps = False,
-                                          save_fps_img = False)
+                                          save_fps_dir = None)
                                 
                     ap_dfs.append(ap_metrics_df)
   
@@ -1619,7 +1715,7 @@ def test_unet(model_path,
                                       med_cell_area=8.9980950365118, 
                                       ninety_five_perc_area=14.0, 
                                       save_prob_maps = True,
-                                      save_fps_img = False)
+                                      save_fps_dir = None)
 
                 ap_dfs.append(ap_metrics_df)
     
@@ -1718,7 +1814,7 @@ def run_unet(model_path,
               batch_size = 16,
               fract_cell_threshold = 0.7,
               needs_interpol = False,
-              mask_type = "tail",
+              mask_type = "hspcs",
               implementation = "Unet", 
               save_prob_maps = True):
     """
@@ -1732,7 +1828,9 @@ def run_unet(model_path,
     output_path (str): path for csv of metrics on test images
     batch_size (int): number of images/masks per batch
     fract_cell_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
-    mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
+    mask_type(str) : either "tail" or "hspc" -- here this refers to the "goals" of running UNET
+      -- the "hspcs" refers to running a HSPC model on CHT patches to create probs.npy maps
+      -- the "tail" refers to running a CHT "tail" model on full images to create CHT images (_mask.png)
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
     save_prob_maps (bol): save the probability maps -- esp when computing for full image
     output:
@@ -1791,15 +1889,17 @@ def run_unet(model_path,
     metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
     spec_output_csv = os.path.join(output_path,csv_save_name)
     metric_output_csv = os.path.join(root_dir,metric_save_name)
-
-    # Create the test dataset / loader
-    inf_dataset = InferenceDataset(image_dir=root_dir)
-
-    inf_loader = DataLoader(
-        inf_dataset,
-        batch_size=batch_size,
-        shuffle=True)
+    
+      ## create the test dataset / loader
+    if mask_type == "hspc":
+        inf_dataset = PatchInferenceDataset(image_dir=root_dir)
+    elif mask_type == "tail":
+        inf_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = aug_type)
         
+    inf_loader = DataLoader(inf_dataset,
+                            batch_size=batch_size,
+                            shuffle=True)
+
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -1816,26 +1916,44 @@ def run_unet(model_path,
     ## loading in state dict -- this rn will be epoch 20
     model.load_state_dict(torch.load(model_path))
     
-    ap_dfs = []
-    for idx, (img, image_path) in enumerate(tqdm(inf_loader, position=0, leave=True)):
-        img = img.float().to(device)
-        y_pred = model(img)
-        ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
-                              img=img, 
-                              mask=None, 
-                              image_path=image_path, 
-                              cht_binary=None, 
-                              thresholds = [0.25, 0.50, 0.75], 
-                              epoch=0,
-                              train_test = "test", 
-                              cellprob_thresholds = [0.5],
-                              med_cell_area=8.9980950365118, 
-                              ninety_five_perc_area=14.0, 
-                              save_prob_maps = True,
-                              save_fps_img = False)
-        ap_dfs.append(ap_metrics_df)   
-        print("Returned df:\n", ap_metrics_df)
-        print("Shape:", ap_metrics_df.shape)
-    metrics_df = pd.concat(ap_dfs)    
-    metrics_df.to_csv(metric_output_csv, index=False)
-
+    if mask_type == "hspc":
+        ap_dfs = []
+        for idx, (img, path) in enumerate(tqdm(inf_loader, position=0, leave=True)):
+            img = img.float().to(device)
+            y_pred = model(img)
+            ap_metrics_df, med_cell_area, ninety_five_perc_area = compare_instance_seg(y_pred=y_pred, 
+                                  img=img, 
+                                  mask=None, 
+                                  image_path=path, 
+                                  cht_binary=None, 
+                                  thresholds = [0.25, 0.50, 0.75], 
+                                  epoch=0,
+                                  train_test = "test", 
+                                  cellprob_thresholds = [0.5],
+                                  med_cell_area=8.9980950365118, 
+                                  ninety_five_perc_area=14.0, 
+                                  save_prob_maps = save_prob_maps,
+                                  save_fps_dir = None)
+            ap_dfs.append(ap_metrics_df)   
+            print("Returned df:\n", ap_metrics_df)
+            print("Shape:", ap_metrics_df.shape)
+        metrics_df = pd.concat(ap_dfs)    
+        metrics_df.to_csv(metric_output_csv, index=False)
+    elif mask_type == "tail":
+        for idx, (img, path, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
+            img = img.float().to(device)
+            y_pred = model(img)
+            for img, pred, pad, og, path in zip(img, y_pred, padding, hw_og_dim, path):
+                  left, top, right, bottom = pad.tolist()
+                  orig_w, orig_h  = og.tolist()
+                  # generate mask 
+                  mask = gen_original_dimension_mask(
+                      pred_mask = pred,
+                      og_dimensions = (orig_w, orig_h),
+                      padding = (left, top, right, bottom),
+                      cellprob_threshold=0.5)
+                  Image.fromarray(mask).save(path.replace(".png", "_mask.png"))
+                  if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
+                      print("\nSuccessfully saved mask for {os.path.basename(path)}")
+    else:
+        raise ValueError("mask_type needs to be hspc or tail: {mask_type}")

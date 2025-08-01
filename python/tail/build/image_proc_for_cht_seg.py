@@ -590,7 +590,7 @@ def assemble_probs_per_dir(image_dir: str,
                                                   med_cell_area=9.5, 
                                                   ninety_five_perc_area=17,
                                                   save_prob_maps = False,
-                                                  save_fps_img = True)
+                                                  save_fps_dir = image_dir.replace("crop_and_rotated", "stitched"))
                                               
     metric_output_csv = os.path.join(
         image_dir, 
