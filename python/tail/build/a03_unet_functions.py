@@ -532,8 +532,8 @@ def compare_instance_seg(y_pred,
                          epoch, 
                          train_test,
                          cellprob_thresholds,
-                         med_cell_area = 10, 
-                         ninety_five_perc_area = 19, 
+                         med_cell_area = 9, 
+                         ninety_five_perc_area = 14, 
                          save_prob_maps = False,
                          save_fps_dir = None):
     '''
@@ -579,13 +579,19 @@ def compare_instance_seg(y_pred,
     # iteration
     if mask is not None and cht_binary is not None:
         iterator = zip(y_pred, img, mask, image_path, cht_binary)
+    elif mask is None and cht_binary is not None:    
+          iterator = zip(y_pred, img, image_path, cht_binary)
     else:
         iterator = zip(y_pred, img, image_path)
-    
+      
+
     # iterate
     for items in iterator:
         if mask is not None and cht_binary is not None:
             ypd, ig, mk, im_pth, cht_bin = items
+        elif mask is None and cht_binary is not None:    
+            ypd, ig, im_pth, cht_bin = items
+            mk = None
         else:
             ypd, ig, im_pth = items
             mk = None
@@ -603,7 +609,7 @@ def compare_instance_seg(y_pred,
         else:
             raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
         
-        if mk:
+        if mk is not None:
             if isinstance(mk, torch.Tensor):
                 mask_np = mk.cpu().numpy()
                 mask_np = mask_np.squeeze()
@@ -618,7 +624,7 @@ def compare_instance_seg(y_pred,
             mask_np, _, _ = relabel_sequential(mask_np)
   
         
-        if cht_bin:
+        if cht_bin is not None:
             if isinstance(cht_bin, torch.Tensor):
                 cht_binary_np = cht_bin.cpu().numpy()
             elif isinstance(cht_bin, np.ndarray):
@@ -646,13 +652,13 @@ def compare_instance_seg(y_pred,
         ## squeeze so no (1,1024,1024)
         img_np = img_np.squeeze()
         
-        if cht_bin and y_probs.shape != cht_binary_np.shape:
+        if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         
         ## make sure only predicted cells are in cht  
         for cell_prob in cellprob_thresholds:
             yb = (y_probs >= cell_prob).astype(np.uint8)
-            if cht_bin:
+            if cht_bin is not None:
                 yb = yb * cht_binary_np.astype(np.uint8)
 
             ## baseline connected components 
@@ -1048,7 +1054,6 @@ def train_unet(root_dir,
     if starting_model is not None:
         model.load_state_dict(torch.load(starting_model))
         print(f"Loading model {starting_model}")
-
     
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate)
 

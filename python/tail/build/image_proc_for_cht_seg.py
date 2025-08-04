@@ -121,7 +121,8 @@ def dir_image_proc_cht(root_dir,
                       patch_height = None, 
                       cht_final_dim = None, 
                       print_img = True, 
-                      create_weight_maps = True):
+                      create_weight_maps = True,
+                      rotation_marigin = None):
   """
   root_dir (str):
   In this directory we need three aspects to each image in the same directory:
@@ -222,18 +223,55 @@ def dir_image_proc_cht(root_dir,
                 print("Diff between centroids was not valid number")
               
             print(f"rot angle:{rot_angle}")
-            ## rotate   
-            img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=True)
-            mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(mask_image.dtype)
-            ## make sure still have same integers as before for labelling
-            assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
-            
-            if os.path.exists(seg_cell_path):
-                cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=True, order=0, preserve_range=True).astype(cell_seg.dtype)
-                assert np.array_equal(np.sort(np.unique(cell_seg)), np.sort(np.unique(cell_seg_rot))), f"{img_path}\nCell Int Values are not equal\nBefore rotation: {np.unique(cell_seg)}\nAfter rotation: {np.unique(cell_seg_rot)}"
+            ## rotate 
+            if rotation_marigin is not None:
+                if (180-rotation_marigin) < rot_angle < (180+rotation_marigin):
+                    if img_np.ndim == 3:
+                        img_np_rot = img_np[:, ::-1, :]
+                    elif img_np.ndim == 2:
+                        img_np_rot  = img_np[:, ::-1]
+                    else:
+                        raise ValueError(f"Image Needs to have 2 or 3 channels but is {img_np.ndim}")
+                      
+                    mask_image_rot = mask_image[:, ::-1]
+                    if os.path.exists(seg_cell_path):
+                        cell_seg_rot = np.fliplr(cell_seg)
+                    else:
+                        cell_seg_rot = None
+                elif -rotation_marigin < rot_angle < rotation_marigin or rot_angle > (360-rotation_marigin):
+                    img_np_rot    = img_np
+                    mask_image_rot = mask_image
+                    if os.path.exists(seg_cell_path):
+                        cell_seg_rot = cell_seg
+                    else:
+                        cell_seg_rot = None
+                else:    
+                    img_np_rot = rotate(img_np, rot_angle, center = (y_mask, x_mask), resize=False)
+                    mask_image_rot = rotate(mask_image, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
+                    ## make sure still have same integers as before for labelling
+                    assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
+                    if os.path.exists(seg_cell_path):
+                        cell_seg_rot = rotate(cell_seg, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
+                        orig_vals = set(np.unique(cell_seg))
+                        rot_vals  = set(np.unique(cell_seg_rot))
+                        diff = orig_vals.symmetric_difference(rot_vals)
+                        assert (len(diff) / len(orig_vals)) < 0.05 , f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
+                    else:
+                        cell_seg_rot = None
             else:
-                cell_seg_rot = None
-                
+                img_np_rot = rotate(img_np, rot_angle, center = (y_mask, x_mask), resize=False)
+                mask_image_rot = rotate(mask_image, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
+                ## make sure still have same integers as before for labelling
+                assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
+                if os.path.exists(seg_cell_path):
+                    cell_seg_rot = rotate(cell_seg, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
+                    orig_vals = set(np.unique(cell_seg))
+                    rot_vals  = set(np.unique(cell_seg_rot))
+                    diff = orig_vals.symmetric_difference(rot_vals)
+                    assert (len(diff) / len(orig_vals)) < 0.05 , f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
+                else:
+                    cell_seg_rot = None
+
             # label connected components in the binary image
             labels_rot = label(mask_image_rot)
             
@@ -344,6 +382,7 @@ def dir_image_proc_cht(root_dir,
           crop_cell_seg =  cell_seg_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
           crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
           shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
+          new_seg_npy_path = os.path.join(cht_train_dir,root_name+'_seg.npy')
           np.save(new_seg_npy_path, crop_and_pad_cell_seg)
 
       ## creating bounding box crop images and masks
@@ -364,7 +403,6 @@ def dir_image_proc_cht(root_dir,
   
       new_mask_path = os.path.join(cht_train_dir,root_name+'_mask.png')
       new_image_path = os.path.join(cht_train_dir,root_name+'.png')
-      new_seg_npy_path = os.path.join(cht_train_dir,root_name+'_seg.npy')
   
       ## saving mask, image, and seg_npy to new, specified directory
       new_image_png = Image.fromarray(crop_and_pad_img_uint8, mode="RGB")
@@ -543,11 +581,17 @@ def assemble_probs_per_dir(image_dir: str,
     returns:
     ap_metrics_df (str): metrics for full-size images at image_dir/stitched dir
     '''
+
     if not os.path.isdir(image_dir):
         os.path.expanduser(image_dir)
     if not os.path.isdir(patch_dir):
         os.path.expanduser(patch_dir)
+    
+    target_dir = image_dir.replace(os.path.basename(image_dir), "stitched")
+    if not os.path.isdir(target_dir):
+        os.makedirs(target_dir, exist_ok = True)
 
+    base_dir = os.path.dirname(image_dir) 
     ## get images
     images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not f.endswith("_mask.png")]
     
@@ -565,12 +609,12 @@ def assemble_probs_per_dir(image_dir: str,
         if len(output) == 5:
             prob_np, img_np, hspcs_np, img_path, cht_mask_np = output
             all_hspcs.append(hspcs_np)
-            all_cht_masks.append(cht_mask_np)
         elif len(output) == 4:
             prob_np, img_np, img_path, cht_mask_np = output
         else:
           raise ValueError("Should be 4 or 5 value output from assemble_prob_maps\n as no cell ground truths for inference")
         
+        all_cht_masks.append(cht_mask_np)
         all_probs.append(prob_np)
         all_imgs.append(img_np)
         all_img_paths.append(img_path)
@@ -587,14 +631,14 @@ def assemble_probs_per_dir(image_dir: str,
                                                   epoch=0,
                                                   train_test = "train",
                                                   cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], 
-                                                  med_cell_area=9.5, 
-                                                  ninety_five_perc_area=17,
+                                                  med_cell_area=9, 
+                                                  ninety_five_perc_area=14,
                                                   save_prob_maps = False,
-                                                  save_fps_dir = image_dir.replace("crop_and_rotated", "stitched"))
+                                                  save_fps_dir = target_dir)
                                               
     metric_output_csv = os.path.join(
-        image_dir, 
-        f"{os.path.basename(image_dir)}_stitched_ap_metrics.csv"
+        target_dir, 
+        f"{os.path.basename(base_dir)}_stitched_ap_metrics.csv"
     ) 
     print("Saving to:", metric_output_csv)
     print("Metric DataFrame shape:", ap_metrics_df.shape)

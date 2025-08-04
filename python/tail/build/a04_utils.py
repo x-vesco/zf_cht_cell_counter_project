@@ -603,8 +603,11 @@ def fps_whole_one_img(wshd_mask,
             labels=mask.astype(np.uint8),
         )
         peak_count = peaks.shape[0]
-
-        if p.area > ninety_five_perc_area and p.area > (2*med_cell_area) and peak_count > 1 and p.area < (10*med_cell_area): ## added in last arguement bc computationally expensive
+        
+        cond_mid = (2*med_cell_area < p.area < 50*med_cell_area) and (peak_count > 1)
+        cond_large = (2.5*med_cell_area < p.area < 50*med_cell_area)
+        
+        if p.area > ninety_five_perc_area and (cond_mid or cond_large):
             start_index, n_pos_cell = fps_split(region = p, 
                                                 full_mask = after_fps_mask, 
                                                 med_cell_area = med_cell_area, 
