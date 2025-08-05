@@ -506,9 +506,7 @@ class TailDataset(Dataset):
             wgt_map = np.load(wgt_npy_path, allow_pickle=True)
         else:
             wgt_map = np.ones((mask.shape[0], mask.shape[1]), dtype=np.float32)
-            print(wgt_map.shape)
-        
-            
+
         # Apply transformations
         if self.dataset_type == "train":
             image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)

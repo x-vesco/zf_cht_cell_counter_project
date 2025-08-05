@@ -1,32 +1,17 @@
 import copy
 import sys
 import os
-import random
-import shutil
-import zipfile
-from math import atan2, cos, sin, sqrt, pi, log
-import pandas as pd
-import matplotlib.pyplot as plt
-import numpy as np
-import torch
-import cv2
-import torch.nn as nn
-import torch.nn.functional as F
-import torchvision.transforms as transforms
-from PIL import Image
-from numpy import linalg as LA
-from torch import optim, nn
-from torch.utils.data import DataLoader, random_split
-from torch.utils.data.dataset import Dataset
-from torchvision import transforms
-from tqdm import tqdm
-import polars as pl
+
+current_dir = os.path.dirname(__file__)
+build_path = current_dir.replace(os.path.basename(current_dir), "build")
+# prepend so it’s searched before everything else
+sys.path.insert(0, build_path)
 
 ## loading in all functions to complete pipeline
 import a01_img_mask_preproc as prp
 import a02_dataset_transformations as tfm
-import a03_unet_functions as unf
-import image_proc_for_cht_seg as img_proc
+import a03_cht_patch_proc as cht_proc
+import a06_deployed_loops as unf
 
   ## model directory
 model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
@@ -47,30 +32,33 @@ chem_screen_cht_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_p
 stitched_10x_hspcs_patches = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch')
 chem_screen_hspcs_patches = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch')
 
-#  ## creating overlapping CHT patches in patch_dir
-# csph, ratio = img_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
-#                                                cht_train_dir = chem_screen_cht_dir,
-#                                                patch_dir = chem_screen_hspcs_patches,
-#                                                patch_height = None,
-#                                                print_img = False)
-
-# csph = int(128)
-# 
-#  ## using that found patch height to create patches on stitched images
-# img_proc.dir_image_proc_cht(root_dir = stitched_10x_gt_masks,
-#                              cht_train_dir = stitched_10x_cht_dir,
-#                              patch_dir = stitched_10x_hspcs_patches,
-#                              patch_height = csph,
-#                              print_img = False)
-
-
+  ## creating overlapping CHT patches in patch_dir
+cht_final_dim, ph = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+                                                cht_train_dir = chem_screen_cht_dir,
+                                                patch_dir = chem_screen_hspcs_patches,
+                                                cht_final_dim = None, 
+                                                patch_height = None,
+                                                print_img = False, 
+                                                create_weight_maps = True,
+                                                rotation_marigin = None)
+                                               
+   ## using that found patch height to create patches on stitched images
+cht_final_dim, ph = cht_proc.dir_image_proc_cht(root_dir = stitched_10x_gt_masks,
+                                                cht_train_dir = stitched_10x_cht_dir,
+                                                patch_dir = stitched_10x_hspcs_patches,
+                                                cht_final_dim = None, 
+                                                patch_height = ph,
+                                                print_img = False, 
+                                                create_weight_maps = True,
+                                                rotation_marigin = None)
+                                                
 # directory for both train_test splits
 stitched_10x_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch_split')
 chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch_split')
 # creating pngs for .json where black=bg 1(255,255,255)=ROI (CHT region)
 
-# prp.png_train_test_part(stitched_10x_hspcs_patches, stitched_10x_new, perc_test = 0.2)
-# prp.png_train_test_part(chem_screen_hspcs_patches, chem_screen_new, perc_test = 0.2)
+prp.png_train_test_part(stitched_10x_hspcs_patches, stitched_10x_new, perc_test = 0.2)
+prp.png_train_test_part(chem_screen_hspcs_patches, chem_screen_new, perc_test = 0.2)
 
 
 tenx_model_path = unf.train_unet(root_dir = stitched_10x_new,

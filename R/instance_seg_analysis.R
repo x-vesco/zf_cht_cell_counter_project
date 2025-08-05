@@ -378,3 +378,8 @@ full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects
 full_img_stch_ap_plot <- create_metrics_plot(df = full_img_stch_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Validation Full Keyence Images")
 full_img_stch_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
 full_img_stch_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
+
+full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_training_imgs/crop_and_rotated/crop_and_rotated__cellcounts_08_05_2025.csv")
+full_img_stch_ap_plot <- create_metrics_plot(df = full_img_stch_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Validation Full Keyence Images")
+
+

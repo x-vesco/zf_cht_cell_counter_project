@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 import os
-
+from datetime import datetime
 from skimage.draw import ellipse
 from skimage.measure import label, regionprops, regionprops_table
 from skimage.filters import gaussian, threshold_otsu
@@ -13,7 +13,6 @@ from skimage.transform import rotate
 from skimage.io import imread
 
 import a04_utils as utils
-import a03_unet_functions as unf
 
 def find_img_strides(img_width,
                     patch_height,
@@ -246,12 +245,12 @@ def dir_image_proc_cht(root_dir,
                     else:
                         cell_seg_rot = None
                 else:    
-                    img_np_rot = rotate(img_np, rot_angle, center = (y_mask, x_mask), resize=False)
-                    mask_image_rot = rotate(mask_image, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
+                    img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
+                    mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
                     ## make sure still have same integers as before for labelling
                     assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
                     if os.path.exists(seg_cell_path):
-                        cell_seg_rot = rotate(cell_seg, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
+                        cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
                         orig_vals = set(np.unique(cell_seg))
                         rot_vals  = set(np.unique(cell_seg_rot))
                         diff = orig_vals.symmetric_difference(rot_vals)
@@ -259,12 +258,12 @@ def dir_image_proc_cht(root_dir,
                     else:
                         cell_seg_rot = None
             else:
-                img_np_rot = rotate(img_np, rot_angle, center = (y_mask, x_mask), resize=False)
-                mask_image_rot = rotate(mask_image, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
+                img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
+                mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
                 ## make sure still have same integers as before for labelling
                 assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
                 if os.path.exists(seg_cell_path):
-                    cell_seg_rot = rotate(cell_seg, rot_angle, center = (y_mask, x_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
+                    cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
                     orig_vals = set(np.unique(cell_seg))
                     rot_vals  = set(np.unique(cell_seg_rot))
                     diff = orig_vals.symmetric_difference(rot_vals)
@@ -311,12 +310,10 @@ def dir_image_proc_cht(root_dir,
       if patch_height is None:
             ## height for bounding box of images
           heights = np.array([info["height"] for info in cht_info.values()])
-          print(f"heights {heights}")
           three_qr = np.percentile(heights, 75)
           one_qr = np.percentile(heights, 25)
           iqr = three_qr - one_qr
           non_outliers = heights[heights <= (three_qr + (iqr*1.5))]
-          print(non_outliers)
           max_non_out_height = np.max(non_outliers) ## max non-outlier height
           max_sqr = (math.ceil(max_non_out_height / 16)) * 16
           print(f"Patches dims will be {max_sqr}x{max_sqr}")
@@ -486,7 +483,6 @@ def assemble_prob_maps(large_img_filepath,
             cht_seg_pth = pth.replace("_probs.npy", "_mask.png")
             cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
             cht_seg_nps.append(cht_seg_np)
-            print("Loaded img shape:", img_np.shape)
             patch_nps.append(patch_np)
             img_nps.append(img_np)
             patch_dims.append(patch_np.shape)
@@ -572,7 +568,10 @@ def assemble_prob_maps(large_img_filepath,
 def assemble_probs_per_dir(image_dir: str, 
                            patch_dir : str, 
                            cht_final_dim: int,
-                           validation = True):
+                           validation = True,
+                           cellprob_thresholds = [0.5],
+                           med_cell_area = 10,
+                           ninety_five_perc_area = 15):
     '''
     args:
     image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
@@ -581,6 +580,7 @@ def assemble_probs_per_dir(image_dir: str,
     returns:
     ap_metrics_df (str): metrics for full-size images at image_dir/stitched dir
     '''
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
 
     if not os.path.isdir(image_dir):
         os.path.expanduser(image_dir)
@@ -588,10 +588,18 @@ def assemble_probs_per_dir(image_dir: str,
         os.path.expanduser(patch_dir)
     
     target_dir = image_dir.replace(os.path.basename(image_dir), "stitched")
+    
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok = True)
 
-    base_dir = os.path.dirname(image_dir) 
+    if image_dir.endswith("validation") or image_dir.endswith("crop_and_rotated"):
+        root_samples_name = os.path.basename(os.path.dirname(image_dir))
+        metric_save_name = (f"{root_samples_name}__cellcounts_{date_mm_dd_yyyy}.csv")
+        metric_output_csv = os.path.join(os.path.dirname(image_dir), metric_save_name)
+    else:
+        metric_save_name = (f"{root_samples_name}__cellcounts_{date_mm_dd_yyyy}.csv")
+        metric_output_csv = os.path.join(root_dir,metric_save_name)
+          
     ## get images
     images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not f.endswith("_mask.png")]
     
@@ -622,24 +630,20 @@ def assemble_probs_per_dir(image_dir: str,
     if not validation:
         all_hspcs = None
 
-    ap_metrics_df, _,_ = unf.compare_instance_seg(y_pred=all_probs, 
-                                                  img=all_imgs, 
-                                                  mask=all_hspcs, 
-                                                  image_path=all_img_paths, 
-                                                  cht_binary=all_cht_masks, 
-                                                  thresholds = [0.25, 0.50, 0.75], 
-                                                  epoch=0,
-                                                  train_test = "train",
-                                                  cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], 
-                                                  med_cell_area=9, 
-                                                  ninety_five_perc_area=14,
-                                                  save_prob_maps = False,
-                                                  save_fps_dir = target_dir)
+    ap_metrics_df, _,_ = utils.compare_instance_seg(y_pred=all_probs, 
+                                                    img=all_imgs, 
+                                                    mask=all_hspcs, 
+                                                    image_path=all_img_paths, 
+                                                    cht_binary=all_cht_masks, 
+                                                    thresholds = [0.25, 0.50, 0.75], 
+                                                    epoch=0,
+                                                    train_test = "train",
+                                                    cellprob_thresholds = cellprob_thresholds, 
+                                                    med_cell_area=9, 
+                                                    ninety_five_perc_area=14,
+                                                    save_prob_maps = False,
+                                                    save_fps_dir = target_dir)
                                               
-    metric_output_csv = os.path.join(
-        target_dir, 
-        f"{os.path.basename(base_dir)}_stitched_ap_metrics.csv"
-    ) 
     print("Saving to:", metric_output_csv)
     print("Metric DataFrame shape:", ap_metrics_df.shape)
     ap_metrics_df.to_csv(metric_output_csv, index=False)                                                

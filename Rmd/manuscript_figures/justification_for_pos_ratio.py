@@ -3,6 +3,43 @@ import numpy as np
 from statistics import stdev
 from skimage.measure import regionprops
 
+
+total_pos = 0
+total_neg = 0
+stch_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root"
+stchoffiles = os.listdir(stch_dir)
+heights = []
+widths = []
+cell_areas = []
+for f in stchoffiles:
+  if f.endswith("_seg.npy"):
+      mask = np.load(os.path.join(stch_dir, f), allow_pickle = True)
+      mask = mask.item()
+      mask = mask["masks"]
+      np_seg_props = regionprops(mask)
+      for n in np_seg_props:
+          cell_areas.append(n.area)
+      med_cell_area = np.mean(cell_areas)
+      std_cell_area = stdev(cell_areas)
+      ninety_five_perc_area = np.percentile(cell_areas, 95)
+
+      pos_cells = np.sum(mask > 0)
+      neg_cells = np.sum(mask == 0)
+      total_pos += pos_cells
+      total_neg += neg_cells
+      h, w = np.shape(mask)
+      heights.append(h)
+      widths.append(w)
+print(total_neg / total_pos)
+print("-------CHEM SCREEN IMAGES ONLY STATS BELOW-------")
+print(f"Average height:{sum(heights) / len(heights)}")
+print(f"Std height: {stdev(heights)}")
+print(f"Average width:{sum(widths) / len(widths)}")
+print(f"Std width: {stdev(widths)}")
+print(f"CELL size mean: {med_cell_area} 95th perecentile: {ninety_five_perc_area} stdev {std_cell_area}")
+
+
+
 total_pos = 0
 total_neg = 0
 stch_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
@@ -18,7 +55,8 @@ for f in stchoffiles:
       np_seg_props = regionprops(mask)
       for n in np_seg_props:
           cell_areas.append(n.area)
-      med_cell_area = np.median(cell_areas)
+      med_cell_area = np.mean(cell_areas)
+      std_cell_area = stdev(cell_areas)
       ninety_five_perc_area = np.percentile(cell_areas, 95)
 
       pos_cells = np.sum(mask > 0)
@@ -34,5 +72,5 @@ print(f"Average height:{sum(heights) / len(heights)}")
 print(f"Std height: {stdev(heights)}")
 print(f"Average width:{sum(widths) / len(widths)}")
 print(f"Std width: {stdev(widths)}")
-print(med_cell_area)
-print(ninety_five_perc_area)
+print(f"CELL size mean: {med_cell_area} 95th perecentile: {ninety_five_perc_area} stdev {std_cell_area}")
+
