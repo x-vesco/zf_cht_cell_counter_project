@@ -67,7 +67,8 @@ def gen_all_labelme(root_dir):
 def png_train_test_part(root_dir,
                         new_dir, 
                         perc_test = 0.2, 
-                        perc_val = None):
+                        perc_val = None,
+                        max_dim = 100000):
   """
   Creates a train and test directory with PNG images for custom dataset, with only
   those with seg_npy files added to test directory
@@ -90,7 +91,7 @@ def png_train_test_part(root_dir,
   ))
   hspc_annot_names = []
   hspc_no_annot_names = []
-  
+  large_root_names = []
   checked_root_names = []
   for root_name in root_names:
       tif_check = os.path.join(root_dir,root_name+'.tif')
@@ -104,8 +105,10 @@ def png_train_test_part(root_dir,
       image_dim_check = Image.open(fp_check)
       check_w, check_h = image_dim_check.size
       print(f"THE DIMENSIONS {check_w}, {check_h}")
-      if check_h <= 3076 and check_w <= 3076:
+      if check_h <= max_dim and check_w <= max_dim:
           checked_root_names.append(root_name)
+      else:
+          large_root_names.append(root_name)
 
   for checked_name in checked_root_names:
     if os.path.exists(os.path.join(root_dir,checked_name+'_seg.npy')): 
@@ -159,6 +162,8 @@ def png_train_test_part(root_dir,
   train_dir = os.path.join(new_dir,"train")
   test_dir = os.path.join(new_dir,"test")
   val_dir = os.path.join(new_dir, "validation")
+  large_dir = os.path.join(new_dir, "large_imgs")
+  
   ## create directory if doesn't exist 
   if not os.path.exists(train_dir):
       os.makedirs(train_dir)
@@ -208,5 +213,7 @@ def png_train_test_part(root_dir,
   convert_png_file_path_change(test_roots_all, root_dir, test_dir)
   if perc_val is not None:
       convert_png_file_path_change(val_roots_all, root_dir, val_dir)
+  if len(large_root_names) > 1:
+      convert_png_file_path_change(large_root_names, root_dir, large_dir)
 
   

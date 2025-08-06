@@ -134,7 +134,7 @@ class TailInferenceDataset(Dataset):
 
         if self.limiting_dim_16 >= 1024:
             # 1) compute the new height/width
-            target = math.ceil(self.limiting_dim_16 / 32) * 16
+            target = min(1024, math.ceil(self.limiting_dim_16 / 32) * 16)
             # at top‐level, define your resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
             # if image_patch is already a Tensor (C,H,W) in [0..1]:
@@ -320,6 +320,9 @@ class TailDataset(Dataset):
         mask_patch = TF.to_tensor(mask_patch)
         wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
         
+        if wgt_patch.ndim == 2:
+            wgt_patch = wgt_patch.unsqueeze(0)
+
         ## adds necessary # of pixels -- # [left, top, right, bottom]
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
@@ -328,7 +331,7 @@ class TailDataset(Dataset):
 
         if self.limiting_dim_16 > 1024:
             # 1) compute the new height/width
-            target = math.ceil(self.limiting_dim_16 / 32) * 16
+            target = min(1024, math.ceil(self.limiting_dim_16 / 32) * 16)
             
             # at top‐level, define your resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
@@ -451,7 +454,7 @@ class TailDataset(Dataset):
 
         if self.limiting_dim_16 >= 1024:
             # 1) compute the new height/width
-            target = math.ceil(self.limiting_dim_16 / 32) * 16
+            target = min(1024, math.ceil(self.limiting_dim_16 / 32) * 16)
             
             # at top‐level, define your resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
@@ -461,8 +464,7 @@ class TailDataset(Dataset):
             image_patch = resize_img(image_patch)
             mask_patch  = resize_mask(mask_patch)
             wgt_patch  = resize_mask(wgt_patch)
-            if torch.any(cht_binary > 0):
-                cht_binary  = resize_mask(cht_binary)
+            cht_binary  = resize_mask(cht_binary)
             
             # print("  image:", image_patch.shape, 
             #       "  mask:", mask_patch.shape)
@@ -490,8 +492,9 @@ class TailDataset(Dataset):
         image = Image.open(img_path).convert("RGB")
         
         if mask_type == "tail":
-            mask = Image.open(mask_path).convert("L")
-            cht_binary = torch.zeros((1, *mask.size[::-1]), dtype=torch.int8)
+            mask_pil = Image.open(mask_path).convert("L")
+            mask = np.array(mask_pil)
+            cht_binary = torch.zeros((1, mask.shape[0], mask.shape[1]), dtype=torch.int8)
         elif mask_type == "hspc":
             mask = np.load(mask_path, allow_pickle=True).astype(np.int32)
             cht_path = img_path.replace(".png", "_mask.png")
@@ -505,7 +508,7 @@ class TailDataset(Dataset):
         if os.path.exists(wgt_npy_path):
             wgt_map = np.load(wgt_npy_path, allow_pickle=True)
         else:
-            wgt_map = np.ones((mask.shape[0], mask.shape[1]), dtype=np.float32)
+            wgt_map = np.ones_like(mask, dtype=np.float32)
 
         # Apply transformations
         if self.dataset_type == "train":

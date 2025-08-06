@@ -1,7 +1,7 @@
 import os
 import re
 import random
-from math import sqrt, floor
+from math import sqrt
 from statistics import stdev
 import numpy as np
 import pandas as pd
@@ -552,7 +552,7 @@ def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
     '''
     best_mask = None
     best_score = np.inf
-    n_pos_cell = max(1, floor(region.area / med_cell_area))
+    n_pos_cell = max(1, round(region.area / med_cell_area))
     coords = region.coords
     for itr in range(niter+1):
         fps = [coords[np.random.choice(len(coords))]]
@@ -836,13 +836,14 @@ def compare_instance_seg(y_pred,
             cc_label = label(yb, return_num = True)
             cc_label_mask, n_cells = cc_label
             ## do not want cc_label_mask with many 1-pixel peaks
-            cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
-            cc_label_mask_seq, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+            if np.max(cc_label_mask) > 1:
+                cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+                cc_label_mask, _, _ = relabel_sequential(cc_label_mask_no_smalls)
     
             # intensity-based peaks per component
             coords = peak_local_max(
                 img_np,
-                labels=cc_label_mask_seq, 
+                labels=cc_label_mask, 
                 threshold_rel = 0.3,
                 min_distance=2, 
                 num_peaks_per_label=5)
@@ -857,8 +858,9 @@ def compare_instance_seg(y_pred,
             watershed_mask, _, _ = relabel_sequential(watershed_mask)
 
             ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
-            watershed_min = remove_small_objects(watershed_mask, min_size=4)
-            watershed_min = watershed_min.astype(np.int32) * ((yb > 0).astype(np.int32))
+            if np.max(watershed_mask) > 1:
+                watershed_mask = remove_small_objects(watershed_mask, min_size=4)
+            watershed_min = watershed_mask.astype(np.int32) * ((yb > 0).astype(np.int32))
             watershed_min, _, _ = relabel_sequential(watershed_min)
 
             fps_mask =fps_whole_one_img(wshd_mask = watershed_min, 
@@ -881,7 +883,7 @@ def compare_instance_seg(y_pred,
                 w = max(ig_pil.width, splatter_img.width)
                 h = ig_pil.height + splatter_img.height
                 
-                canvas = Image.new('RGB', (w, h), (0, 0, 0))  # black background (or pick white)
+                canvas = Image.new('RGB', (w, h), (0, 0, 0))  # black background
                 canvas.paste(splatter_img.convert('RGB'), (0, 0))
                 canvas.paste(ig_pil, (0, splatter_img.height))
                 canvas.save(save_path)
@@ -889,12 +891,6 @@ def compare_instance_seg(y_pred,
                 ig_pil.close()
                 splatter_img.close()
 
-                
-            ## ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
-            # recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
-            # cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
-            # max_size_fraction=0.1, device=torch.device("cpu"))
-            
             if mk is None:
                 fps_cellseg = regionprops(fps_mask)
                 
@@ -1000,7 +996,7 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
                             constant_values = 0)
     if seg_mask_resize.shape != pred_mask.shape:
         seg_mask_resize_img = Image.fromarray(seg_mask_resize.astype(np.uint8))
-        shrink_mask = transforms.Resize((target_h, target_w), interpolation=InterpolationMode.NEAREST)
+        shrink_mask = Resize((target_h, target_w), interpolation=InterpolationMode.NEAREST)
         seg_mask_resize_img_shrunk = shrink_mask(seg_mask_resize_img)
         seg_mask_resize_np = np.array(seg_mask_resize_img_shrunk)
         seg_mask_resize = np.rint(seg_mask_resize_np).astype(np.uint8)
@@ -1053,7 +1049,7 @@ def gen_original_dimension_mask(pred_mask,
     yb = (y_probs >= cellprob_threshold).astype(np.uint8)
     pil = Image.fromarray((yb * 255).astype(np.uint8))
 
-    resize_square_mask = transforms.Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
+    resize_square_mask = Resize((large_square_height, large_square_height), interpolation=InterpolationMode.NEAREST)
     large_square_pred_mask = resize_square_mask(pil)
     
     # back to numpy, and restore 0/1 or 0/1/2/3/4/...N for cells
@@ -1077,7 +1073,7 @@ def gen_original_dimension_mask_batchwise(
     hw_og_dim   (Tensor[B,2]): per-sample (orig_w,orig_h)
     """
     # Iterate over each sample in the batch
-    for pred, pad, og, path in zip(y_pred, padding, hw_og_dim, path):
+    for pred, pad, og, path in zip(y_pred, padding, hw_og_dim, paths):
           left, top, right, bottom = pad.tolist()
           orig_w, orig_h  = og.tolist()
           # generate mask 

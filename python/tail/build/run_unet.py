@@ -2,7 +2,7 @@ import argparse
 
 parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=os.getcwd(),
-                    help='Image directory: All images in this directory will be evalulated')
+                    help='Image directory: All images in this directory will be evaluated')
 parser.add_argument('--img_type', metavar='image_type', type=str, default="keyence",  # nargs='+',
                     help="""Currently supported trained models by training images:
                             "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
@@ -34,20 +34,26 @@ if __name__ == "__main__":
     import a03_cht_patch_proc as cht_proc
     import a06_deployed_loops as unf
 
+    model_root = '/workspace/ai_imaging_models/models'
+
     if args.img_type == "keyence":
-        cht_model_path = ""
-        hspc_model_path =
-        args.aug_type = "original"
-        args.rgb_to_grey = "stdgreyconv"        
+        cht_model_path = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth'
+        hspc_model_path = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
+        args.cht_aug_type = "original"
+        args.cht_rgb_to_grey = "stdgreyconv"   
+        args.hspc_aug_type = "original"
+        args.hspc_rgb_to_grey = "stdgreyconv"        
         args.patch_height = 96
         args.cht_final_dim = 
         args.med_cell_area = 9.239933101762512
         ninety_five_perc_area = 14.0
     elif args.img_type == "chem_screen":
         cht_model_path = ""
-        hspc_model_path = 
-        args.aug_type = "original"
-        args.rgb_to_grey = "stdgreyconv"        
+        hspc_model_path = "stdgreyconv_original_08_05_2025_patches_weight_ckpt.pth"
+        args.cht_aug_type = "original"
+        args.cht_rgb_to_grey = "stdgreyconv"   
+        args.hspc_aug_type = "original"
+        args.hspc_rgb_to_grey = "stdgreyconv"        
         args.patch_height = 128
         args.cht_final_dim = 1286
         args.med_cell_area = 10.580242861831309

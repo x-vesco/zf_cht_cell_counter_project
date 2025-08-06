@@ -108,14 +108,17 @@ def train_unet(root_dir,
     
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     root_base = os.path.basename(root_dir)
+    if root_base == "crop_and_rotated" or root_base == "validation" or root_base == "stitched" or root_base == "patches":
+        root_base = f"{root_base}_{os.path.basename(os.path.dirname(root_dir))}"
+      
     if weighted_BCEWithLogitsLoss:
       weighted_tf = "weight"
     else:
       weighted_tf = "noweight"
     if implementation != "Unet":
-        save_name = (f"{implementation}_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
+        save_name = (f"{implementation}_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
     else:
-        save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}")
+        save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
     save_pth = (f"{save_name}_ckpt.pth")
     metric_csv = (f"{save_name}_met.csv")
     ap_metrics_csv = (f"{save_name}_ap_metrics.csv")
@@ -739,7 +742,6 @@ def test_unet(model_path,
           
     if all_weights:
         avg_weight_val = sum(all_weights) / len(all_weights)
-        print(f"The weight is (Neg/Pos*2) or {sqrt_avg_weight_val}")
         chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
     else:
         print("No valid masks found — using pos_weight = 1")
@@ -750,6 +752,7 @@ def test_unet(model_path,
           criterion = nn.BCEWithLogitsLoss(reduction='none')
     elif weighted_BCEWithLogitsLoss and mask_type == "tail":
           criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
+          print(f"The weight is (Neg/Pos*2) or {chosen_weight}")
     else:
           criterion = nn.BCEWithLogitsLoss()
 

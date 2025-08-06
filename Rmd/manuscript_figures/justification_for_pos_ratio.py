@@ -22,7 +22,6 @@ for f in stchoffiles:
       med_cell_area = np.mean(cell_areas)
       std_cell_area = stdev(cell_areas)
       ninety_five_perc_area = np.percentile(cell_areas, 95)
-
       pos_cells = np.sum(mask > 0)
       neg_cells = np.sum(mask == 0)
       total_pos += pos_cells
@@ -38,6 +37,21 @@ print(f"Average width:{sum(widths) / len(widths)}")
 print(f"Std width: {stdev(widths)}")
 print(f"CELL size mean: {med_cell_area} 95th perecentile: {ninety_five_perc_area} stdev {std_cell_area}")
 
+import matplotlib.pyplot as plt
+
+# Scatter plot of image dimensions
+plt.figure(figsize=(8, 6))
+plt.scatter(widths, heights, alpha=0.7, edgecolors='k')
+plt.xlabel("Width (pixels)")
+plt.ylabel("Height (pixels)")
+plt.title("Scatter Plot of Image Widths vs Heights")
+
+plt.axvline(x=2048, color='red', linestyle='--', label='Max Width = 2048')
+plt.axhline(y=2048, color='blue', linestyle='--', label='Max Height = 2048')
+
+plt.grid(True)
+plt.tight_layout()
+plt.show()
 
 
 total_pos = 0
