@@ -16,16 +16,14 @@ from torchvision.transforms import InterpolationMode, GaussianBlur
 ## normalizing flouresence data to low = 0.01 high = 99.99
 def normalize9999(Y, lower=0.01, upper=99.99, downsample=False):
     """
-    Normalize the image so that 0.0 corresponds to the 0.01st percentile and 1.0 corresponds to the 99.99th percentile.
-
-    Args:
+    normalize image so that 0.0 corresponds to the 0.01st percentile and 1.0 corresponds to the 99.99th percentile.
+    args:
         Y (ndarray): The input image (for downsample, use [Ly x Lx] or [Lz x Ly x Lx]).
         lower (int, optional): The lower percentile. Defaults to 1.
         upper (int, optional): The upper percentile. Defaults to 99.
         copy (bool, optional): Whether to create a copy of the input image. Defaults to True.
         downsample (bool, optional): Whether to downsample image to compute percentiles. Defaults to False.
-
-    Returns:
+    returns:
         ndarray: The normalized image.
     """
     X = Y
@@ -83,6 +81,9 @@ class PatchInferenceDataset(Dataset):
 
         
 def size_filter(path, cutoff, direction):
+    '''
+    return correct images based on cutoff and direction for each image path
+    '''
     with Image.open(path) as im:
         md = max(im.size)
         if direction == "below":
@@ -129,11 +130,11 @@ class TailInferenceDataset(Dataset):
 
     def segmentation_transform(self, image_patch):
         """
-        Create uniform shape and size for these images 
-        Args:
-            image_patch (np.array): input data array (image) 480x640 pixels
-        Returns:
-            set of float 32 tensors: input patch (each 640x640 pixels)
+        creates uniform shape and size for these images 
+        args:
+            image_patch (np.ndarray): input data array (image) keyence::480x640 pixels
+        returns:
+            set of float 32 tensors: input patch (each keyence::640x640 pixels)
         """
         ## running function to find correct padding -- see above
         padding = self.correcting_dimensions(image_patch)
@@ -188,10 +189,10 @@ class TailInferenceDataset(Dataset):
         padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
         hw_og_dim = torch.tensor(hw_og_dim, dtype=torch.int64)  # shape (2,)
         return img, path, padding, hw_og_dim
-
+      
 class TailDataset(Dataset):
     """ 
-    ** THREE OPTIONS FOR AUGMENTATION (aug_type) **
+    ** OPTIONS FOR AUGMENTATION (aug_type) **
     allows to read the input and target data, 
     combine them to a pair of tensors which then can be passed to specific dataloaders 
     and finally to the train / validate or test the model 
@@ -208,7 +209,7 @@ class TailDataset(Dataset):
         Args:
             root_path (str): Path to the root directory containing train and test subdirectories.
             aug_type (str): Type of augmentations: 3 options:
-                original(default): .20 chance of vertical and horizontal flip, no normalization
+                original(default): 50% chance of vertical and horizontal flip, no normalization
                 just_rotation: random -30 - 30 degree rotation of training data, no normalization
                 normalize_rotation: random -30 - 30 degree rotation of training data, normalization 
                                     of local min + max of training and test image flouresence 

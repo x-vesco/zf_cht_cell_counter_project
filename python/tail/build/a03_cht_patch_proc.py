@@ -89,7 +89,6 @@ def create_crops(img,
         patch_img = crop_and_pad_img[:, p[0]:p[1], :] 
         patch_mask = crop_and_pad_mask[:, p[0]:p[1]]
         stride_patch_dc = patch_height - (p[1] - p[0])
-        print(f"Diff between patch_height {stride_patch_dc}")
         if stride_patch_dc > 0: ## patch right side with 0s if that disconnect 
             patch_img = np.pad(patch_img, ((0, 0), (0, stride_patch_dc), (0, 0)), mode='constant')
             patch_mask = np.pad(patch_mask, ((0, 0), (0, stride_patch_dc)), mode='constant')
@@ -646,9 +645,13 @@ def assemble_probs_per_dir(image_dir: str,
                                                     ninety_five_perc_area=14,
                                                     save_prob_maps = False,
                                                     save_fps_dir = target_dir)
-                                              
-    print("Saving to:", metric_output_csv)
-    print("Metric DataFrame shape:", ap_metrics_df.shape)
+    if validation:
+        term = "Validation Full-Image Metrics"
+    else:
+        term = "Full-Image Counts"
+        
+    print(f"Saving {term} to:", metric_output_csv)
+    print("{term} DataFrame shape:", ap_metrics_df.shape)
     ap_metrics_df.to_csv(metric_output_csv, index=False)                                                
                            
 # # add this import so we can explicitly display figures

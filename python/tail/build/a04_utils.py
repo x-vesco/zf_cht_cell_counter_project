@@ -33,7 +33,6 @@ def compute_pos_weight(dir,
     '''
     Computes the positive weight for a given directory -- allows for appropiate
     penalty for false negatives
-    
     args:
       directory (where all training images/masks are)
       mask_type (str): hspc or tail -- semantic segmenation ROI
@@ -100,7 +99,6 @@ def compute_pos_weight(dir,
 def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     '''
     Computes the average diameter of cell for given directory
-    
     args:
       directory (where all training images/masks are)
       mask_type (str): hspc or tail -- semantic segmenation ROI
@@ -147,6 +145,15 @@ def make_and_save_weights(dir,
                           print_img=False, 
                           cell_ext = "_seg.npy", 
                           new_ext = "_weight.npy"):
+    '''
+    create weight maps (_weight.npy) for each patch based on sigma(cell size (flt))
+    and maximum weight value (flt) 
+    args:
+    maximum (flt): typically set to positive weight of cells 
+    print_img(flt): if TRUE, print heatmaps of weights for patch
+    cell_ext (str): the extension of the cell annotation
+    new_ext (str): the extension of new weight maps that wil be saved
+    '''                        
     if not os.path.exists(dir):
       dir = os.path.expanduser(dir)
 
@@ -225,12 +232,21 @@ def make_and_save_weights(dir,
                       plt.show()
 
 
-def match_cells_to_rois_hungarian(cell_seg, notperf_cell_indices, notperf_roi_pairs, min_pos_dis):
+def match_cells_to_rois_hungarian(cell_seg, 
+                                  notperf_cell_indices, 
+                                  notperf_roi_pairs, 
+                                  min_pos_dis):
+
     from scipy.optimize import linear_sum_assignment
     from math import sqrt
 
     """
      one-to-one assignment between unmatched cells and ROI points using the hungrian cost-reduction algo
+    args:
+        cell_seg (np.ndarray): 2d cell segmentation groung truth
+        notperf_cell_indices (list of paired terms): cell indices where there is not an exact match
+        notperf_roi_pairs (list of paired terms): cell indices where there is not an exact match in point samples (ROI)
+        min_pos_dis (flt): minimum distance between cell-center and point to be considered "matched" cell
     returns:
         used_cells: list of matched cell labels
         used_rois: list of matched (y, x) roi pairs
@@ -274,12 +290,12 @@ def compute_annot_agreement_hungarian(roi_dir,
     arg:
     roi_dir (str): path to file directory with .roi for images of interest 
     root_dir (str): path to file directory with _seg.npy for images of interest
+    simp_npy (bol): if TRUE, _seg.npy file is not directory.item()
     name_of_annotator: name of whoever did .roi annotations -- Konur is our gt atm
     print_overlap_img (bol): print images that overlay masks according to agreement
     min_pos_dis (flt): minimum distance between center-center and point to consider same cell
     return:
     roi_dir/inter_human_agreement_results/NAME.csv -- csv with results
-    IN FUTURE HAVE IT PRINT OFF IMAGES ------
     '''
     from read_roi import read_roi_file
     import numpy as np
@@ -587,7 +603,7 @@ def fps_whole_one_img(wshd_mask,
                      for testing: take from training batch
     ninety_five_perc_area (flt):  same as above but 95th percentile of cell area  
     niter (int): number of iterations of fps to find most "even" split of region
-                - needed because fps starts w/ random seed
+                - needed because fps starts w/ random seed point
     returns:
       full_mask but w/ relabelled area at region label
     '''
@@ -624,7 +640,7 @@ def fps_whole_one_img(wshd_mask,
 
 def check_sigmoid(x, threshold = 0.95):
     """
-    Applies sigmoid only if input doesn't appear already sigmoid-transformed.
+    applies sigmoid only if input doesn't appear already sigmoid-transformed.
     args:
         x (np.ndarray or torch.Tensor): Input data.
         threshold (flt): Proportion of values in (0.01, 0.99) required to assume sigmoid was already applied.
@@ -720,6 +736,10 @@ def compare_instance_seg(y_pred,
         med_cell_area (flt): mean size of cells 
                               for training: calculated from true masks 
                               for testing:  taken from batch calculation
+        ninety_five_perc_area (flt): 95th percentile in cell size
+        save_prob_maps (bol): save probability maps of model
+        save_fps_dir (str): directory to save images of instance segementation procured 
+                            through CC and FPS proccesses
     Output:
         metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
             3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
@@ -1110,6 +1130,7 @@ def copy_new_dir(old_dir, new_dir):
     Copy all files from old_dir to new_dir if they are different directories.
     """
     from pathlib import Path
+    from PIL import Image
     import shutil
 
     old_dir = Path(old_dir).expanduser().resolve()
@@ -1121,11 +1142,21 @@ def copy_new_dir(old_dir, new_dir):
     new_dir.mkdir(parents=True, exist_ok=True)
 
     for file_path in old_dir.iterdir():
-        if file_path.is_file():
+        if not file_path.is_file():
+            continue
+        ext = file_path.suffix.lower()
+        if ext == ".png":
             shutil.copy(file_path, new_dir)
+        elif ext in (".tif", ".tiff", ".jpg", ".jpeg"):
+            new_path = new_dir / f"{file_path.stem}.png"
+            try:
+                with Image.open(file_path) as im:
+                    if im.mode != "RGB":
+                        im = im.convert("RGB")
+                    im.save(new_path, format="PNG", optimize=True)
+            except Exception as e:
+                print(f"Failed to convert to png {file_path}: {e}")
 
-    return new_dir
-  
 # root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
 # roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
 # compute_annot_agreement_hungarian(roi_dir = roi_dir,

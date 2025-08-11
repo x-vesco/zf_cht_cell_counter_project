@@ -17,6 +17,14 @@ import shutil
 # Usage : python labelme_gen_mask_img.py
 
 def gen_mask_img(root_dir, json_filename):
+    '''
+    generate a mask img for every .json in a given directory 
+    
+    args:
+      .json -- generated from labelme with points 
+    returns
+      _mask.png -- 256=CHT, 0=NOT, white/black image
+    '''
     # read json file
     with open(json_filename, "r") as f:
         data = f.read()

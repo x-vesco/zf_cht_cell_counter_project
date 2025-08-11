@@ -21,13 +21,13 @@ The goal of `cellpose_r_modeling` is to train a computer vision model that can a
             1.  check this directory to see if images are similar: `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations`
         2.  *keyence* - in-lab general experiments imaged with a Keyence BZ-X710 Fluorescence Microscope at a resolution of 640 × 480 pixels
             1.  check this directory to see if images are similar: `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root`
-        3.  ***mode*** - currently supported end-point of segmentation
-            1.  *tail* - only runs inference to create CHT segmentation images with `_mask.png` ext
-            2.  *full -* runs inference to segment CHT, segment and count HSPCs, save those images, and save the respective HSPC counts
-        4.  ***inf_dir*** - the directory in which the images will be copied, inference will be ran, and counts will be saved
-        5.  ***batch_size*** - \# of images inference is ran on at once, higher values (16 or 32) allow for faster running but smaller values (can be ran with batch_size = 1) allow for inference when there is less GPU availability
+    3.  ***mode*** - currently supported end-point of segmentation
+        1.  *tail* - only runs inference to create CHT segmentation images with `_mask.png` ext
+        2.  *full -* runs inference to segment CHT, segment and count HSPCs, save those images, and save the respective HSPC counts
+    4.  ***inf_dir*** - the directory in which the images will be copied, inference will be ran, and counts will be saved
+    5.  ***batch_size*** - \# of images inference is ran on at once, higher values (16 or 32) allow for faster running but smaller values (can be ran with batch_size = 1) allow for inference when there is less GPU availability
 
-```
+```         
 ./run_zf_counter.sh \
   --img_dir "/path/to/images" \
   --img_type [chem_screen|keyence] \
@@ -38,7 +38,7 @@ The goal of `cellpose_r_modeling` is to train a computer vision model that can a
 
 3.  ***img_dir*** structure explanation (when `--mode full`):
 
-```
+```         
 inf_dir/                               # Main inference output directory
 │
 ├── full_img_1.png                     # Original full-size image

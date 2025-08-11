@@ -53,7 +53,7 @@ if __name__ == "__main__":
         args.patch_height = 96
         args.cht_final_dim = 640
         args.med_cell_area = 9.239933101762512
-        ninety_five_perc_area = 14.0
+        args.ninety_five_perc_area = 14.0
     elif args.img_type == "chem_screen":
         cht_model_path = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
         large_cht_model_path = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
@@ -104,10 +104,10 @@ if __name__ == "__main__":
                     rgb_to_grey= args.cht_rgb_to_grey,
                     batch_size = args.batch_size,
                     fract_cell_threshold = 0.7,
-                    needs_interpol = False,
                     mask_type = "tail",
                     implementation = "Unet",
-                    save_prob_maps = False)
+                    save_prob_maps = False, 
+                    cellprob_threshold = 0.6)
               
     if args.mode == "full":           
         cht_proc.dir_image_proc_cht(root_dir=inf_dir,

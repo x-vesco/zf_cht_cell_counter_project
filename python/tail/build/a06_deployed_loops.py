@@ -194,7 +194,6 @@ def train_unet(root_dir,
               pos_pixels = np.count_nonzero(mask_np_binary)
               neg_pixels = (np.size(mask_np_binary))-pos_pixels
               if pos_pixels == 0:
-                  print(f"Warning: no positive pixels in {filename}")
                   continue
               all_weights.append(neg_pixels/(pos_pixels*2))
       if all_weights:
@@ -907,16 +906,16 @@ def test_unet(model_path,
 
 ##---------------------=TEST UNET FUNCTION START -------------------------------
 def run_unet(model_path,
-              root_dir,  
-              output_path,
-              aug_type,
-              rgb_to_grey='rgb', 
-              batch_size = 16,
-              fract_cell_threshold = 0.7,
-              mask_type = "hspcs",
-              implementation = "Unet", 
-              save_prob_maps = True,
-              cellprob_threshold = 0.5):
+             root_dir,  
+             output_path,
+             aug_type,
+             rgb_to_grey='rgb', 
+             batch_size = 16,
+             fract_cell_threshold = 0.7,
+             mask_type = "hspcs",
+             implementation = "Unet", 
+             save_prob_maps = True,
+             cellprob_threshold = 0.5):
     """
     Function to load in datasets created by Torchvision transformations,
     And test already trained UNET model and print out metrics
@@ -950,33 +949,33 @@ def run_unet(model_path,
         if not os.path.exists(output_path):
             output_path = os.makedirs(output_path)
     
-    ## getting the model name
-    model_name = os.path.basename(model_path)    
-    model_name_list = model_name.split('_')
-    
-    if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
-        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-            implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, weighted_tf, ext = model_name_list
-            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-                weighted_BCEWithLogitsLoss = True
-            else: 
-                weighted_BCEWithLogitsLoss = False
-        else:    
-            implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
-    else:      
-        implementation = "Unet"
-        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-            rgb_to_grey, aug_type, month_train, day_train, year_train,  *rest, weighted_tf, ext= model_name_list
-            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-                weighted_BCEWithLogitsLoss = True
-            else: 
-                weighted_BCEWithLogitsLoss = False
-        else:    
-            print(model_name_list)
-            rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
-
-    training_dir_clean = '_'.join(rest)
-    training_dir_clean = training_dir_clean.rsplit('.', 1)[0]
+    # ## getting the model name
+    # model_name = os.path.basename(model_path)    
+    # model_name_list = model_name.split('_')
+    # 
+    # if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
+    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+    #         implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, weighted_tf, ext = model_name_list
+    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+    #             weighted_BCEWithLogitsLoss = True
+    #         else: 
+    #             weighted_BCEWithLogitsLoss = False
+    #     else:    
+    #         implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
+    # else:      
+    #     implementation = "Unet"
+    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+    #         rgb_to_grey, aug_type, month_train, day_train, year_train,  *rest, weighted_tf, ext= model_name_list
+    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+    #             weighted_BCEWithLogitsLoss = True
+    #         else: 
+    #             weighted_BCEWithLogitsLoss = False
+    #     else:    
+    #         print(model_name_list)
+    #         rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
+# 
+#     training_dir_clean = '_'.join(rest)
+#     training_dir_clean = training_dir_clean.rsplit('.', 1)[0]
     
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
@@ -1031,8 +1030,6 @@ def run_unet(model_path,
                                   save_prob_maps = save_prob_maps,
                                   save_fps_dir = None)
             ap_dfs.append(ap_metrics_df)   
-            print("Returned df:\n", ap_metrics_df)
-            print("Shape:", ap_metrics_df.shape)
         metrics_df = pd.concat(ap_dfs)    
         metrics_df.to_csv(metric_output_csv, index=False)
     elif mask_type == "tail":
@@ -1062,8 +1059,8 @@ def run_split_cht_unet( root_dir,
                         small_cellprob_threshold = 0.5,
                         large_cellprob_threshold = 0.5):
     """
-    Function to load in datasets created by Torchvision transformations,
-    And test already trained UNET model and print out metrics
+    load in datasets created by Torchvision transformations,
+    based on sizes of images 
 
     input:
     root_dir (str): file locations for images 
