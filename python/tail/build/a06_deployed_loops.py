@@ -608,7 +608,7 @@ def test_unet(model_path,
     """
     ## loading in pandas for csv of hspcs counts
     hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
-
+    hspcs_counts_df_list = []
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
     if not os.path.exists(model_path):
         model_path = os.path.expanduser(model_path)
@@ -718,9 +718,9 @@ def test_unet(model_path,
     threshold = 128 # You can adjust this threshold as needed
     
     if mask_type == "tail":
-      for filename in train_dir_terms:
+      for filename in root_dir_terms:
           if filename.endswith(mask_suffix):
-              mask_path = os.path.join(train_dir, filename)
+              mask_path = os.path.join(root_dir, filename)
               cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
               mask = Image.open(mask_path).convert("L")
               mask_array = np.array(mask)
@@ -795,6 +795,13 @@ def test_unet(model_path,
                 print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
         
             dc = dice_coefficient(y_pred, mask)
+            
+            if mask_type == "tail":
+                print(f"\n[Batch {idx}] Average Dice by threshold:")
+                dice_by_thresh = utils.dice_by_threshold(y_pred, mask, cellprob_thresholds)
+                for t, score in dice_by_thresh.items():
+                    print(f"  Threshold {t:.2f}: Dice = {score:.4f}")
+
             if mask_type == "hspc":
                 ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
@@ -838,7 +845,7 @@ def test_unet(model_path,
                         pl.lit("test").alias("train_test_type")
                   ])
                   hspcs_counts_df_list.append(hspcs_comb)
-                # else:
+                  # else:
     
                 single_left = int(lefts[i].item())
                 single_top = int(tops[i].item())
@@ -906,10 +913,10 @@ def run_unet(model_path,
               rgb_to_grey='rgb', 
               batch_size = 16,
               fract_cell_threshold = 0.7,
-              needs_interpol = False,
               mask_type = "hspcs",
               implementation = "Unet", 
-              save_prob_maps = True):
+              save_prob_maps = True,
+              cellprob_threshold = 0.5):
     """
     Function to load in datasets created by Torchvision transformations,
     And test already trained UNET model and print out metrics
@@ -983,7 +990,7 @@ def run_unet(model_path,
     if mask_type == "hspc":
         inf_dataset = PatchInferenceDataset(image_dir=root_dir)
     elif mask_type == "tail":
-        inf_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = aug_type)
+        inf_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff = None)
         
     inf_loader = DataLoader(inf_dataset,
                             batch_size=batch_size,
@@ -1036,6 +1043,130 @@ def run_unet(model_path,
                                                         paths = paths, 
                                                         padding = padding, 
                                                         hw_og_dim = hw_og_dim, 
-                                                        cellprob_threshold=0.5)
+                                                        cellprob_threshold=cellprob_threshold)
     else:
         raise ValueError("mask_type needs to be hspc or tail: {mask_type}")
+      
+      
+def run_split_cht_unet( root_dir,
+                        small_model_path,
+                        large_model_path,
+                        cutoff: int,
+                        small_model_rgb_to_grey,
+                        large_model_rgb_to_grey,
+                        small_model_aug_type,
+                        large_model_aug_type,
+                        batch_size = 16,
+                        small_implementation = "Unet", 
+                        large_implementation = "Unet",
+                        small_cellprob_threshold = 0.5,
+                        large_cellprob_threshold = 0.5):
+    """
+    Function to load in datasets created by Torchvision transformations,
+    And test already trained UNET model and print out metrics
+
+    input:
+    root_dir (str): file locations for images 
+    model_path (str):
+        small* - model for imgs cht prediction below and at cutoff
+        large* - model for imgs above cutoff 
+    cutoff (int): the max image dimension used to dilleniate model choise
+    batch_size (int): number of images in which inference is ran at once
+    implementation (str):  archetecture used (Unet, Attention_Unet, R2U_Net, small_Unet)
+        small*
+        large*
+    cellprob_threshold (flt): (small, large)
+      - probability cut-off for choise as class = 1, CHT
+    returns
+    - _mask.png (IMG) of the same path ran on respective model based on max dim cutoff
+    """
+    if not os.path.exists(small_model_path):
+        model_path = os.path.expanduser(small_model_path)
+    if not os.path.exists(large_model_path):
+        model_path = os.path.expanduser(large_model_path)
+    if not os.path.exists(root_dir):
+        root_dir = os.path.expanduser(root_dir)
+
+    ## class function to run so we have each model seperately 
+    class ModelRunner:
+        def __init__(self, model_path, implementation, rgb_to_grey, device="cuda"):
+            self.device = device if torch.cuda.is_available() else "cpu"
+            self.implementation = implementation
+            self.rgb_to_grey = rgb_to_grey
+            self.model = self._load_model(model_path)
+    
+        def _load_model(self, path):
+            if self.implementation == "attention":
+                model = model_arch.Attention_Unet(3, 1, rgb_to_grey=self.rgb_to_grey)
+            elif self.implementation == "r2unet":
+                model = model_arch.R2U_Net(3, 1, t=2, rgb_to_grey=self.rgb_to_grey)
+            elif self.implementation == "small_UNet":
+                model = model_arch.small_UNet(3, 1, rgb_to_grey=self.rgb_to_grey)
+            else:
+                model = model_arch.UNet(3, 1, rgb_to_grey=self.rgb_to_grey)
+    
+            model.load_state_dict(torch.load(path, map_location=self.device))
+            return model.to(self.device).eval()
+    
+        def __call__(self, img_tensor):
+            with torch.no_grad():
+                return self.model(img_tensor.to(self.device))
+
+    large_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = small_model_aug_type, cutoff = 2048, direction = "above")
+    small_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = large_model_aug_type, cutoff = 2048, direction = "below")
+    
+    # device hould be cuda 
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    if len(small_dataset) > 0:
+        small_loader = DataLoader(small_dataset,
+                                  batch_size=batch_size,
+                                  shuffle=True)
+        small_runner = ModelRunner(model_path = small_model_path, 
+                              implementation = small_implementation, 
+                              rgb_to_grey = small_model_rgb_to_grey, 
+                              device=device)
+          ## small model interference
+        for img, path, padding, hw_og_dim in small_loader:
+            y_pred = small_runner(img.float())
+            utils.gen_original_dimension_mask_batchwise(
+                y_pred=y_pred, 
+                paths=path, 
+                padding=padding, 
+                hw_og_dim=hw_og_dim, 
+                cellprob_threshold=small_cellprob_threshold)
+                
+    if len(large_dataset) > 0:
+        large_loader = DataLoader(large_dataset,
+                                  batch_size=batch_size,
+                                  shuffle=True)
+                                        
+        large_runner = ModelRunner(model_path = large_model_path, 
+                implementation = large_implementation, 
+                rgb_to_grey = large_model_rgb_to_grey, 
+                device=device)
+          ## large model inference
+        for img, path, padding, hw_og_dim in large_loader:
+            y_pred = large_runner(img.float())
+            utils.gen_original_dimension_mask_batchwise(
+                y_pred=y_pred, 
+                paths=path, 
+                padding=padding, 
+                hw_og_dim=hw_og_dim, 
+                cellprob_threshold=large_cellprob_threshold)
+
+
+def copy_new_dir(old_dir, new_dir):
+  '''
+  args:
+    old_dir (str): old directory with imgs
+    new_dir (str): new directory where inference will be ran
+  returns:
+    new_dir: all files copied to this dir
+  '''
+  old_files = os.listdir(old_dir)
+  for file_name in old_files:
+      full_file_name = os.path.join(old_dir, file_name)
+      if os.path.isfile(full_file_name):
+          shutil.copy(full_file_name, new_dir)
+ 

@@ -581,6 +581,9 @@ def assemble_probs_per_dir(image_dir: str,
     ap_metrics_df (str): metrics for full-size images at image_dir/stitched dir
     '''
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+    
+    image_dir = str(image_dir)
+    patch_dir = str(patch_dir)
 
     if not os.path.isdir(image_dir):
         os.path.expanduser(image_dir)

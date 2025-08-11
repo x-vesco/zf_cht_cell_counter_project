@@ -129,10 +129,10 @@ def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
               all_min_ax_lens.append(r.minor_axis_length) ## approx lower minimum
               if r.minor_axis_length > 0:
                   max_feret_min_ax_ratio.append(float(r.feret_diameter_max / r.minor_axis_length))
-    sd_max_feret = stdev(all_max_feret_diams)
-    sd_min_ax_len = stdev(all_min_ax_lens)
-    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams)
-    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens)
+    sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else 0
+    sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else 0
+    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams)  if len(all_max_feret_diams) > 0 else 0
+    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else 0
     print(f"Average cell MAX feret diameter: {avg_max_feret} sd: {sd_max_feret}")
     print(f"Average cell MIN axis length: {avg_min_ax_len} sd: {sd_min_ax_len}")
     
@@ -952,6 +952,26 @@ def compare_instance_seg(y_pred,
         
     return metrics_df, med_cell_area, ninety_five_perc_area
 
+def dice_by_threshold(prob_map: torch.Tensor, 
+                     mask: torch.Tensor, 
+                     thresholds = [0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9]):
+    """
+    args:
+        prob_map (tesnor): sigmoid probabilities (B, 1, H, W)
+        mask (tensor): ground truth binary masks (B, 1, H, W)
+        thresholds (list): testing thresholds
+    return:
+        dict: {threshold: average_dice}
+    """
+    prob_sigmoid = torch.sigmoid(prob_map)
+    dice_scores = {}
+    for t in thresholds:
+        pred_bin = (prob_sigmoid > t).float()
+        intersection = (pred_bin * mask).sum(dim=(1, 2, 3))
+        union = pred_bin.sum(dim=(1, 2, 3)) + mask.sum(dim=(1, 2, 3))
+        dice = (2.0 * intersection + 1e-6) / (union + 1e-6)
+        dice_scores[t] = dice.mean().item()
+    return dice_scores
 
 def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_threshold = 0.7):
     """
@@ -1083,8 +1103,28 @@ def gen_original_dimension_mask_batchwise(
                                             cellprob_threshold=cellprob_threshold)
           Image.fromarray(mask).save(path.replace(".png", "_mask.png"))
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
-              print("\nSuccessfully saved mask for {os.path.basename(path)}")
+              print(f"Successfully saved mask for {os.path.basename(path)}")
 
+def copy_new_dir(old_dir, new_dir):
+    """
+    Copy all files from old_dir to new_dir if they are different directories.
+    """
+    from pathlib import Path
+    import shutil
+
+    old_dir = Path(old_dir).expanduser().resolve()
+    new_dir = Path(new_dir).expanduser().resolve()
+
+    if old_dir == new_dir: ## make sure not same folder
+        return new_dir
+
+    new_dir.mkdir(parents=True, exist_ok=True)
+
+    for file_path in old_dir.iterdir():
+        if file_path.is_file():
+            shutil.copy(file_path, new_dir)
+
+    return new_dir
   
 # root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
 # roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")

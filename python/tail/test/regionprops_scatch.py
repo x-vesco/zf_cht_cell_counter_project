@@ -12,6 +12,22 @@ from skimage.morphology import area_opening, area_closing, remove_small_objects
 from skimage.transform import rotate
 from skimage.io import imread
 
+import matplotlib.pyplot as plt
+from torchvision.transforms import GaussianBlur
+from PIL import Image
+import torchvision.transforms.functional as TF
+
+img = Image.open(os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root/B3_10uM_ibrutinib_20x_11082024_red.png")).convert("RGB")
+
+kernal_sizes =  [1,3,5,7]
+for i, kernal_size in enumerate(kernal_sizes):
+    blurred = GaussianBlur(kernel_size=kernal_size, sigma=1)(TF.to_tensor(img)).permute(1,2,0)
+    plt.imshow(blurred)
+    plt.title(f"KS = {kernal_size}")
+    plt.show()
+    plt.close()
+
+
 
 def image_proc_for_cht_seg(image_path, mask_path, cht_final_dim = 1040, print_img = False):
   """

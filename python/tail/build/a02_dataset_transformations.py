@@ -11,8 +11,7 @@ import os
 import math
 import cv2
 import matplotlib.pyplot as plt
-from torchvision.transforms import InterpolationMode
-
+from torchvision.transforms import InterpolationMode, GaussianBlur
 
 ## normalizing flouresence data to low = 0.01 high = 99.99
 def normalize9999(Y, lower=0.01, upper=99.99, downsample=False):
@@ -82,11 +81,25 @@ class PatchInferenceDataset(Dataset):
         image = TF.to_tensor(image)
         return image, path
 
+        
+def size_filter(path, cutoff, direction):
+    with Image.open(path) as im:
+        md = max(im.size)
+        if direction == "below":
+            return md <= cutoff
+        elif direction == "above":
+            return md > cutoff
+        else:
+            raise ValueError(f"Unknown direction: {direction}")
+
 class TailInferenceDataset(Dataset):
-    def __init__(self, image_dir, aug_type):
+    def __init__(self, image_dir, aug_type, cutoff = 2048, direction = "below"):
         self.image_dir = image_dir
         self.image_paths = self._collect_image_paths()
         self.aug_type = aug_type ## adding in augmentation type 
+    
+        if cutoff is not None:
+            self.image_paths = [p for p in self.image_paths if size_filter(p, cutoff = cutoff, direction = direction)]
 
         # finding max value -- will be used to run through segmentation model!!
         self.max_height = 0
@@ -101,7 +114,7 @@ class TailInferenceDataset(Dataset):
         max_dim = max(self.max_height, self.max_width)
         self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
         print(f"Inference images will be padded to: {self.limiting_dim_16}x{self.limiting_dim_16}")
-
+    
     def correcting_dimensions(self, image):
         width, height = image.size
         add_height = self.limiting_dim_16 - height
@@ -397,7 +410,29 @@ class TailDataset(Dataset):
                 mask_patch = TF.vflip(mask_patch)
                 wgt_patch = TF.vflip(wgt_patch)
                 if torch.any(cht_binary > 0):
+                    cht_binary = TF.vflip(cht_binary)
+        elif aug_type == "flip_rotate":
+            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
+            if random.random() > 0.50:
+                image_patch = TF.hflip(image_patch)
+                mask_patch = TF.hflip(mask_patch)
+                wgt_patch = TF.hflip(wgt_patch)
+                if torch.any(cht_binary > 0):
+                    cht_binary = TF.hflip(cht_binary)                
+            if random.random() > 0.50:
+                image_patch = TF.vflip(image_patch)
+                mask_patch = TF.vflip(mask_patch)
+                wgt_patch = TF.vflip(wgt_patch)
+                if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)  
+            rot_angle = random.randint(-45, 45)
+            image_patch = TF.rotate(image_patch, rot_angle)
+            mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            wgt_patch = TF.rotate(wgt_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            if torch.any(cht_binary > 0):
+                cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
+            if random.random() > 0.5:
+                image_patch = GaussianBlur(kernel_size=3, sigma=(0.3, 1.5))(image_patch)
         elif aug_type == "original_hspcs":
             # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
             if random.random() > 0.50:
