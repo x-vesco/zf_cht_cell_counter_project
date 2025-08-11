@@ -1156,17 +1156,5 @@ def run_split_cht_unet( root_dir,
                 cellprob_threshold=large_cellprob_threshold)
 
 
-def copy_new_dir(old_dir, new_dir):
-  '''
-  args:
-    old_dir (str): old directory with imgs
-    new_dir (str): new directory where inference will be ran
-  returns:
-    new_dir: all files copied to this dir
-  '''
-  old_files = os.listdir(old_dir)
-  for file_name in old_files:
-      full_file_name = os.path.join(old_dir, file_name)
-      if os.path.isfile(full_file_name):
-          shutil.copy(full_file_name, new_dir)
+
  
