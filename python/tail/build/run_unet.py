@@ -115,7 +115,7 @@ if __name__ == "__main__":
                                     patch_dir=Path(inf_dir) / "patches",
                                     patch_height=args.patch_height,
                                     cht_final_dim=args.cht_final_dim,
-                                    print_img=False,
+                                    print_img=True,
                                     create_weight_maps=True,
                                     rotation_marigin=None)           
         ## creates _probs.npy 

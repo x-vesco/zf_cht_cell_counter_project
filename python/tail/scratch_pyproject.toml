@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zf_cht_cell_counter"
+version = "2020.0.0"
+dependencies = [
+  "cellpose==4.0.5.dev23+g15eb3c6",
+  "matplotlib>=3.10,<3.11",
+  "numpy>=2.2,<3",
+  "opencv-python-headless==4.11.0.86",
+  "pandas>=2.3,<3",
+  "pillow==11.3.0",
+  "polars>=1.32,<2",
+  "read-roi==1.6.0",
+  "scipy>=1.16,<2",
+  "scikit-image==0.25.*",
+  "torch==2.7.1",
+  "torchvision==0.22.1",
+  "tqdm>=4.67,<5"
+]
+requires-python = ">=3.9"
+authors = [
+  {name = "Xavier Vesco", email = "xavierbuckeye@gmail.com"},
+  {name = "Bradley Blaser", email = "Bradley.Blaser@osumc.edu"}
+]
+maintainers = [
+  {name = "Xavier Vesco", email = "xavierbuckeye@gmail.com"}
+]
+description = "A Command-Line Interface Tool for Zebrafish CHT Cell Counting"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICEN[CS]E.*"]
+keywords = ["zebrafish", "hematopoietic", "stem cells", "cell counter"]
+classifiers = [
+  "Development Status :: 1- Beta",
+  "Programming Language :: Python"
+]
+
+[project.optional-dependencies]
+labelling = [
+  "PyQt5>=5.15,<5.16",
+  "PyQtWebEngine>=5.15,<5.16",
+  "labelme==5.2.1",
+  "cellpose==4.0.6",
+]
+
+[project.urls]
+Repository = "https://github.com/blaserlab/needtorename.git"
+
+[project.scripts]
+run-counter = "build:run_unet:main"
+
+
+

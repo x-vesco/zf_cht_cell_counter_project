@@ -1,5 +1,6 @@
 import math
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -13,6 +14,24 @@ from skimage.transform import rotate
 from skimage.io import imread
 
 import a04_utils as utils
+
+def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
+    y0 = (cht_final_dim - patch_height) // 2
+    
+    # Choose a categorical colormap with enough distinct colors
+    cmap = plt.get_cmap("tab20") 
+    colors = [cmap(i / max(1, len(stride_pairs)-1)) for i in range(len(stride_pairs))]
+    
+    for idx, (start_x, end_x) in enumerate(stride_pairs):
+        ax.add_patch(Rectangle(
+            (start_x, y0),
+            end_x - start_x,
+            patch_height,
+            fill=False,
+            lw=1,
+            edgecolor=colors[idx],
+            alpha=alpha
+        ))
 
 def find_img_strides(img_width,
                     patch_height,
@@ -404,37 +423,36 @@ def dir_image_proc_cht(root_dir,
       new_image_png = Image.fromarray(crop_and_pad_img_uint8, mode="RGB")
       new_mask_png = Image.fromarray(crop_and_pad_mask, mode="L")
       new_image_png.save(new_image_path)
-      new_mask_png.save(new_mask_path)
+      new_mask_png.save(new_image_path.replace(".png", "_mask.png"))
     
       
-      if print_img == True:
-          fig, axes = plt.subplots(2, 2, figsize=(20, 5), constrained_layout=True)
-    
-          ## printing out max size to see what greatest dim needs to be 
-          gx = (bb_minc, bb_maxc, bb_maxc, bb_minc, bb_minc)
-          gy = (bb_minr, bb_minr, bb_maxr, bb_maxr, bb_minr)
-          bx = (minc, maxc, maxc, minc, minc)
-          by = (minr, minr, maxr, maxr, minr)
-          
-          ## original image
-          plt.subplot(2,2,1)
-          plt.imshow(img_np)
-          
-          ## image with center points of fish and tail
-          plt.subplot(2,2,2)
-          plt.plot(x_fish, y_fish, '-r+')
-          plt.plot(x_mask, y_mask, 'bo')
-          plt.imshow(bw, cmap = "gray")
-    
-          ## cropped and rotated image
-          plt.subplot(2,2,3)
-          plt.imshow(crop_and_pad_img)
-    
-          ## final mask
-          plt.subplot(2,2,4)
-          plt.imshow(crop_and_pad_mask,  cmap = "gray")
-          plt.show()
-  
+      if print_img:
+          fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)
+      
+          # 1) Original image
+          axes[0].imshow(img_np)
+          axes[0].set_title("Original Image")
+          axes[0].axis('off')
+      
+          # 2) Fish & CHT centroids
+          axes[1].imshow(bw, cmap="gray")
+          axes[1].plot(x_fish, y_fish, 'r+', ms=12, mew=2, label='Fish centroid')
+          axes[1].plot(x_mask, y_mask, 'bo', ms=8, mew=2, label='CHT centroid')
+          axes[1].legend(loc='lower right')
+          axes[1].set_title("Centroids on Body Mask")
+          axes[1].axis('off')
+      
+          # 3) Cropped & rotated mask with patch boxes
+          axes[2].imshow(crop_and_pad_img)
+          plot_patch_boxes(axes[2], stride_pairs, patch_height, cht_final_dim)
+          axes[2].set_title("Mask with Patch Windows")
+          axes[2].axis('off')
+      
+          # Save figure
+          save_path = new_image_path.replace(".png", "_croprot.png")
+          plt.savefig(save_path, dpi=300)
+          plt.close(fig)
+
   print("All patches and image patches have been produced")
   if create_weight_maps and patch_dir is not None and not any(info["cell_seg_rot"] is None for info in cht_info.values()):
       chosen_weight = utils.compute_pos_weight(patch_dir, 
