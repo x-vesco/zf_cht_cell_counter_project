@@ -125,13 +125,14 @@ def train_unet(root_dir,
     hspcs_csv = (f"{save_name}_hspcs_dice.csv")
     
     print(f"aug_type = {aug_type}")
-    
     if mask_type == "tail":
         mask_suffix = "_mask.png"
     elif mask_type == "hspc":
         mask_suffix = "_seg.npy"
     else:
         raise NameError(f'mask_type variable must either be "tail" or "hspc" but is {mask_type}')
+
+    print(f"Training for mask type {mask_type} which has suffix {mask_suffix}")
 
     # init dataset for training
     train_dataset = TailDataset(
@@ -622,30 +623,30 @@ def test_unet(model_path,
     ## getting the model name
     model_name = os.path.basename(model_path)    
   
-    model_name_list = model_name.split('_')
+    # model_name_list = model_name.split('_')
     
-    if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
-        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-            implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
-            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-                weighted_BCEWithLogitsLoss = True
-            else: 
-                weighted_BCEWithLogitsLoss = False
-        else:    
-            implementation, rgb_to_grey, aug_type, weight_string, month_train, day_train, year_train, *rest = model_name_list
-    else:        
-        if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-            rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
-            if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-                weighted_BCEWithLogitsLoss = True
-            else: 
-                weighted_BCEWithLogitsLoss = False
-        else:    
-            print(model_name_list)
-            rgb_to_grey, aug_type, month_train, day_train, year_train, *rest = model_name_list
+    # if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
+    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+    #         implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
+    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+    #             weighted_BCEWithLogitsLoss = True
+    #         else: 
+    #             weighted_BCEWithLogitsLoss = False
+    #     else:    
+    #         implementation, rgb_to_grey, aug_type, weight_string, month_train, day_train, year_train, *rest = model_name_list
+    # else:        
+    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
+    #         rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
+    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
+    #             weighted_BCEWithLogitsLoss = True
+    #         else: 
+    #             weighted_BCEWithLogitsLoss = False
+    #     else:    
+    #         print(model_name_list)
+    #         rgb_to_grey, aug_type, month_train, day_train, year_train, *rest = model_name_list
 
-    root_dir_with_pth = '_'.join(rest)
-    root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
+    # root_dir_with_pth = '_'.join(rest)
+    # root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
     
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
@@ -757,6 +758,9 @@ def test_unet(model_path,
 
     model.eval()
     
+    ## for batch-sized weighed averages of dice scores
+    dice_sum = {t: 0.0 for t in cellprob_thresholds}
+    dice_n = {t: 0   for t in cellprob_thresholds}
     test_running_loss = 0
     test_running_dc = 0
     test_running_cell_perc = 0
@@ -799,8 +803,9 @@ def test_unet(model_path,
                 print(f"\n[Batch {idx}] Average Dice by threshold:")
                 dice_by_thresh = utils.dice_by_threshold(y_pred, mask, cellprob_thresholds)
                 for t, score in dice_by_thresh.items():
-                    print(f"  Threshold {t:.2f}: Dice = {score:.4f}")
-
+                    dice_sum[t] += float(score) * len(dice_by_thresh)
+                    dice_n[t]   += len(dice_by_thresh)
+                    
             if mask_type == "hspc":
                 ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
@@ -884,6 +889,21 @@ def test_unet(model_path,
     print(f"test DICE: {test_dc:.4f}")
     # print(f"test % Cover: {test_cell_perc:.4f}")
     print("-" * 30)
+
+    if mask_type == "tail":    
+      avg_dice = {t: (dice_sum[t] / dice_n[t]) if dice_n[t] else float("nan")
+                  for t in cellprob_thresholds}
+      print("\nAverage Dice Scores by Threshold:")
+      print("-" * 35)
+      print(f"{'Threshold':<12}{'Dice Score':>12}")
+      print("-" * 35)
+      for t in sorted(avg_dice):
+          print(f"{t:<12.2f}{avg_dice[t]:>12.4f}")
+      print("-" * 35)
+    
+      best_t, best_score = max(avg_dice.items(), key=lambda x: x[1])
+      print(f"Best threshold: {best_t:.2f}  (Dice = {best_score:.4f})") 
+      return best_t 
     
         # creating polar structure 
     test_export_df = pl.DataFrame({
@@ -1045,19 +1065,21 @@ def run_unet(model_path,
         raise ValueError("mask_type needs to be hspc or tail: {mask_type}")
       
       
-def run_split_cht_unet( root_dir,
-                        small_model_path,
-                        large_model_path,
-                        cutoff: int,
-                        small_model_rgb_to_grey,
-                        large_model_rgb_to_grey,
-                        small_model_aug_type,
-                        large_model_aug_type,
-                        batch_size = 16,
-                        small_implementation = "Unet", 
-                        large_implementation = "Unet",
-                        small_cellprob_threshold = 0.5,
-                        large_cellprob_threshold = 0.5):
+def run_split_cht_unet(root_dir,
+                      small_model_path,
+                      large_model_path,
+                      cutoff: int,
+                      small_model_rgb_to_grey,
+                      large_model_rgb_to_grey,
+                      small_model_aug_type,
+                      large_model_aug_type,
+                      batch_size = 16,
+                      small_implementation = "Unet", 
+                      large_implementation = "Unet",
+                      small_cellprob_threshold = 0.5,
+                      large_cellprob_threshold = 0.5,
+                      split_small_dir = None, 
+                      split_large_dir = None):
     """
     load in datasets created by Torchvision transformations,
     based on sizes of images 
@@ -1074,6 +1096,9 @@ def run_split_cht_unet( root_dir,
         large*
     cellprob_threshold (flt): (small, large)
       - probability cut-off for choise as class = 1, CHT
+    split_small_dir + large_small_dir (str): directory names where images will be saved if 
+    want to seperate small and large images based on cutoff in daughter directories 
+      - directory/split__dir/new_images+masks
     returns
     - _mask.png (IMG) of the same path ran on respective model based on max dim cutoff
     """
@@ -1083,6 +1108,11 @@ def run_split_cht_unet( root_dir,
         model_path = os.path.expanduser(large_model_path)
     if not os.path.exists(root_dir):
         root_dir = os.path.expanduser(root_dir)
+    
+    if split_small_dir is not None:
+        os.makedirs(os.path.join(root_dir, split_small_dir), exist_ok = True)
+    if split_large_dir is not None:
+        os.makedirs(os.path.join(root_dir, split_large_dir), exist_ok = True)
 
     ## class function to run so we have each model seperately 
     class ModelRunner:
@@ -1109,8 +1139,8 @@ def run_split_cht_unet( root_dir,
             with torch.no_grad():
                 return self.model(img_tensor.to(self.device))
 
-    large_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = small_model_aug_type, cutoff = 2048, direction = "above")
-    small_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = large_model_aug_type, cutoff = 2048, direction = "below")
+    large_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = small_model_aug_type, cutoff = cutoff, direction = "above")
+    small_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = large_model_aug_type, cutoff = cutoff, direction = "below")
     
     # device hould be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -1120,9 +1150,9 @@ def run_split_cht_unet( root_dir,
                                   batch_size=batch_size,
                                   shuffle=True)
         small_runner = ModelRunner(model_path = small_model_path, 
-                              implementation = small_implementation, 
-                              rgb_to_grey = small_model_rgb_to_grey, 
-                              device=device)
+                                  implementation = small_implementation, 
+                                  rgb_to_grey = small_model_rgb_to_grey, 
+                                  device=device)
           ## small model interference
         for img, path, padding, hw_og_dim in small_loader:
             y_pred = small_runner(img.float())
@@ -1131,7 +1161,8 @@ def run_split_cht_unet( root_dir,
                 paths=path, 
                 padding=padding, 
                 hw_og_dim=hw_og_dim, 
-                cellprob_threshold=small_cellprob_threshold)
+                cellprob_threshold=small_cellprob_threshold, 
+                down_path = split_small_dir)
                 
     if len(large_dataset) > 0:
         large_loader = DataLoader(large_dataset,
@@ -1139,9 +1170,9 @@ def run_split_cht_unet( root_dir,
                                   shuffle=True)
                                         
         large_runner = ModelRunner(model_path = large_model_path, 
-                implementation = large_implementation, 
-                rgb_to_grey = large_model_rgb_to_grey, 
-                device=device)
+                                                implementation = large_implementation, 
+                                                rgb_to_grey = large_model_rgb_to_grey, 
+                                                device=device)
           ## large model inference
         for img, path, padding, hw_og_dim in large_loader:
             y_pred = large_runner(img.float())
@@ -1150,7 +1181,9 @@ def run_split_cht_unet( root_dir,
                 paths=path, 
                 padding=padding, 
                 hw_og_dim=hw_og_dim, 
-                cellprob_threshold=large_cellprob_threshold)
+                cellprob_threshold=large_cellprob_threshold, 
+                down_path = split_large_dir)
+                
 
 
 

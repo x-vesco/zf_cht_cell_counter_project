@@ -3,74 +3,36 @@ from pathlib import Path
 import subprocess
 import os 
 from textwrap import dedent
-parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
+parser = argparse.ArgumentParser(description='Finetuning a pre-trained model to quantify the number of HSPCs in a given CHT image by providing ground truth labels')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
                     help='Image directory: All images in this directory will be evaluated')
 parser.add_argument('--img_type', metavar='image_type', type=str, default="keyence",  # nargs='+',
-                    help="""Currently supported trained models by training images:
+                    help="""Currently supported foundational models by training images:
                             "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                               - denser HSPCs in CHT region / consistent orientation
                             "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
                               - much more spaced out with large areas of black space
                             "combined": trained on both of these directories
                               - best to use if unsure on fit but is much worse especially at predicting CHT region""")
+parser.add_arguement('--model_dir', , metavar='model_directory', type=str, default=Path.cwd(),
+                    help='Model directory: Where state-path of fine-tuned model will be trained ')                            
 parser.add_argument('--mode', metavar='mode', type=str, default="full",
                     help="""Running mode. Valid values:
                             - tail: outputs just predicted CHT (img_mask.png) for each region                             
                             - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
                             """)                                  
 parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
-                    help='''Inference directory: All images will be coppied to here, with CHT and HSPC infernence
-                          -cell-counts will be found at this directory''')
-parser.add_argument('--batch_size', metavar='batch_size', type=int, default=16,
-                    help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
-
-args = parser.parse_args()
-
-img_dir = Path(args.img_dir).expanduser().resolve()
-
-if not img_dir.exists() or not img_dir.is_dir():
-    raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
-
-def _pyqt5_plugins_dir() -> str | None:
-    try:
-        import PyQt5  # must be installed in the same env where you run this script
-        return os.path.join(os.path.dirname(PyQt5.__file__), "Qt5", "plugins")
-    except Exception:
-        return None
-
-## THIS WAS CREATED WITH THE HELP OF CHAT-GPT 5 THINKING
-def open_labelme_blocking(target_dir: str | Path, autosave: bool = True) -> None:
-    target_dir = str(Path(target_dir).expanduser().resolve())
-    env = os.environ.copy()
-
-    # Clean vars that commonly cause Qt mixing across OSes
-    for var in ("QT_API", "QT_PLUGIN_PATH", "LD_LIBRARY_PATH"):
-        env.pop(var, None)
-
-    # Prefer the Qt plugins from the PyQt5 in THIS interpreter (safe for pip and conda)
-    qt_plugins = _pyqt5_plugins_dir()
-    if qt_plugins and os.path.isdir(qt_plugins):
-        env["QT_PLUGIN_PATH"] = qt_plugins
-
-    # Build the command in a PATH-independent way
-    cmd = [sys.executable, "-m", "labelme", target_dir]
-    if autosave:
-        cmd += ["--autosave"]
-
-    # Cross-platform display handling
-    if sys.platform.startswith("linux"):
-        disp = env.get("DISPLAY")
-        # If no display (or a bogus :0), try xvfb; otherwise instruct the user
-        if not disp or disp == ":0":
-            raise RuntimeError(
-                "No GUI display detected (DISPLAY unset) and xvfb-run not found.\n"
-                "Install it (e.g., `sudo apt-get install -y xvfb`) or use X11 forwarding (ssh -X), "
-                "or run on a desktop session."
-            )
-    # macOS & Windows: nothing special needed
-    # BLOCKS here until Labelme is closed
-    subprocess.run(cmd, env=env, check=True)
+                    help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png) annotations
+                            - cell counts will be found at this directory''')
+parser.add_argument('--cht_batch_size', metavar='batch_size', type=int, default=16,
+                    help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability\nCHT images are larger so may need lower batchsize')
+parser.add_argument('--hspc_batch_size', metavar='batch_size', type=int, default=16,
+                    help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability\n HSPC images will be smaller so can benefit from faster, higher batchsize')
+parser.add_argument('--cht_lr', metavar='cht_learning_rate', type=float, default=5e-5,
+                    help='how quickly CHT model learns during retraining -- default 5e-5')
+parser.add_argument('--hspc_lr', metavar='cht_learning_rate', type=float, default=5e-5,
+                    help='how quickly CHT model learns during retraining -- default 5e-5')
+                    
 
 labelme_instructions = dedent("""
     Steps for labelme

@@ -1,5 +1,6 @@
 import argparse
 from pathlib import Path
+import shutil
 
 parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -11,7 +12,7 @@ parser.add_argument('--img_type', metavar='image_type', type=str, default="keyen
                             "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
                               - much more spaced out with large areas of black space
                             "combined": trained on both of these directories
-                              - best to use if unsure on fit but is much worse especially at predicting CHT region""")
+                              - best to use if unsure on fit but is less effective at predicting CHT region""")
 parser.add_argument('--mode', metavar='mode', type=str, default="full",
                     help="""Running mode. Valid values:
                             - tail: outputs just predicted CHT (img_mask.png) for each region                             
@@ -66,14 +67,31 @@ if __name__ == "__main__":
         args.cht_final_dim = 1286
         args.med_cell_area = 10.580242861831309
         args.ninety_five_perc_area = 18.0
+        args.cutoff = 2048
+        args.small_cellprob_threshold = 0.85
+        args.large_cellprob_threshold = 0.80
+        args.split_small_dir = None 
+        args.split_large_dir = None
     elif args.img_type == "combined":
-        cht_model_path = 0
-        hspc_model_path = 0
-        args.aug_type = "original"
-        args.rgb_to_grey = "stdgreyconv"
-        args.patch_height = 0
+        cht_model_path = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
+        large_cht_model_path = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
+        hspc_model_path = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
+        args.cht_aug_type = "original"
+        args.cht_rgb_to_grey = "stdgreyconv"
+        args.hspc_rgb_to_grey = "stdgreyconv"   
+        args.hspc_aug_type = "original"
+        args.patch_height = 128 ## patch height in combined model! 
+        args.cht_final_dim = {
+        "small": 640,    # for images <= cutoff
+        "large": 1286    # for images > cutoff
+        }
         args.med_cell_area = 9.910088
-        args.ninety_five_perc_area = 16.0        
+        args.ninety_five_perc_area = 16.0
+        args.cutoff = 640
+        args.small_cellprob_threshold = 0.50
+        args.large_cellprob_threshold = 0.85
+        args.split_small_dir = "small"
+        args.split_large_dir = "large"
     else:
         raise ValueError(f"Arguement --img_type is needed: currently {args.img_type}")
     
@@ -82,11 +100,11 @@ if __name__ == "__main__":
     
     utils.copy_new_dir(img_dir, inf_dir)
     
-    if args.img_type == "chem_screen":
+    if args.img_type in ["chem_screen", "combined"]:
         unf.run_split_cht_unet(root_dir = inf_dir, 
                               small_model_path = Path(model_root) / cht_model_path,
                               large_model_path = Path(model_root) / large_cht_model_path,
-                              cutoff = 2048,
+                              cutoff = args.cutoff,
                               small_model_rgb_to_grey = args.cht_rgb_to_grey,
                               large_model_rgb_to_grey = args.cht_rgb_to_grey,
                               small_model_aug_type = args.cht_aug_type,
@@ -94,8 +112,10 @@ if __name__ == "__main__":
                               batch_size = 16,
                               small_implementation = "Unet", 
                               large_implementation = "Unet",
-                              small_cellprob_threshold = 0.85,
-                              large_cellprob_threshold = 0.8)
+                              small_cellprob_threshold = args.small_cellprob_threshold,
+                              large_cellprob_threshold = args.large_cellprob_threshold,
+                              split_small_dir = args.split_small_dir,
+                              split_large_dir = args.split_large_dir)
     else:    
         unf.run_unet(model_path = Path(model_root) / cht_model_path,
                     root_dir = inf_dir,
@@ -109,34 +129,117 @@ if __name__ == "__main__":
                     save_prob_maps = False, 
                     cellprob_threshold = 0.6)
               
-    if args.mode == "full":           
-        cht_proc.dir_image_proc_cht(root_dir=inf_dir,
-                                    cht_train_dir=Path(inf_dir) / "crop_and_rotated",
-                                    patch_dir=Path(inf_dir) / "patches",
-                                    patch_height=args.patch_height,
-                                    cht_final_dim=args.cht_final_dim,
-                                    print_img=True,
-                                    create_weight_maps=True,
-                                    rotation_marigin=None)           
-        ## creates _probs.npy 
-        unf.run_unet(model_path = Path(model_root) / hspc_model_path,
-                     root_dir = Path(inf_dir) / "patches",
-                     output_path = inf_dir,
-                     aug_type = args.hspc_aug_type,
-                     rgb_to_grey=args.hspc_rgb_to_grey,
-                     batch_size = args.batch_size,
-                     fract_cell_threshold = 0.7,
-                     mask_type = "hspc",
-                     implementation = "Unet",
-                     save_prob_maps = True)
-                      
-        cht_proc.assemble_probs_per_dir(image_dir = Path(inf_dir) / "crop_and_rotated", 
-                                        patch_dir = Path(inf_dir) / "patches",
-                                        cht_final_dim = args.cht_final_dim,
-                                        validation = False,
-                                        cellprob_thresholds = [0.5],
-                                        med_cell_area = args.med_cell_area,
-                                        ninety_five_perc_area = args.ninety_five_perc_area)
+    if args.mode == "full":
+        if args.img_type == "combined":
+            if (Path(inf_dir) / args.split_small_dir).is_dir() and any((Path(inf_dir) / args.split_small_dir).iterdir()):
+                cht_proc.dir_image_proc_cht(root_dir=inf_dir / args.split_small_dir,
+                                            cht_train_dir=Path(inf_dir) / args.split_small_dir / "crop_and_rotated",
+                                            patch_dir=Path(inf_dir) / args.split_small_dir / "patches",
+                                            patch_height=args.patch_height,
+                                            cht_final_dim=args.cht_final_dim["small"],
+                                            print_img=False,
+                                            create_weight_maps=True,
+                                            rotation_marigin=None)
+            if (Path(inf_dir) / args.split_large_dir).is_dir() and any((Path(inf_dir) / args.split_large_dir).iterdir()):
+                cht_proc.dir_image_proc_cht(root_dir=inf_dir / args.split_large_dir,
+                                            cht_train_dir=Path(inf_dir) / args.split_large_dir / "crop_and_rotated",
+                                            patch_dir=Path(inf_dir) / args.split_large_dir / "patches",
+                                            patch_height=args.patch_height,
+                                            cht_final_dim=args.cht_final_dim["large"],
+                                            print_img=False,
+                                            create_weight_maps=True,
+                                            rotation_marigin=None)                
+        else:  
+            cht_proc.dir_image_proc_cht(root_dir=inf_dir,
+                                        cht_train_dir=Path(inf_dir) / "crop_and_rotated",
+                                        patch_dir=Path(inf_dir) / "patches",
+                                        patch_height=args.patch_height,
+                                        cht_final_dim=args.cht_final_dim,
+                                        print_img=False,
+                                        create_weight_maps=True,
+                                        rotation_marigin=None)      
+        if args.img_type == "combined":
+            (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
+            import pandas as pd
+            from datetime import datetime
+            date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+            dfs = []
+             ## creates _probs.npy
+            if (Path(inf_dir) / args.split_small_dir).is_dir() and any((Path(inf_dir) / args.split_small_dir).iterdir()):
+                unf.run_unet(model_path = Path(model_root) / hspc_model_path,
+                             root_dir = Path(inf_dir) / args.split_small_dir / "patches",
+                             output_path = inf_dir,
+                             aug_type = args.hspc_aug_type,
+                             rgb_to_grey=args.hspc_rgb_to_grey,
+                             batch_size = args.batch_size,
+                             fract_cell_threshold = 0.7,
+                             mask_type = "hspc",
+                             implementation = "Unet",
+                             save_prob_maps = True)      
+                cht_proc.assemble_probs_per_dir(Path(inf_dir) / args.split_small_dir / "crop_and_rotated", 
+                                  patch_dir = Path(inf_dir) / args.split_small_dir / "patches",
+                                  cht_final_dim = args.cht_final_dim["small"],
+                                  validation = False,
+                                  cellprob_thresholds = [0.5],
+                                  med_cell_area = args.med_cell_area,
+                                  ninety_five_perc_area = args.ninety_five_perc_area)
+                shutil.copytree(Path(inf_dir) / args.split_small_dir / "stitched", (inf_dir / "stitched"), dirs_exist_ok=True)
+                import os
+                for f in os.listdir(Path(inf_dir) / args.split_small_dir):
+                    if f.lower().endswith(".csv") and "cellcounts" in f.lower():
+                        small_csv = Path(inf_dir) / args.split_small_dir / f
+                        break
+                smalldf = pd.read_csv(small_csv)
+                dfs.append(smalldf)                 
+             ## creates _probs.npy 
+            if (Path(inf_dir) / args.split_large_dir).is_dir() and any((Path(inf_dir) / args.split_large_dir).iterdir()):
+                unf.run_unet(model_path = Path(model_root) / hspc_model_path,
+                             root_dir = Path(inf_dir) / args.split_large_dir / "patches",
+                             output_path = inf_dir,
+                             aug_type = args.hspc_aug_type,
+                             rgb_to_grey=args.hspc_rgb_to_grey,
+                             batch_size = args.batch_size,
+                             fract_cell_threshold = 0.7,
+                             mask_type = "hspc",
+                             implementation = "Unet",
+                             save_prob_maps = True)                                 
+                cht_proc.assemble_probs_per_dir(Path(inf_dir) / args.split_large_dir / "crop_and_rotated", 
+                                                patch_dir = Path(inf_dir) / args.split_large_dir / "patches",
+                                                cht_final_dim = args.cht_final_dim["large"],
+                                                validation = False,
+                                                cellprob_thresholds = [0.5],
+                                                med_cell_area = args.med_cell_area,
+                                                ninety_five_perc_area = args.ninety_five_perc_area)
+                shutil.copytree(Path(inf_dir) / args.split_small_dir / "stitched", (inf_dir / "stitched"), dirs_exist_ok=True)
+                import os
+                for f in os.listdir(Path(inf_dir) / args.split_large_dir):
+                    if f.lower().endswith(".csv") and "cellcounts" in f.lower():
+                        large_csv = Path(inf_dir) / args.split_large_dir / f
+                        break
+                largedf = pd.read_csv(large_csv)
+                dfs.append(largedf)
+            combined_df = pd.concat(dfs, ignore_index=True)
+            combined_df.to_csv(Path(inf_dir) / f"{Path(inf_dir).name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
+        else:
+            ## creates _probs.npy 
+            unf.run_unet(model_path = Path(model_root) / hspc_model_path,
+                         root_dir = Path(inf_dir) / "patches",
+                         output_path = inf_dir,
+                         aug_type = args.hspc_aug_type,
+                         rgb_to_grey=args.hspc_rgb_to_grey,
+                         batch_size = args.batch_size,
+                         fract_cell_threshold = 0.7,
+                         mask_type = "hspc",
+                         implementation = "Unet",
+                         save_prob_maps = True)
+                          
+            cht_proc.assemble_probs_per_dir(image_dir = Path(inf_dir) / "crop_and_rotated", 
+                                            patch_dir = Path(inf_dir) / "patches",
+                                            cht_final_dim = args.cht_final_dim,
+                                            validation = False,
+                                            cellprob_thresholds = [0.5],
+                                            med_cell_area = args.med_cell_area,
+                                            ninety_five_perc_area = args.ninety_five_perc_area)
         
             
       

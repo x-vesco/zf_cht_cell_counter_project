@@ -1,4 +1,5 @@
 import os
+import shutil
 import re
 import random
 from math import sqrt
@@ -22,12 +23,19 @@ from skimage.segmentation import relabel_sequential, watershed
 from skimage.feature import peak_local_max
 import scipy.ndimage as ndi
 from skimage.color import rgb2gray
+from scipy.ndimage import convolve
+from scipy.sparse import csr_matrix 
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
 ## Copyright © 2025 Howard Hughes Medical Institute, Authored by Carsen Stringer, 
 ## Michael Rariden and Marius Pachitariu.
 
+def _label_overlap(masks_true, masks_pred):
+    return csr_matrix((np.ones((masks_true.size,), "int"),
+                       (masks_true.flatten(), masks_pred.flatten())),
+                      shape=(masks_true.max() + 1, masks_pred.max() + 1))
+                      
 def average_precision(masks_true, masks_pred, threshold=[0.5, 0.75, 0.9]):
     """
     Average precision estimation: AP = TP / (TP + FP + FN)
@@ -1066,7 +1074,7 @@ def compare_instance_seg(y_pred,
             else:    
                 ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
                 inst_masks =  {
-                "connected_comp": cc_label_mask_seq,
+                "connected_comp": cc_label_mask,
                 "watershed_min_4": watershed_min,
                 "fps": fps_mask,
                 }
@@ -1231,7 +1239,8 @@ def gen_original_dimension_mask_batchwise(
     paths, 
     padding, 
     hw_og_dim, 
-    cellprob_threshold=0.5):
+    cellprob_threshold=0.5,
+    down_path = None):
     """
     y_pred (Tensor[B,...]): model outputs for B images
     paths (List[str] length B): original image filepaths
@@ -1247,7 +1256,13 @@ def gen_original_dimension_mask_batchwise(
                                             og_dimensions = (orig_w, orig_h),
                                             padding = (left, top, right, bottom),
                                             cellprob_threshold=cellprob_threshold)
-          Image.fromarray(mask).save(path.replace(".png", "_mask.png"))
+          if down_path is not None:
+              path_dir, filename = os.path.split(path)
+              new_path = os.path.join(path_dir, down_path, filename)
+              shutil.copy(path, new_path)
+              Image.fromarray(mask).save(new_path.replace(".png", "_mask.png"))
+          else:    
+              Image.fromarray(mask).save(path.replace(".png", "_mask.png"))
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
               print(f"Successfully saved mask for {os.path.basename(path)}")
 

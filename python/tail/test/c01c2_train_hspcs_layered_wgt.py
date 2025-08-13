@@ -60,7 +60,6 @@ chem_screen_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_proje
 prp.png_train_test_part(stitched_10x_hspcs_patches, stitched_10x_new, perc_test = 0.2)
 prp.png_train_test_part(chem_screen_hspcs_patches, chem_screen_new, perc_test = 0.2)
 
-
 tenx_model_path = unf.train_unet(root_dir = stitched_10x_new,
                model_path = model_dir,
                output_path = output_path,
