@@ -1266,7 +1266,7 @@ def gen_original_dimension_mask_batchwise(
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
               print(f"Successfully saved mask for {os.path.basename(path)}")
 
-def copy_new_dir(old_dir, new_dir):
+def copy_new_dir(old_dir, new_dir, needed_exts = None):
     """
     Copy all files from old_dir to new_dir if they are different directories.
     """
@@ -1286,15 +1286,27 @@ def copy_new_dir(old_dir, new_dir):
         if not file_path.is_file():
             continue
         ext = file_path.suffix.lower()
+        basename = file_path.stem
         if ext == ".png":
-            shutil.copy(file_path, new_dir)
+            if needed_exts:
+                if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
+                    continue
+            shutil.copy2(file_path, new_dir)
+            if needed_exts:
+                for n in needed_exts:
+                    shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
         elif ext in (".tif", ".tiff", ".jpg", ".jpeg"):
-            new_path = new_dir / f"{file_path.stem}.png"
+            if needed_exts:
+                if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
+                    continue
             try:
                 with Image.open(file_path) as im:
                     if im.mode != "RGB":
                         im = im.convert("RGB")
-                    im.save(new_path, format="PNG", optimize=True)
+                    im.save((new_dir / f"{basename}.png"), format="PNG", optimize=True)
+                if needed_exts:
+                    for n in needed_exts:
+                        shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
             except Exception as e:
                 print(f"Failed to convert to png {file_path}: {e}")
 

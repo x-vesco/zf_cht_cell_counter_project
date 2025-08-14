@@ -165,13 +165,14 @@ def png_train_test_part(root_dir,
   print(f"Test set: {len(test_roots_all)} with {len(test_roots_hspcs)} HSPC annotations")
   print(f"Validation set: {len(val_roots_all)}")
   print(f"Train set: {len(train_roots_all)}")
+  print(f"Large image set: {len(large_root_names)}")
   
   ## creating train and test directories
   train_dir = os.path.join(new_dir,"train")
   test_dir = os.path.join(new_dir,"test")
   val_dir = os.path.join(new_dir, "validation")
   large_dir = os.path.join(new_dir, "large_imgs")
-  
+
   ## create directory if doesn't exist 
   if not os.path.exists(train_dir):
       os.makedirs(train_dir)

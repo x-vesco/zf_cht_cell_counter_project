@@ -569,7 +569,7 @@ def train_unet(root_dir,
         print(f"Sucessful Metric AP csv {os.path.exists(ap_metrics_output_path)}")
     
     ## only want path to save if there is a saved model !!!
-    if os.path.exists(model_path) and os.path.exists(ap_metrics_output_path):    
+    if os.path.exists(model_path):    
         return(model_path)    
 
 ##---------------------TRAIN UNET FUNCTION END --------------------------------
@@ -653,12 +653,7 @@ def test_unet(model_path,
     
     ## root name 
     root_samples_name = os.path.basename(root_dir)
-    
-    ## ammended root for the new masks 
-    new_masks_root = os.path.join(root_dir+'_original_size_pred_masks')
-    if not os.path.exists(new_masks_root):
-        os.makedirs(new_masks_root)
-    
+
     if mask_type == "tail":
         mask_suffix = "_mask.png"
     elif mask_type == "hspc":
