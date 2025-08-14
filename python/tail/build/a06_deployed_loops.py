@@ -1009,7 +1009,7 @@ def run_unet(model_path,
     if mask_type == "hspc":
         inf_dataset = PatchInferenceDataset(image_dir=root_dir)
     elif mask_type == "tail":
-        inf_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff = None)
+        inf_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff_small = None, cutoff_large = None)
         
     inf_loader = DataLoader(inf_dataset,
                             batch_size=batch_size,
@@ -1068,7 +1068,7 @@ def run_unet(model_path,
 def run_split_cht_unet(root_dir,
                       small_model_path,
                       large_model_path,
-                      cutoff: int,
+                      cutoff,
                       small_model_rgb_to_grey,
                       large_model_rgb_to_grey,
                       small_model_aug_type,
@@ -1079,7 +1079,13 @@ def run_split_cht_unet(root_dir,
                       small_cellprob_threshold = 0.5,
                       large_cellprob_threshold = 0.5,
                       split_small_dir = None, 
-                      split_large_dir = None):
+                      split_large_dir = None,
+                      between_model_path = None, 
+                      between_model_rgb_to_grey = None,
+                      between_model_aug_type = None,
+                      split_between_dir = None,
+                      between_implementation = None,
+                      between_cellprob_threshold = None):
     """
     load in datasets created by Torchvision transformations,
     based on sizes of images 
@@ -1102,10 +1108,18 @@ def run_split_cht_unet(root_dir,
     returns
     - _mask.png (IMG) of the same path ran on respective model based on max dim cutoff
     """
+    if isinstance(cutoff, tuple) and len(cutoff) == 2:
+        cutoff_small, cutoff_large = cutoff
+    elif isinstance(cutoff, int):
+        cutoff_small = cutoff
+        cutoff_large = None
+        
     if not os.path.exists(small_model_path):
-        model_path = os.path.expanduser(small_model_path)
+        small_model_path = os.path.expanduser(small_model_path)
     if not os.path.exists(large_model_path):
-        model_path = os.path.expanduser(large_model_path)
+        large_model_path = os.path.expanduser(large_model_path)
+    if not os.path.exists(between_model_path) and between_model_path is not None:
+        between_model_path = os.path.expanduser(between_model_path)
     if not os.path.exists(root_dir):
         root_dir = os.path.expanduser(root_dir)
     
@@ -1113,6 +1127,8 @@ def run_split_cht_unet(root_dir,
         os.makedirs(os.path.join(root_dir, split_small_dir), exist_ok = True)
     if split_large_dir is not None:
         os.makedirs(os.path.join(root_dir, split_large_dir), exist_ok = True)
+    if split_between_dir is not None:
+        os.makedirs(os.path.join(root_dir, split_between_dir), exist_ok = True)
 
     ## class function to run so we have each model seperately 
     class ModelRunner:
@@ -1139,9 +1155,23 @@ def run_split_cht_unet(root_dir,
             with torch.no_grad():
                 return self.model(img_tensor.to(self.device))
 
-    large_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = small_model_aug_type, cutoff = cutoff, direction = "above")
-    small_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = large_model_aug_type, cutoff = cutoff, direction = "below")
-    
+    small_dataset = TailInferenceDataset(image_dir=root_dir,
+                                         aug_type = small_model_aug_type, 
+                                         cutoff_small = cutoff_small,
+                                         cutoff_large = cutoff_large,
+                                         direction = "below")
+    large_dataset = TailInferenceDataset(image_dir=root_dir,
+                                         aug_type = large_model_aug_type, 
+                                         cutoff_small = cutoff_small,
+                                         cutoff_large = cutoff_large,
+                                         direction = "above")    
+    if cutoff_large is not None:
+        assert between_model_rgb_to_grey is not None, "Between rgb_to_grey {between_model_rgb_to_grey} needs to be defined"
+        between_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = between_model_rgb_to_grey, 
+                                               cutoff_small = cutoff_small,
+                                               cutoff_large = cutoff_large,
+                                               direction = "between")
+                                         
     # device hould be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -1183,7 +1213,28 @@ def run_split_cht_unet(root_dir,
                 hw_og_dim=hw_og_dim, 
                 cellprob_threshold=large_cellprob_threshold, 
                 down_path = split_large_dir)
-                
+    if cutoff_large is not None and len(between_dataset) > 0:       
+        between_loader = DataLoader(between_dataset,
+                                    batch_size=batch_size,
+                                    shuffle=True)
+                                    
+        assert between_implementation is not None, "Between implementation {between_implementation} needs to be defined"
+        assert between_model_path is not None, "Between model path {between_model_path} needs to be defined"
+
+        between_runner = ModelRunner(model_path = between_model_path, 
+                                                  implementation = between_implementation, 
+                                                  rgb_to_grey = between_model_rgb_to_grey, 
+                                                  device=device)
+          ## large model inference
+        for img, path, padding, hw_og_dim in between_loader:
+            y_pred = between_runner(img.float())
+            utils.gen_original_dimension_mask_batchwise(
+                y_pred=y_pred, 
+                paths=path, 
+                padding=padding, 
+                hw_og_dim=hw_og_dim, 
+                cellprob_threshold=large_cellprob_threshold, 
+                down_path = split_between_dir)
 
 
 

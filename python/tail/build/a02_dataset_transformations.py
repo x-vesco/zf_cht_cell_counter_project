@@ -80,27 +80,43 @@ class PatchInferenceDataset(Dataset):
         return image, path
 
         
-def size_filter(path, cutoff, direction):
-    '''
-    return correct images based on cutoff and direction for each image path
-    '''
+def size_filter(path, cutoff_small, cutoff_large, direction):
+    """
+    bol for if image matches requested cutoff dimensions
+    - cutoff_small (int): lower cutoff for small images
+    - cutoff_large (int or None): upper cutoff for medium images, or None if only two categories
+    - direction (str): "below", "between", or "above"
+    """
     with Image.open(path) as im:
-        md = max(im.size)
-        if direction == "below":
-            return md <= cutoff
-        elif direction == "above":
-            return md > cutoff
-        else:
-            raise ValueError(f"Unknown direction: {direction}")
+        md = max(im.size)  # max dimension
 
+    if direction == "below":
+        return md <= cutoff_small
+
+    elif direction == "between":
+        if cutoff_large is None:
+            raise ValueError("'between' is not valid when cutoff_large is None")
+        return cutoff_small < md <= cutoff_large
+
+    elif direction == "above":
+        if cutoff_large is not None:
+            return md > cutoff_large
+        else:
+            return md > cutoff_small
+
+    else:
+        raise ValueError(f"Unknown direction: {direction}")
 class TailInferenceDataset(Dataset):
-    def __init__(self, image_dir, aug_type, cutoff = 2048, direction = "below"):
+    def __init__(self, image_dir, aug_type, cutoff_small, cutoff_large, direction = "below"):
         self.image_dir = image_dir
         self.image_paths = self._collect_image_paths()
         self.aug_type = aug_type ## adding in augmentation type 
     
-        if cutoff is not None:
-            self.image_paths = [p for p in self.image_paths if size_filter(p, cutoff = cutoff, direction = direction)]
+        if cutoff_small is not None:
+            self.image_paths = [p for p in self.image_paths if size_filter(p, 
+                                                                           cutoff_small = cutoff_small, 
+                                                                           cutoff_large = cutoff_large, 
+                                                                           direction = direction)]
 
         # finding max value -- will be used to run through segmentation model!!
         self.max_height = 0

@@ -6,6 +6,11 @@ from textwrap import dedent
 parser = argparse.ArgumentParser(description='Finetuning a pre-trained model to quantify the number of HSPCs in a given CHT image by providing ground truth labels')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
                     help='Image directory: All images in this directory will be evaluated')
+parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
+                    help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png) annotations
+                            - cell counts will be found at this directory''')
+parser.add_arguement('--model_dir', , metavar='model_directory', type=str, default=Path.cwd(),
+                    help='Model directory: Where state-path of fine-tuned model will be saved')
 parser.add_argument('--img_type', metavar='image_type', type=str, default="keyence",  # nargs='+',
                     help="""Currently supported foundational models by training images:
                             "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
@@ -14,16 +19,11 @@ parser.add_argument('--img_type', metavar='image_type', type=str, default="keyen
                               - much more spaced out with large areas of black space
                             "combined": trained on both of these directories
                               - best to use if unsure on fit but is much worse especially at predicting CHT region""")
-parser.add_arguement('--model_dir', , metavar='model_directory', type=str, default=Path.cwd(),
-                    help='Model directory: Where state-path of fine-tuned model will be trained ')                            
 parser.add_argument('--mode', metavar='mode', type=str, default="full",
                     help="""Running mode. Valid values:
                             - tail: outputs just predicted CHT (img_mask.png) for each region                             
                             - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
                             """)                                  
-parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
-                    help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png) annotations
-                            - cell counts will be found at this directory''')
 parser.add_argument('--cht_batch_size', metavar='batch_size', type=int, default=16,
                     help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability\nCHT images are larger so may need lower batchsize')
 parser.add_argument('--hspc_batch_size', metavar='batch_size', type=int, default=16,
@@ -33,7 +33,6 @@ parser.add_argument('--cht_lr', metavar='cht_learning_rate', type=float, default
 parser.add_argument('--hspc_lr', metavar='cht_learning_rate', type=float, default=5e-5,
                     help='how quickly CHT model learns during retraining -- default 5e-5')
                     
-
 labelme_instructions = dedent("""
     Steps for labelme
 
@@ -98,13 +97,6 @@ if __name__ == "__main__":
     inf_dir.mkdir(parents=True, exist_ok=True)
     
     utils.copy_new_dir(img_dir, inf_dir)
-    
-    print('''LabelMe is now opening so you can create your own CHT region segmenations")
-    Please segment the whole CHT region
-    print("Using this app this will happen in a couple of steps")
-    print("1. Click Create Polygons on the left-hand side")
-    open_labelme_blocking(inf_dir)
-
     
     if args.img_type == "chem_screen":
         unf.run_split_cht_unet(root_dir = inf_dir, 
