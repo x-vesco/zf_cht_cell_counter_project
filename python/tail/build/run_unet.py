@@ -72,38 +72,26 @@ if __name__ == "__main__":
         args.large_cellprob_threshold = 0.80
         args.split_small_dir = None 
         args.split_large_dir = None
-        args.between_model_path = None
-        args.between_model_rgb_to_grey = None
-        args.between_model_aug_type = None
-        args.split_between_dir = None
-        args.between_implementation = None
-        args.between_cellprob_threshold = None        
     elif args.img_type == "combined":
         cht_model_path = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
-        large_cht_model_path = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
+        large_cht_model_path = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
         hspc_model_path = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
         args.cht_aug_type = "original"
         args.cht_rgb_to_grey = "stdgreyconv"
         args.hspc_rgb_to_grey = "stdgreyconv"   
         args.hspc_aug_type = "original"
-        args.patch_height = 128 ## patch height in combined model! 
+        args.patch_height = 0
         args.cht_final_dim = {
         "small": 640,    # for images <= cutoff
         "large": 1286    # for images > cutoff
         }
         args.med_cell_area = 9.910088
         args.ninety_five_perc_area = 16.0
-        args.cutoff = (640, 2048)
-        args.small_cellprob_threshold = 0.50
-        args.large_cellprob_threshold = 0.80
+        args.cutoff = 641
+        args.small_cellprob_threshold = 0.6
+        args.large_cellprob_threshold = 0.6
         args.split_small_dir = "small"
         args.split_large_dir = "large"
-        args.between_model_path = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
-        args.between_model_rgb_to_grey = "stdgreyconv"
-        args.between_model_aug_type = "original"
-        args.split_between_dir = "between"
-        args.between_implementation = "between"  
-        args.between_cellprob_threshold = 0.85        
     else:
         raise ValueError(f"Arguement --img_type is needed: currently {args.img_type}")
     
@@ -127,13 +115,7 @@ if __name__ == "__main__":
                               small_cellprob_threshold = args.small_cellprob_threshold,
                               large_cellprob_threshold = args.large_cellprob_threshold,
                               split_small_dir = args.split_small_dir,
-                              split_large_dir = args.split_large_dir,
-                              between_model_path = Path(model_root) / args.between_model_path,
-                              between_model_rgb_to_grey = args.between_model_rgb_to_grey,
-                              between_model_aug_type = args.between_model_aug_type,
-                              split_between_dir = args.split_between_dir,
-                              between_implementation = args.between_implementation,
-                              between_cellprob_threshold = args.between_cellprob_threshold)
+                              split_large_dir = args.split_large_dir)
     else:    
         unf.run_unet(model_path = Path(model_root) / cht_model_path,
                     root_dir = inf_dir,
@@ -162,16 +144,6 @@ if __name__ == "__main__":
                 cht_proc.dir_image_proc_cht(root_dir=inf_dir / args.split_large_dir,
                                             cht_train_dir=Path(inf_dir) / args.split_large_dir / "crop_and_rotated",
                                             patch_dir=Path(inf_dir) / args.split_large_dir / "patches",
-                                            patch_height=args.patch_height,
-                                            cht_final_dim=args.cht_final_dim["large"],
-                                            print_img=False,
-                                            create_weight_maps=True,
-                                            rotation_marigin=None)
-            ## running on  chem screen images below 2048 max dimension  for combined directory                               
-            if (Path(inf_dir) / args.split_between_dir).is_dir() and any((Path(inf_dir) / args.split_between_dir).iterdir()):
-                cht_proc.dir_image_proc_cht(root_dir=inf_dir / args.split_between_dir,
-                                            cht_train_dir=Path(inf_dir) / args.split_between_dir / "crop_and_rotated",
-                                            patch_dir=Path(inf_dir) / args.split_between_dir / "patches",
                                             patch_height=args.patch_height,
                                             cht_final_dim=args.cht_final_dim["large"],
                                             print_img=False,
@@ -211,11 +183,10 @@ if __name__ == "__main__":
                                   cellprob_thresholds = [0.5],
                                   med_cell_area = args.med_cell_area,
                                   ninety_five_perc_area = args.ninety_five_perc_area)
-                shutil.copytree(Path(inf_dir) / args.split_small_dir / "stitched", (inf_dir / "stitched"), dirs_exist_ok=True)
-                import os
+                shutil.copy(Path(inf_dir) / args.split_small_dir / "stitched", (inf_dir / "stitched"))
                 for f in os.listdir(Path(inf_dir) / args.split_small_dir):
                     if f.lower().endswith(".csv") and "cellcounts" in f.lower():
-                        small_csv = Path(inf_dir) / args.split_small_dir / f
+                        small_csv = os.path.join(directory, f)
                         break
                 smalldf = pd.read_csv(small_csv)
                 dfs.append(smalldf)                 
@@ -238,39 +209,13 @@ if __name__ == "__main__":
                                                 cellprob_thresholds = [0.5],
                                                 med_cell_area = args.med_cell_area,
                                                 ninety_five_perc_area = args.ninety_five_perc_area)
-                shutil.copytree(Path(inf_dir) / args.split_large_dir / "stitched", (inf_dir / "stitched"), dirs_exist_ok=True)
-                import os
+                shutil.copy(Path(inf_dir) / args.split_large_dir / "stitched", (inf_dir / "stitched"))
                 for f in os.listdir(Path(inf_dir) / args.split_large_dir):
                     if f.lower().endswith(".csv") and "cellcounts" in f.lower():
-                        large_csv = Path(inf_dir) / args.split_large_dir / f
+                        large_csv = os.path.join(directory, f)
                         break
                 largedf = pd.read_csv(large_csv)
-            if (Path(inf_dir) / args.split_between_dir).is_dir() and any((Path(inf_dir) / args.split_between_dir).iterdir()):
-                unf.run_unet(model_path = Path(model_root) / hspc_model_path,
-                             root_dir = Path(inf_dir) / args.split_between_dir / "patches",
-                             output_path = inf_dir,
-                             aug_type = args.hspc_aug_type,
-                             rgb_to_grey=args.hspc_rgb_to_grey,
-                             batch_size = args.batch_size,
-                             fract_cell_threshold = 0.7,
-                             mask_type = "hspc",
-                             implementation = "Unet",
-                             save_prob_maps = True)                                 
-                cht_proc.assemble_probs_per_dir(Path(inf_dir) / args.split_between_dir / "crop_and_rotated", 
-                                                patch_dir = Path(inf_dir) / args.split_between_dir / "patches",
-                                                cht_final_dim = args.cht_final_dim["large"],
-                                                validation = False,
-                                                cellprob_thresholds = [0.5],
-                                                med_cell_area = args.med_cell_area,
-                                                ninety_five_perc_area = args.ninety_five_perc_area)
-                shutil.copytree(Path(inf_dir) / args.split_between_dir / "stitched", (inf_dir / "stitched"), dirs_exist_ok=True)
-                import os
-                for f in os.listdir(Path(inf_dir) / args.split_between_dir):
-                    if f.lower().endswith(".csv") and "cellcounts" in f.lower():
-                        between_csv = Path(inf_dir) / args.split_between_dir / f
-                        break
-                btwdf = pd.read_csv(between_csv)
-                dfs.append(btwdf)
+                dfs.append(largedf)
             combined_df = pd.concat(dfs, ignore_index=True)
             combined_df.to_csv(Path(inf_dir) / f"{Path(inf_dir).name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
         else:

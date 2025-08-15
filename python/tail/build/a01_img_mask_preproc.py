@@ -135,9 +135,12 @@ def png_train_test_part(root_dir,
   ## target legnths 
   total_count = len(checked_root_names)
   test_target = round(perc_test * total_count)  # X % of total data
-
+  if test_target == 0 and perc_test > 0:
+      test_target = 1
   if perc_val is not None:
       val_target = round(perc_val * total_count) # X % of total data
+      if val_target == 0 and perc_val > 0:
+          val_target = 1
   else:
       val_target = 0
     

@@ -568,6 +568,57 @@ def train_unet(root_dir,
         metric_ap_df.to_csv(ap_metrics_output_path, index=False)
         print(f"Sucessful Metric AP csv {os.path.exists(ap_metrics_output_path)}")
     
+    save_dict = {
+        # run info
+        "date_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "user": getpass.getuser(),
+    
+        # dataset info
+        "dataset_source": str(root_dir),
+        "train_size": len(train_dataset) / train_aug_multiply,
+        "test_size": len(test_dataset),
+        "mask_suffix": mask_suffix,
+        "perc_test": args.perc_test,
+        "perc_val": args.perc_val,
+        "train_imgs": sorted({Path(p).name for p in train_dataset.image_paths}),
+        "test_imgs": sorted({Path(p).name for p in test_dataset.image_paths}),
+        
+        # model info
+        "model_architecture": implementation,
+        "starting_model": str(starting_model) if starting_model else None,
+        "pos_weight": float(chosen_weight.item()) if weighted_BCEWithLogitsLoss and mask_type == "tail" else None,
+    
+        # training params
+        "aug_type": aug_type,
+        "rgb_to_grey": rgb_to_grey,
+        "train_aug_multiply": train_aug_multiply,
+        "batch_size": batch_size,
+        "learning_rate": learning_rate,
+        "epochs": epochs,
+        "epochs_completed": len(train_losses),
+        "fract_cell_threshold": fract_cell_threshold,
+        "needs_interpol": needs_interpol,
+        "mask_type": mask_type,
+        "weighted_BCEWithLogitsLoss": weighted_BCEWithLogitsLoss,
+        "number_non_improve": number_non_improve,
+    
+        # results
+        "final_train_loss": train_losses[-1],
+        "final_test_loss": test_losses[-1],
+        "final_train_dice": train_dcs[-1],
+        "final_test_dice": test_dcs[-1],
+        "best_test_loss": min(test_losses),
+        "final_train_cell_perc": train_cell_percs[-1] if train_cell_percs else None,
+        "final_test_cell_perc": test_cell_percs[-1] if test_cell_percs else None,
+    
+        # output paths
+        "model_path": model_path,
+        "metric_csv": metric_output_path,
+        "hspcs_count_csv": hspcs_count_output_path,
+        "ap_metrics_csv": ap_metrics_output_path
+    }
+
+    
     ## only want path to save if there is a saved model !!!
     if os.path.exists(model_path):    
         return(model_path)    
@@ -918,6 +969,7 @@ def test_unet(model_path,
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(metric_output_csv, index=False)
+  
 
 ##---------------------=TEST UNET FUNCTION START -------------------------------
 def run_unet(model_path,
