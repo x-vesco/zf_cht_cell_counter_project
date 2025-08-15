@@ -1,7 +1,8 @@
 import os
+import getpass
 from datetime import datetime
 from math import sqrt
-
+import json
 import numpy as np
 import torch
 import torch.nn as nn
@@ -532,6 +533,7 @@ def train_unet(root_dir,
   
     ## unique_model_path
     model_path = os.path.join(output_path,save_pth)
+    json_path = os.path.join(output_path, save_pth.replace(".pth", ".json"))
     
     ## Saving the model
     torch.save(model.state_dict(), model_path)
@@ -570,7 +572,9 @@ def train_unet(root_dir,
     
     save_dict = {
         # run info
-        "date_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "date":  date_mm_dd_yyyy, 
+        "time": datetime.now().strftime("%H:%M:%S"),
+        "mach_date_time": datetime.now().isoformat(timespec="seconds"),
         "user": getpass.getuser(),
     
         # dataset info
@@ -578,10 +582,8 @@ def train_unet(root_dir,
         "train_size": len(train_dataset) / train_aug_multiply,
         "test_size": len(test_dataset),
         "mask_suffix": mask_suffix,
-        "perc_test": args.perc_test,
-        "perc_val": args.perc_val,
-        "train_imgs": sorted({Path(p).name for p in train_dataset.image_paths}),
-        "test_imgs": sorted({Path(p).name for p in test_dataset.image_paths}),
+        "train_imgs": sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not f.lower().endswith("_mask.png")}),
+        "test_imgs": sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not f.lower().endswith("_mask.png")}),
         
         # model info
         "model_architecture": implementation,
@@ -618,10 +620,13 @@ def train_unet(root_dir,
         "ap_metrics_csv": ap_metrics_output_path
     }
 
+    with open(json_path, "w") as f:
+        json.dump(save_dict, f, indent=2)
+    print(f"Metadata saved to {json_path}")
     
     ## only want path to save if there is a saved model !!!
     if os.path.exists(model_path):    
-        return(model_path)    
+        return model_path     
 
 ##---------------------TRAIN UNET FUNCTION END --------------------------------
 
