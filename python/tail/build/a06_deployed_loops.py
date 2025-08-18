@@ -253,9 +253,9 @@ def train_unet(root_dir,
             dc = dice_coefficient(y_pred, mask)
             
             if mask_type == "hspc":
-                med_cell_area = None
-                ninety_five_perc_area = None ## will have to recalclate as train_test = train
-                ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
+                mca = 9.91
+                p95 = 16
+                ap_metrics_df, mca, p95 = utils.compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 
                                       image_path=image_path, 
@@ -264,8 +264,8 @@ def train_unet(root_dir,
                                       epoch=epoch,
                                       train_test = "train",
                                       cellprob_thresholds = [0.5], 
-                                      med_cell_area=med_cell_area, 
-                                      ninety_five_perc_area=ninety_five_perc_area,
+                                      med_cell_area=mca, 
+                                      ninety_five_perc_area=p95,
                                       save_prob_maps = False,
                                       save_fps_dir = None)
                 ap_dfs.append(ap_metrics_df)
@@ -410,11 +410,10 @@ def train_unet(root_dir,
                                           epoch=epoch,
                                           train_test = "test", 
                                           cellprob_thresholds = [0.5],
-                                          med_cell_area=med_cell_area, 
-                                          ninety_five_perc_area=ninety_five_perc_area, 
+                                          med_cell_area=mca, 
+                                          ninety_five_perc_area=p95, 
                                           save_prob_maps = False,
                                           save_fps_dir = None)
-                                
                     ap_dfs.append(ap_metrics_df)
   
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
@@ -533,7 +532,7 @@ def train_unet(root_dir,
   
     ## unique_model_path
     model_path = os.path.join(output_path,save_pth)
-    json_path = os.path.join(output_path, save_pth.replace(".pth", ".json"))
+    json_path = os.path.join(output_path, save_pth.replace("_ckpt.pth", ".json"))
     
     ## Saving the model
     torch.save(model.state_dict(), model_path)
@@ -586,7 +585,6 @@ def train_unet(root_dir,
         "test_imgs": sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not f.lower().endswith("_mask.png")}),
         
         # model info
-        "model_architecture": implementation,
         "starting_model": str(starting_model) if starting_model else None,
         "pos_weight": float(chosen_weight.item()) if weighted_BCEWithLogitsLoss and mask_type == "tail" else None,
     
@@ -619,7 +617,11 @@ def train_unet(root_dir,
         "hspcs_count_csv": hspcs_count_output_path,
         "ap_metrics_csv": ap_metrics_output_path
     }
-
+    if  mask_type == "hspc":
+        save_dict.update({
+             "med_cell_area": float(mca),
+             "ninety_five_perc_area": float(p95) 
+             })
     with open(json_path, "w") as f:
         json.dump(save_dict, f, indent=2)
     print(f"Metadata saved to {json_path}")

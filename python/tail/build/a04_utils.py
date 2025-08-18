@@ -895,8 +895,12 @@ def compare_instance_seg(y_pred,
                 np_seg_props = regionprops(mask_np)
                 for n in np_seg_props:
                       cell_areas.append(n.area)
-            med_cell_area = np.median(cell_areas)
-            ninety_five_perc_area = np.percentile(cell_areas, 95)
+            if len(cell_areas) > 1:
+                med_cell_area = np.median(cell_areas)
+                ninety_five_perc_area = np.percentile(cell_areas, 95)
+            else:
+                med_cell_area = med_cell_area
+                ninety_five_perc_area = ninety_five_perc_area
         else:
             med_cell_area = med_cell_area
             ninety_five_perc_area = ninety_five_perc_area

@@ -659,10 +659,10 @@ def assemble_probs_per_dir(image_dir: str,
                                                     cht_binary=all_cht_masks, 
                                                     thresholds = [0.25, 0.50, 0.75], 
                                                     epoch=0,
-                                                    train_test = "train",
+                                                    train_test = "test",
                                                     cellprob_thresholds = cellprob_thresholds, 
-                                                    med_cell_area=9, 
-                                                    ninety_five_perc_area=14,
+                                                    med_cell_area=med_cell_area, 
+                                                    ninety_five_perc_area=ninety_five_perc_area,
                                                     save_prob_maps = False,
                                                     save_fps_dir = target_dir)
     if validation:
@@ -671,8 +671,10 @@ def assemble_probs_per_dir(image_dir: str,
         term = "Full-Image Counts"
         
     print(f"Saving {term} to:", metric_output_csv)
-    print("{term} DataFrame shape:", ap_metrics_df.shape)
-    ap_metrics_df.to_csv(metric_output_csv, index=False)                                                
+    print("f{term} DataFrame shape:", ap_metrics_df.shape)
+    ap_metrics_df.to_csv(metric_output_csv, index=False)
+    ## so we can save it in the finetune.py
+    return metric_output_csv 
                            
 # # add this import so we can explicitly display figures
 # from IPython.display import display

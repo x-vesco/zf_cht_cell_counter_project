@@ -2,7 +2,10 @@ import argparse
 from pathlib import Path
 import subprocess
 import os 
+import getpass
 from textwrap import dedent
+from typing import Iterable, Union, List
+from datetime import datetime
 
 parser = argparse.ArgumentParser(description='Finetuning a pre-trained model to quantify the number of HSPCs in a given CHT image by providing ground truth labels')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -10,27 +13,36 @@ parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Pa
 parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
                     help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png) annotations
                             - cell counts will be found at this directory''')
-parser.add_argument('--model_dir', metavar='model_directory', type=str, default=Path.cwd(),
-                    help='Model directory: Where state-path of fine-tuned model will be saved')
-parser.add_argument('--cht_img_type', metavar='image_type', type=str, default="keyence",  # nargs='+',
+parser.add_argument('--model_dir', metavar='model_directory', type=str, default=Path.cwd() / "models",
+                    help='''Model directory: Where state-path of fine-tuned model will be saved alongside the associated .json for each model
+                            - If you are looking to reuse this model, the paths of these models will need to reflect this .json
+                            - Please use a model directory where models can stay permenantly if planning to reuse''')
+parser.add_argument('--cht_starting_model', metavar='cht_image_type', type=str, default="keyence",  # nargs='+',
                     help="""Currently supported CHT foundational models by training images:
                             "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                               - denser HSPCs in CHT region / consistent orientation
                             "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
                               - much more spaced out with large areas of black space 
-                            "combined": trained on both of these directories
-                              - best to use if unsure on fit of HSPC areas""")
-parser.add_argument('--hspc_img_type', metavar='image_type', type=str, default="keyence",  # nargs='+',
+                            "none": no foundational model
+                              - training chosen implementation on CHT images w/o pre-trained weights""")
+parser.add_argument('--hspc_starting_model', metavar='image_type', type=str, default="keyence",  # nargs='+',
                     help="""Currently supported HSPC foundational models by training images:
                             "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                               - denser HSPCs in CHT region / consistent orientation
                             "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
-                              - much more spaced out with large areas of black space""")
+                              - much more spaced out with large areas of black space
+                            "combined": trained on both image sets - robust default
+                            "none": no foundational model
+                              - training chosen implementation on HSPC images w/o pre-trained weights""")
 parser.add_argument('--mode', metavar='mode', type=str, default="full",
                     help="""Running mode. Valid values:
                             - tail: outputs just predicted CHT (img_mask.png) for each region                             
                             - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
                             """)   
+parser.add_argument('--cht_lr', metavar='cht_learning_rate', type=float, default=5e-5,
+                    help='how quickly CHT model learns during retraining -- default 5e-5')
+parser.add_argument('--hspc_lr', metavar='hspc_learning_rate', type=float, default=5e-5,
+                    help='how quickly HSPC model learns during retraining -- default 5e-5')
 parser.add_argument('--cht_number_non_improve', metavar='cht_non_improving_epochs_allowed', type=int, default=10,
                     help='Number of epochs that CHT training loop will run with no improvement in test image loss value')
 parser.add_argument('--hspc_number_non_improve', metavar='hspc_non_improving_epochs_allowed', type=int, default=20,
@@ -47,10 +59,61 @@ parser.add_argument('--perc_test', metavar='percentage_test_imgs', type=float, d
                     help='percentage of images used for in-training testing')
 parser.add_argument('--perc_val', metavar='percentage_validation_imgs', type=float, default=0.1,
                     help='hpercentage of images used for post-training validation')
-parser.add_argument('--cht_lr', metavar='cht_learning_rate', type=float, default=5e-5,
-                    help='how quickly CHT model learns during retraining -- default 5e-5')
-parser.add_argument('--hspc_lr', metavar='hspc_learning_rate', type=float, default=5e-5,
-                    help='how quickly CHT model learns during retraining -- default 5e-5')
+parser.add_argument('--cht_aug_type', choices=['original','normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs'],
+    default='original',
+    help=dedent("""\
+        CHT Augmentations:
+          just_rotation: ±30° rot
+          normalize_rotation: ±30° rot + normalize
+          normalize_original: H/V flips + normalize
+          original: H/V flips
+          flip_rotate: H/V flips + ±45° rot + blur
+          original_hspcs: 50% vflip
+        (Color, brightness, and intensity jitter always on)
+    """)
+)
+parser.add_argument('--hspc_aug_type', choices=['original','normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs'],
+    default='original',
+    help=dedent("""\
+        HSPC Augmentations:
+          just_rotation: ±30° rot
+          normalize_rotation: ±30° rot + normalize
+          normalize_original: H/V flips + normalize
+          original: H/V flips
+          flip_rotate: H/V flips + ±45° rot + blur
+          original_hspcs: 50% vflip
+        (Color, brightness, and intensity jitter always on)
+    """)
+)
+parser.add_argument(
+    '--rgb_to_grey',
+    choices=['rgb', 'stdgreyconv', 'learn_grey'],
+    default='stdgreyconv',
+    help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; learn_grey=1x1 conv.'
+)
+
+parser.add_argument('--cht_rgb_to_grey',  choices=['rgb','stdgreyconv','learn_grey'],
+                    help='Override CHT color handling; falls back to --rgb_to_grey.')
+parser.add_argument('--hspc_rgb_to_grey', choices=['rgb','stdgreyconv','learn_grey'],
+                    help='Override HSPC color handling; falls back to --rgb_to_grey.')
+parser.add_argument('--cht_model_architecture', metavar='cht_implementation', type=str, default="Unet",
+                    help="""Chosen model archetecture -- default U-Net
+                          - 'Unet'       : "vanilla" U-Net. Strong default
+                          - 'attention'  : Attention U-Net. Focuses skip connections on CHT areas; use if CHT/hspcs 
+                                          found consistently in particular areas of cells
+                          - 'r2unet'     : Recurrent Residual U-Net. Reportably better for low-contrast ROIs, 
+                                          but has not performed well on benchmarked images
+                          - 'small_unet' : lightweight U-Net. For limited VRAM or fast inference on large tiles; best for
+                                          screening, with small trade-off in fine detail recall""")      
+parser.add_argument('--hspc_model_architecture', metavar='hpsc_implementation', type=str, default="Unet",
+                    help="""Chosen model archetecture -- default U-Net
+                          - 'Unet'       : "vanilla" U-Net. Strong default
+                          - 'attention'  : Attention U-Net. Focuses skip connections on CHT areas; use if CHT/hspcs 
+                                          found consistently in particular areas of cells
+                          - 'r2unet'     : Recurrent Residual U-Net. Reportably better for low-contrast ROIs, 
+                                          but has not performed well on benchmarked images
+                          - 'small_unet' : lightweight U-Net. For limited VRAM or fast inference on large tiles; best for
+                                          screening, with small trade-off in fine detail recall""")                      
 parser.add_argument('--cutoff', type=int, default=2048,
                     help='Pixel size cutoff for routing images to small vs large CHT model.')
                     
@@ -81,48 +144,88 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
     
+    ## so deal with default values
+    args.cht_rgb_to_grey  = args.cht_rgb_to_grey  or args.rgb_to_grey
+    args.hspc_rgb_to_grey = args.hspc_rgb_to_grey or args.rgb_to_grey
+    if args.cht_starting_model == "none":
+        args.cht_starting_model = None
+    if args.hspc_starting_model == "none":
+        args.hspc_starting_model = None
+    
     model_root = '/workspace/ai_imaging_models/models'
 
-    if args.cht_img_type == "keyence":
+    if args.cht_starting_model == "keyence":
         cht_model_path = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
+        large_cht_model_path = None        
         args.cht_aug_type = "original"
-        args.cht_rgb_to_grey = "stdgreyconv"   
-    elif args.cht_img_type == "chem_screen":
+        args.cht_rgb_to_grey = "stdgreyconv" 
+        args.cht_model_architecture = "Unet"
+    elif args.cht_starting_model == "chem_screen":
         cht_model_path = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
         large_cht_model_path = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
         args.cht_aug_type = "original"
         args.cht_rgb_to_grey = "stdgreyconv"
-    else:
-        raise ValueError(f"Arguement --cht_img_type is needed: currently {args.cht_img_type}")        
-    if args.hspc_img_type == "keyence":
+        args.cht_model_architecture = "Unet"
+    elif args.cht_starting_model is None:
+        cht_model_path = None ## all other variables are parsed 
+        large_cht_model_path = None
+    else:    
+        raise ValueError(f"Arguement --cht_starting_model is needed: currently {args.cht_starting_model}")        
+    if args.hspc_starting_model == "keyence":
         hspc_model_path = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
         args.hspc_aug_type = "original"
-        args.hspc_rgb_to_grey = "stdgreyconv"        
-        args.patch_height = 96
-        args.cht_final_dim = 640
-        args.med_cell_area = 9.239933101762512
-        args.ninety_five_perc_area = 14.0
-    elif args.hspc_img_type == "chem_screen":
+        args.hspc_rgb_to_grey = "stdgreyconv" 
+        args.cht_model_architecture = "Unet"
+        patch_height = 96
+        cht_final_dim = 640
+        med_cell_area = 9.239933101762512
+        ninety_five_perc_area = 14.0
+    elif args.hspc_starting_model == "chem_screen":
         hspc_model_path = "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth"
-        args.hspc_aug_type = "original"
-        args.hspc_rgb_to_grey = "stdgreyconv"        
-        args.patch_height = 128
-        args.cht_final_dim = 1286
-        args.med_cell_area = 10.580242861831309
+        hspc_aug_type = "original"
+        hspc_rgb_to_grey = "stdgreyconv"
+        args.hspc_model_architecture = "Unet"
+        patch_height = 128
+        cht_final_dim = 1286
+        med_cell_area = 10.580242861831309
         args.ninety_five_perc_area = 18.0
-    elif args.hspc_img_type == "combined":
+    elif args.hspc_starting_model == "combined":
         hspc_model_path = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
-        args.aug_type = "original"
-        args.rgb_to_grey = "stdgreyconv"
-        args.patch_height = 128
-        args.med_cell_area = 9.910088
-        args.ninety_five_perc_area = 16.0        
+        args.hspc_aug_type = "original"
+        args.hspc_rgb_to_grey = "stdgreyconv"
+        args.hspc_model_architecture = "Unet"        
+        patch_height = 128
+        cht_final_dim = None
+        med_cell_area = 9.910088
+        ninety_five_perc_area = 16.0   
+    elif args.hspc_starting_model is None:
+        hspc_model_path = None
+        patch_height = None
+        cht_final_dim = None
+        med_cell_area = None
+        ninety_five_perc_area = None   
     else:
         raise ValueError(f"Arguement --hspc_img_type is needed: currently {args.hspc_img_type}")
     
+    if cht_model_path is not None:
+        cht_starting_model = Path(model_root / cht_model_path) 
+    else:
+        cht_starting_model = None
+    if hspc_model_path is not None:
+        hspc_starting_model = Path(model_root / hspc_model_path) 
+    else:
+        hspc_starting_model = None
+    if large_cht_model_path is not None:
+        large_cht_starting_model = Path(model_root / large_cht_model_path) 
+    else:
+        large_cht_starting_model = None
+
+        
     img_dir = Path(args.img_dir).expanduser().resolve()
     inf_dir = Path(args.inf_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
+    model_dir = Path(args.model_dir).expanduser().resolve()
+    model_dir.mkdir(parents=True, exist_ok=True)
 
     ### THIS IS WHERE WE NEED TO OPEN LABELME
     ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
@@ -134,22 +237,23 @@ if __name__ == "__main__":
                             Path(inf_dir) / "full_img_split",
                             perc_test = args.perc_test,
                             perc_val = args.perc_val,
-                            max_dim = 2048)
+                            max_dim = args.cutoff)
+                            
     retrained_cht_model_path=unf.train_unet(root_dir = inf_dir/ "full_img_split",
-                                  model_path = inf_dir,
-                                  output_path = inf_dir,
-                                  aug_type= args.cht_aug_type,
-                                  rgb_to_grey=args.cht_rgb_to_grey,
-                                  train_aug_multiply = args.cht_train_aug_multiply,
-                                  batch_size = args.cht_batch_size,
-                                  learning_rate = args.cht_lr,
-                                  epochs = 100,
-                                  fract_cell_threshold=0.7,
-                                  needs_interpol = False,
-                                  mask_type = "tail",
-                                  weighted_BCEWithLogitsLoss = True,
-                                  starting_model = Path(model_root) / cht_model_path,
-                                  number_non_improve = args.cht_number_non_improve)
+                                            model_path = model_dir,
+                                            output_path = inf_dir,
+                                            aug_type= args.cht_aug_type,
+                                            rgb_to_grey=args.cht_rgb_to_grey,
+                                            train_aug_multiply = args.cht_train_aug_multiply,
+                                            batch_size = args.cht_batch_size,
+                                            learning_rate = args.cht_lr,
+                                            epochs = 100,
+                                            fract_cell_threshold=0.7,
+                                            needs_interpol = False,
+                                            mask_type = "tail",
+                                            weighted_BCEWithLogitsLoss = True,
+                                            starting_model = cht_starting_model,
+                                            number_non_improve = args.cht_number_non_improve)
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
     ## test UNET and prints out and saves highest threshold for CHT model
@@ -167,6 +271,7 @@ if __name__ == "__main__":
                                       save_prob_maps = False, 
                                       cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
                                       validation = False)
+                                      
     if (Path(inf_dir) / "full_img_split" / "large_imgs").is_dir() and any((Path(inf_dir) / "full_img_split" / "large_imgs").glob("*.png")):
         ## now fine-tune 2048max model to focus on larger images 
         prp.png_train_test_part(Path(inf_dir) / "full_img_split" / "large_imgs",
@@ -177,8 +282,8 @@ if __name__ == "__main__":
                                 
         print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         retrained_large_cht_model_path=unf.train_unet(root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",
-                                                      model_path = Path(args.inf_dir),
-                                                      output_path = Path(args.inf_dir),
+                                                      model_path = model_dir,
+                                                      output_path = inf_dir,
                                                       aug_type= args.cht_aug_type,
                                                       rgb_to_grey=args.cht_rgb_to_grey,
                                                       train_aug_multiply = args.cht_train_aug_multiply,
@@ -189,7 +294,7 @@ if __name__ == "__main__":
                                                       needs_interpol = False,
                                                       mask_type = "tail",
                                                       weighted_BCEWithLogitsLoss = True,
-                                                      starting_model = Path(model_root) / large_cht_model_path,
+                                                      starting_model = large_cht_starting_model,
                                                       number_non_improve = args.cht_number_non_improve)
         print("Runnning on the oversized images")
         large_cht_high_threshold = unf.test_unet(model_path = retrained_large_cht_model_path,
@@ -213,19 +318,19 @@ if __name__ == "__main__":
                 shutil.copytree(large_img_group, all_img_group, dirs_exist_ok=True) 
             print(f"Processing: {t} images")
             
-    print(f"Input patch_height={args.patch_height}, cht_final_dim={args.cht_final_dim}")
+    print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
     for t in ("train", "test", "validation"):
-        cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
-                                               cht_train_dir = inf_dir / "crop_and_rotated" / t,
-                                               patch_dir =  inf_dir / "patches" / t,
-                                               patch_height = args.patch_height,
-                                               cht_final_dim = args.cht_final_dim,
-                                               print_img = False,
-                                               rotation_marigin = None)   
- 
+        patch_height, cht_final_dim = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
+                                                                  cht_train_dir = inf_dir / "crop_and_rotated" / t,
+                                                                  patch_dir =  inf_dir / "patches" / t,
+                                                                  patch_height = patch_height,
+                                                                  cht_final_dim = cht_final_dim,
+                                                                  print_img = False,
+                                                                  rotation_marigin = None)   
+                     
     print("Now retraining HSPC image directory")                                       
     retrained_hspc_model_path=unf.train_unet(root_dir = inf_dir / "patches",
-                                            model_path = args.model_dir,
+                                            model_path = model_dir,
                                             output_path = inf_dir,
                                             aug_type=args.hspc_aug_type,
                                             rgb_to_grey=args.hspc_rgb_to_grey,
@@ -237,7 +342,7 @@ if __name__ == "__main__":
                                             needs_interpol = False,
                                             mask_type = "hspc",
                                             weighted_BCEWithLogitsLoss = True,
-                                            starting_model = Path(model_root) / hspc_model_path,
+                                            starting_model = hspc_starting_model,
                                             number_non_improve = args.hspc_number_non_improve)
     ## now validating this new model  
     print("Running full-image validation")
@@ -249,14 +354,145 @@ if __name__ == "__main__":
                   batch_size = args.hspc_batch_size,
                   fract_cell_threshold = 0.7,
                   mask_type = "hspc",
-                  implementation = "Unet",
+                  implementation = args.hspc_model_architecture,
                   save_prob_maps = True)
-    
-    cht_proc.assemble_probs_per_dir(image_dir =  inf_dir / "crop_and_rotated" / "validation", 
-                                    patch_dir =  inf_dir / "patches" / "validation", 
-                                    cht_final_dim = args.cht_final_dim,
-                                    validation = True)
-     
+                  
+    retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")
+        
+    if med_cell_area is None:
+        with open(retrained_hspc_json_path, 'r') as hspc_json:
+            hspc_json_dict = json.load(hspc_json)
+        med_cell_area = hspc_json_dict['med_cell_area']
+        ninety_five_perc_area = hspc_json_dict['ninety_five_perc_area']
+        
+    validation_met_path = cht_proc.assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
+                                                           patch_dir =  inf_dir / "patches" / "validation", 
+                                                           cht_final_dim = cht_final_dim,                           
+                                                           validation = True,
+                                                           cellprob_thresholds = [0.5],
+                                                           med_cell_area = med_cell_area,
+                                                           ninety_five_perc_area = ninety_five_perc_area)
+                                        
+def count_pngs(d):
+    d = Path(d)
+    if not d.is_dir():
+        return 0
+    return sum(
+        1
+        for p in d.iterdir()
+        if p.is_file()
+        and p.suffix.lower() == ".png"
+        and not p.name.lower().endswith(("_mask.png", "_cellseg.png"))
+    )
+
+def list_images(
+    path: Union[str, Path],
+    extensions: Iterable[str] = (".png",),
+    mask_suffixes: Iterable[str] = ("_mask", "_cellseg"),
+) -> List[str]:
+    """
+    Return a sorted list of full filepaths.
+      - If `path` is a dir: list files with specified extensions (non-recursive),
+        excluding files ending with any of {mask_suffix}{ext}.
+      - If `path` is a file: include only if it matches the filters.
+      - If `path` doesn't exist: return [].
+    """
+    p = Path(path)
+    exts = {e.lower() for e in extensions}
+
+    # Normalize mask suffixes to a tuple of lowercase strings
+    if isinstance(mask_suffixes, (str, bytes)):
+        suffixes = (mask_suffixes.lower(),)
+    else:
+        suffixes = tuple(s.lower() for s in mask_suffixes)
+
+    def ok_file(fp: Path) -> bool:
+        if not fp.is_file():
+            return False
+        ext = fp.suffix.lower()
+        if ext not in exts:
+            return False
+        name = fp.name.lower()
+        # exclude e.g. *_mask.png or *_cellseg.png
+        if any(name.endswith(s + ext) for s in suffixes):
+            return False
+        return True
+
+    if p.is_file():
+        return [str(p.resolve())] if ok_file(p) else []
+    if p.is_dir():
+        files = [fp for fp in p.glob("*") if ok_file(fp)]
+        files.sort(key=lambda x: x.name.lower())
+        return [str(fp.resolve()) for fp in files]
+    return []
+
+    global_dict = {
+        "date":  datetime.now().strftime("%m_%d_%Y"),
+        "time": datetime.now().strftime("%H:%M:%S"),
+        "mach_date_time": datetime.now().isoformat(timespec="seconds"),
+        "user": getpass.getuser(),
+        "img_dir": str(img_dir),
+        "inf_dir": str(inf_dir),
+        "train_size": count_pngs(Path(inf_dir) / "full_img_split"/ "train"),
+        "test_size": count_pngs(Path(inf_dir) / "full_img_split"/ "test"),
+        "validation_size": count_pngs(Path(inf_dir) / "full_img_split"/ "validation"),
+        "train_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "train"),
+        "test_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "test"),
+        "validation_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "validation"),
+        "cht_final_dim": int(args.cht_final_dim),
+        "patch_height": int(args.patch_height),
+        "med_cell_area": float(med_cell_area),
+        "ninety_five_perc_area": float(ninety_five_perc_area),
+        "validation_ap_metrics_csv": validation_met_path,
+        "cht_model": {
+            "image_type": getattr(args, "cht_img_type", None),
+            "architecture": getattr(args, "cht_model_architecture", "Unet"),
+            "aug_type": getattr(args, "cht_aug_type", None),
+            "rgb_to_grey": getattr(args, "cht_rgb_to_grey", None),
+            "learning_rate": float(args.cht_lr),
+            "batch_size": int(args.cht_batch_size),
+            "train_aug_multiply": int(args.cht_train_aug_multiply),
+            "number_non_improve": int(args.cht_number_non_improve),
+            "cellprob_threshold": cht_high_threshold,
+            "starting_model": str(Path(model_root) / (cht_model_path if 'cht_model_path' in globals() else "")) if 'cht_model_path' in globals() else None,
+            "checkpoint_path": str(retrained_cht_model_path),
+            "json_path": (str(retrained_cht_model_path)).replace("_ckpt.pth", ".json")
+        }, 
+        "cht_model_large": {
+            "used": bool(globals().get("retrained_large_cht_model_path")),
+            "starting_model": (
+                str(Path(model_root) / globals().get("large_cht_model_path"))
+                if globals().get("large_cht_model_path") else None),
+            "cellprob_threshold": (
+                float(globals().get("large_cht_high_threshold"))
+                if globals().get("large_cht_high_threshold") is not None else None),
+            "checkpoint_path": (
+                str(globals().get("retrained_large_cht_model_path"))
+                if globals().get("retrained_large_cht_model_path") else None),
+            "json_path": (
+                str(globals().get("retrained_large_cht_model_path")).replace("_ckpt.pth", ".json")
+                if globals().get("retrained_large_cht_model_path") else None)},
+        "hspc_model": {
+            "image_type": getattr(args, "hspc_img_type", None),
+            "architecture": getattr(args, "hspc_model_architecture", "Unet"),
+            "aug_type": getattr(args, "hspc_aug_type", None),
+            "rgb_to_grey": getattr(args, "hspc_rgb_to_grey", None),
+            "learning_rate": float(args.hspc_lr),
+            "batch_size": int(args.hspc_batch_size),
+            "train_aug_multiply": int(args.hspc_train_aug_multiply),
+            "number_non_improve": int(args.hspc_number_non_improve),
+            "starting_model": str(Path(model_root) / (hspc_model_path)) if 'hspc_model_path' in globals() else None,
+            "checkpoint_path": str(retrained_hspc_model_path),
+            "json_path": (str(retrained_hspc_model_path)).replace("_ckpt.pth", ".json")
+    }    
+    }
+
+    # Save JSON
+    mdy = datetime.now().strftime("%m_%d_%Y")
+    out_json = Path(inf_dir) / f"train_zebrafish_counter_{mdy}.json"
+    with open(out_json, "w") as f:
+        json.dump(global_dict, f, indent=2)
+    print(f"Metadata saved to {out_json}")
 
 
 
