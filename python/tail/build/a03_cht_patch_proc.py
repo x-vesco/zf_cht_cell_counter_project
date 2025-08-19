@@ -478,7 +478,26 @@ def assemble_prob_maps(large_img_filepath,
                        patch_dir = None, 
                        cht_final_dim = None,
                        validation = True):
-                         
+
+    def max_dim_pad(arr):
+        """
+        Pad a 2D or 3D array to a square of side max(H,W), padding bottom/right.
+        - fill= 0 of arr.dtype (typed zero)
+        - fill in {'min','max','mean','median'}: computed from arr, cast to arr.dtype
+        - fill = scalar: cast to arr.dtype
+        """
+        if arr.ndim not in (2, 3):
+            raise ValueError(f"Expected 2D or 3D array, got ndim={arr.ndim}")
+        H, W = arr.shape[:2]
+        if H == W:
+            return arr
+        T = max(H, W)
+        pad_h = T - H
+        pad_w = T - W
+        pads = ((0, pad_h), (0, pad_w)) if arr.ndim == 2 else ((0, pad_h), (0, pad_w), (0, 0))
+        fill_value = arr.dtype.type(0)  # typed zero
+        return np.pad(arr, pads, mode='constant', constant_values=fill_value)
+     
     stitch_dir = large_img_dir.replace(os.path.basename(large_img_dir), "stitched")
     os.makedirs(stitch_dir, exist_ok = True)
     
@@ -501,6 +520,9 @@ def assemble_prob_maps(large_img_filepath,
             img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
             cht_seg_pth = pth.replace("_probs.npy", "_mask.png")
             cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
+            cht_seg_np =  max_dim_pad(cht_seg_np) ## make sure are HxW, where H=W
+            patch_np = max_dim_pad(patch_np)
+            img_np = max_dim_pad(img_np)
             cht_seg_nps.append(cht_seg_np)
             patch_nps.append(patch_np)
             img_nps.append(img_np)
@@ -508,6 +530,7 @@ def assemble_prob_maps(large_img_filepath,
             if validation:
                 hspcs_mask_pth = pth.replace("_probs.npy", "_seg.npy")
                 hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
+                hspcs_mask_np = max_dim_pad(hspcs_mask_np)        
                 hspcs_mask_nps.append(hspcs_mask_np)
             
     assert all(s == patch_dims[0] for s in patch_dims), "Not all patches have the same shape"
@@ -540,9 +563,10 @@ def assemble_prob_maps(large_img_filepath,
         start_x, end_x = stride 
         
         if validation:
+            diff_x = end_x-start_x
             patch_hspcs = hspcs.squeeze()
             target_region = reconfig_hspcs_mask_map[:, start_x:end_x]
-            mask_to_paste = (patch_hspcs > 0) & (target_region == 0) ## only paste where not mapped to 
+            mask_to_paste = (patch_hspcs[:, 0:diff_x] > 0) & (target_region == 0) ## only paste where not mapped to 
             target_region[mask_to_paste] = patch_hspcs[mask_to_paste] 
             reconfig_hspcs_mask_map[:, start_x:end_x] = target_region ## write back into stitched mask
             

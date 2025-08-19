@@ -18,14 +18,12 @@ import torchvision.transforms.functional as TF  # for rgb_to_grayscale
 try:
     from a02_dataset_transformations import (
         TailDataset,
-        TailInferenceDataset,
-        PatchInferenceDataset,
+        InferenceDataset,
     )
 except ImportError:  #  fall back to the one in tail/build/
     from tail.build.a02_dataset_transformations import (
         TailDataset,
-        TailInferenceDataset,
-        PatchInferenceDataset,
+        InferenceDataset,
     )
     
 try:
@@ -667,6 +665,9 @@ def test_unet(model_path,
     ## loading in pandas for csv of hspcs counts
     hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
     hspcs_counts_df_list = []
+    model_path = str(model_path)
+    root_dir = str(root_dir)
+    output_path = str(output_path)
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
     if not os.path.exists(model_path):
         model_path = os.path.expanduser(model_path)
@@ -1009,10 +1010,12 @@ def run_unet(model_path,
     output:
     given_metrics(df, polar): polar df saved as csv that has loss, dcs for test with given params etc
     """
-    ## loading in pandas for csv of hspcs counts
-    hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
 
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
+    model_path = str(model_path) 
+    root_dir = str(root_dir)    
+    output_path = str(output_path)    
+
     if not os.path.exists(model_path):
         model_path = os.path.expanduser(model_path)
     if not os.path.exists(root_dir):
@@ -1060,14 +1063,12 @@ def run_unet(model_path,
     metric_output_csv = os.path.join(root_dir,metric_save_name)
     
       ## create the test dataset / loader
-    if mask_type == "hspc":
-        inf_dataset = PatchInferenceDataset(image_dir=root_dir)
-    elif mask_type == "tail":
-        inf_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff_small = None, cutoff_large = None)
+    # if mask_type == "hspc":
+    #     inf_dataset = PatchInferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff_small = None, cutoff_large = None)
+    # elif mask_type == "tail":
+    inf_dataset = InferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff_small = None, cutoff_large = None)
         
-    inf_loader = DataLoader(inf_dataset,
-                            batch_size=batch_size,
-                            shuffle=True)
+    inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=True)
 
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -1087,7 +1088,7 @@ def run_unet(model_path,
     
     if mask_type == "hspc":
         ap_dfs = []
-        for idx, (img, path) in enumerate(tqdm(inf_loader, position=0, leave=True)):
+        for idx, (img, path, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
             img = img.float().to(device)
             y_pred = model(img)
             ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
@@ -1167,13 +1168,14 @@ def run_split_cht_unet(root_dir,
     elif isinstance(cutoff, int):
         cutoff_small = cutoff
         cutoff_large = None
-        
+    small_model_path = str(small_model_path) 
+    large_model_path = str(large_model_path)    
+    root_dir = str(root_dir)    
+    
     if not os.path.exists(small_model_path):
         small_model_path = os.path.expanduser(small_model_path)
     if not os.path.exists(large_model_path):
         large_model_path = os.path.expanduser(large_model_path)
-    if not os.path.exists(between_model_path) and between_model_path is not None:
-        between_model_path = os.path.expanduser(between_model_path)
     if not os.path.exists(root_dir):
         root_dir = os.path.expanduser(root_dir)
     
@@ -1181,7 +1183,8 @@ def run_split_cht_unet(root_dir,
         os.makedirs(os.path.join(root_dir, split_small_dir), exist_ok = True)
     if split_large_dir is not None:
         os.makedirs(os.path.join(root_dir, split_large_dir), exist_ok = True)
-    if split_between_dir is not None:
+    if split_between_dir is not None and between_model_path is not None:
+        between_model_path = str(between_model_path)
         os.makedirs(os.path.join(root_dir, split_between_dir), exist_ok = True)
 
     ## class function to run so we have each model seperately 
@@ -1209,19 +1212,19 @@ def run_split_cht_unet(root_dir,
             with torch.no_grad():
                 return self.model(img_tensor.to(self.device))
 
-    small_dataset = TailInferenceDataset(image_dir=root_dir,
+    small_dataset = InferenceDataset(image_dir=root_dir,
                                          aug_type = small_model_aug_type, 
                                          cutoff_small = cutoff_small,
                                          cutoff_large = cutoff_large,
                                          direction = "below")
-    large_dataset = TailInferenceDataset(image_dir=root_dir,
+    large_dataset = InferenceDataset(image_dir=root_dir,
                                          aug_type = large_model_aug_type, 
                                          cutoff_small = cutoff_small,
                                          cutoff_large = cutoff_large,
                                          direction = "above")    
     if cutoff_large is not None:
         assert between_model_rgb_to_grey is not None, "Between rgb_to_grey {between_model_rgb_to_grey} needs to be defined"
-        between_dataset = TailInferenceDataset(image_dir=root_dir, aug_type = between_model_rgb_to_grey, 
+        between_dataset = InferenceDataset(image_dir=root_dir, aug_type = between_model_rgb_to_grey, 
                                                cutoff_small = cutoff_small,
                                                cutoff_large = cutoff_large,
                                                direction = "between")

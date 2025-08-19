@@ -44,42 +44,42 @@ def normalize9999(Y, lower=0.01, upper=99.99, downsample=False):
         X[:] = 0
     return X 
 
-class PatchInferenceDataset(Dataset):
-    def __init__(self, image_dir):
-        self.image_dir = image_dir
-        self.image_paths = self._collect_image_paths()
-
-    def _collect_image_paths(self):
-        files = os.listdir(self.image_dir)
-        base_to_ext = {}
-
-        for fname in files:
-            if fname.endswith("_mask.png"):
-                continue
-
-            base, ext = os.path.splitext(fname)
-            ext = ext.lower()
-            if ext not in ['.png', '.tif', '.tiff', '.jpeg']:
-                continue
-            if base not in base_to_ext or ext == '.png':
-                base_to_ext[base] = ext
-
-        image_paths = [
-            os.path.join(self.image_dir, base + ext)
-            for base, ext in base_to_ext.items()
-        ]
-        return image_paths
-
-    def __len__(self):
-        return len(self.image_paths)
-
-    def __getitem__(self, idx):
-        path = self.image_paths[idx]
-        image = Image.open(path).convert('RGB')
-        image = TF.to_tensor(image)
-        return image, path
-
-        
+# class PatchInferenceDataset(Dataset):
+#     def __init__(self, image_dir):
+#         self.image_dir = image_dir
+#         self.image_paths = self._collect_image_paths()
+# 
+#     def _collect_image_paths(self):
+#         files = os.listdir(self.image_dir)
+#         base_to_ext = {}
+# 
+#         for fname in files:
+#             if fname.endswith("_mask.png"):
+#                 continue
+# 
+#             base, ext = os.path.splitext(fname)
+#             ext = ext.lower()
+#             if ext not in ['.png', '.tif', '.tiff', '.jpeg']:
+#                 continue
+#             if base not in base_to_ext or ext == '.png':
+#                 base_to_ext[base] = ext
+# 
+#         image_paths = [
+#             os.path.join(self.image_dir, base + ext)
+#             for base, ext in base_to_ext.items()
+#         ]
+#         return image_paths
+# 
+#     def __len__(self):
+#         return len(self.image_paths)
+# 
+#     def __getitem__(self, idx):
+#         path = self.image_paths[idx]
+#         image = Image.open(path).convert('RGB')
+#         image = TF.to_tensor(image)
+#         return image, path
+# 
+#         
 def size_filter(path, cutoff_small, cutoff_large, direction):
     """
     bol for if image matches requested cutoff dimensions
@@ -106,7 +106,8 @@ def size_filter(path, cutoff_small, cutoff_large, direction):
 
     else:
         raise ValueError(f"Unknown direction: {direction}")
-class TailInferenceDataset(Dataset):
+      
+class InferenceDataset(Dataset):
     def __init__(self, image_dir, aug_type, cutoff_small, cutoff_large, direction = "below"):
         self.image_dir = image_dir
         self.image_paths = self._collect_image_paths()

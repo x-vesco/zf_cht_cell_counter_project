@@ -6,6 +6,7 @@ import getpass
 from textwrap import dedent
 from typing import Iterable, Union, List
 from datetime import datetime
+import json
 
 parser = argparse.ArgumentParser(description='Finetuning a pre-trained model to quantify the number of HSPCs in a given CHT image by providing ground truth labels')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -152,7 +153,7 @@ if __name__ == "__main__":
     if args.hspc_starting_model == "none":
         args.hspc_starting_model = None
     
-    model_root = '/workspace/ai_imaging_models/models'
+    model_root = Path('/workspace/ai_imaging_models/models')
 
     if args.cht_starting_model == "keyence":
         cht_model_path = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
@@ -188,7 +189,7 @@ if __name__ == "__main__":
         patch_height = 128
         cht_final_dim = 1286
         med_cell_area = 10.580242861831309
-        args.ninety_five_perc_area = 18.0
+        ninety_five_perc_area = 18.0
     elif args.hspc_starting_model == "combined":
         hspc_model_path = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
         args.hspc_aug_type = "original"
@@ -280,7 +281,6 @@ if __name__ == "__main__":
                                 perc_val = args.perc_val,
                                 max_dim = 4000)
                                 
-        print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         retrained_large_cht_model_path=unf.train_unet(root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",
                                                       model_path = model_dir,
                                                       output_path = inf_dir,
@@ -296,6 +296,7 @@ if __name__ == "__main__":
                                                       weighted_BCEWithLogitsLoss = True,
                                                       starting_model = large_cht_starting_model,
                                                       number_non_improve = args.cht_number_non_improve)
+        print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         print("Runnning on the oversized images")
         large_cht_high_threshold = unf.test_unet(model_path = retrained_large_cht_model_path,
                                                               root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",  
@@ -373,58 +374,58 @@ if __name__ == "__main__":
                                                            med_cell_area = med_cell_area,
                                                            ninety_five_perc_area = ninety_five_perc_area)
                                         
-def count_pngs(d):
-    d = Path(d)
-    if not d.is_dir():
-        return 0
-    return sum(
-        1
-        for p in d.iterdir()
-        if p.is_file()
-        and p.suffix.lower() == ".png"
-        and not p.name.lower().endswith(("_mask.png", "_cellseg.png"))
-    )
+    def count_pngs(d):
+        d = Path(d)
+        if not d.is_dir():
+            return 0
+        return sum(
+            1
+            for p in d.iterdir()
+            if p.is_file()
+            and p.suffix.lower() == ".png"
+            and not p.name.lower().endswith(("_mask.png", "_cellseg.png"))
+        )
+    
+    def list_images(
+        path: Union[str, Path],
+        extensions: Iterable[str] = (".png",),
+        mask_suffixes: Iterable[str] = ("_mask", "_cellseg"),
+    ) -> List[str]:
+        """
+        Return a sorted list of full filepaths.
+          - If `path` is a dir: list files with specified extensions (non-recursive),
+            excluding files ending with any of {mask_suffix}{ext}.
+          - If `path` is a file: include only if it matches the filters.
+          - If `path` doesn't exist: return [].
+        """
+        p = Path(path)
+        exts = {e.lower() for e in extensions}
 
-def list_images(
-    path: Union[str, Path],
-    extensions: Iterable[str] = (".png",),
-    mask_suffixes: Iterable[str] = ("_mask", "_cellseg"),
-) -> List[str]:
-    """
-    Return a sorted list of full filepaths.
-      - If `path` is a dir: list files with specified extensions (non-recursive),
-        excluding files ending with any of {mask_suffix}{ext}.
-      - If `path` is a file: include only if it matches the filters.
-      - If `path` doesn't exist: return [].
-    """
-    p = Path(path)
-    exts = {e.lower() for e in extensions}
-
-    # Normalize mask suffixes to a tuple of lowercase strings
-    if isinstance(mask_suffixes, (str, bytes)):
-        suffixes = (mask_suffixes.lower(),)
-    else:
-        suffixes = tuple(s.lower() for s in mask_suffixes)
-
-    def ok_file(fp: Path) -> bool:
-        if not fp.is_file():
-            return False
-        ext = fp.suffix.lower()
-        if ext not in exts:
-            return False
-        name = fp.name.lower()
-        # exclude e.g. *_mask.png or *_cellseg.png
-        if any(name.endswith(s + ext) for s in suffixes):
-            return False
-        return True
-
-    if p.is_file():
-        return [str(p.resolve())] if ok_file(p) else []
-    if p.is_dir():
-        files = [fp for fp in p.glob("*") if ok_file(fp)]
-        files.sort(key=lambda x: x.name.lower())
-        return [str(fp.resolve()) for fp in files]
-    return []
+        # Normalize mask suffixes to a tuple of lowercase strings
+        if isinstance(mask_suffixes, (str, bytes)):
+            suffixes = (mask_suffixes.lower(),)
+        else:
+            suffixes = tuple(s.lower() for s in mask_suffixes)
+    
+        def ok_file(fp: Path) -> bool:
+            if not fp.is_file():
+                return False
+            ext = fp.suffix.lower()
+            if ext not in exts:
+                return False
+            name = fp.name.lower()
+            # exclude e.g. *_mask.png or *_cellseg.png
+            if any(name.endswith(s + ext) for s in suffixes):
+                return False
+            return True
+    
+        if p.is_file():
+            return [str(p.resolve())] if ok_file(p) else []
+        if p.is_dir():
+            files = [fp for fp in p.glob("*") if ok_file(fp)]
+            files.sort(key=lambda x: x.name.lower())
+            return [str(fp.resolve()) for fp in files]
+            return []
 
     global_dict = {
         "date":  datetime.now().strftime("%m_%d_%Y"),
@@ -439,9 +440,10 @@ def list_images(
         "train_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "train"),
         "test_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "test"),
         "validation_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "validation"),
-        "cht_final_dim": int(args.cht_final_dim),
-        "patch_height": int(args.patch_height),
+        "cht_final_dim": int(cht_final_dim),
+        "patch_height": int(patch_height),
         "med_cell_area": float(med_cell_area),
+        "cutoff": int(args.cutoff),
         "ninety_five_perc_area": float(ninety_five_perc_area),
         "validation_ap_metrics_csv": validation_met_path,
         "cht_model": {
@@ -454,15 +456,14 @@ def list_images(
             "train_aug_multiply": int(args.cht_train_aug_multiply),
             "number_non_improve": int(args.cht_number_non_improve),
             "cellprob_threshold": cht_high_threshold,
-            "starting_model": str(Path(model_root) / (cht_model_path if 'cht_model_path' in globals() else "")) if 'cht_model_path' in globals() else None,
+            "starting_model": str(cht_starting_model) if cht_starting_model is not None else None,
             "checkpoint_path": str(retrained_cht_model_path),
             "json_path": (str(retrained_cht_model_path)).replace("_ckpt.pth", ".json")
         }, 
         "cht_model_large": {
             "used": bool(globals().get("retrained_large_cht_model_path")),
-            "starting_model": (
-                str(Path(model_root) / globals().get("large_cht_model_path"))
-                if globals().get("large_cht_model_path") else None),
+            "starting_model": str(large_cht_starting_model) if large_cht_starting_model is not None else None,
+            "architecture": getattr(args, "cht_model_architecture", "Unet"),
             "cellprob_threshold": (
                 float(globals().get("large_cht_high_threshold"))
                 if globals().get("large_cht_high_threshold") is not None else None),
@@ -481,7 +482,7 @@ def list_images(
             "batch_size": int(args.hspc_batch_size),
             "train_aug_multiply": int(args.hspc_train_aug_multiply),
             "number_non_improve": int(args.hspc_number_non_improve),
-            "starting_model": str(Path(model_root) / (hspc_model_path)) if 'hspc_model_path' in globals() else None,
+            "starting_model": str(hspc_starting_model) if hspc_starting_model is not None else None,
             "checkpoint_path": str(retrained_hspc_model_path),
             "json_path": (str(retrained_hspc_model_path)).replace("_ckpt.pth", ".json")
     }    
@@ -492,7 +493,7 @@ def list_images(
     out_json = Path(inf_dir) / f"train_zebrafish_counter_{mdy}.json"
     with open(out_json, "w") as f:
         json.dump(global_dict, f, indent=2)
-    print(f"Metadata saved to {out_json}")
+    print(f"Metadata saved to {out_json}:\n this .json is what is provided to run_unet")
 
 
 
