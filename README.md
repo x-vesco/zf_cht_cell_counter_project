@@ -286,6 +286,6 @@ inf_dir/                      # inference output root
   --hspc_lr 1e-4 \
   --cht_batch_size 8 \
   --hspc_batch_size 16 \
-  --perc_test 0.15 \
-  --perc_val 0.15
+  --perc_test 0.10 \
+  --perc_val 0.10
 ```

@@ -5,7 +5,8 @@ import shutil
 parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
                     help='Image directory: All images in this directory will be evaluated')
-parser.add_argument('--img_type', metavar='image_type', type=str, default="keyence",  # nargs='+',
+parser.add_argument('--img_type', metavar='image_type', type=str, choices = ["keyence", "chem_screen", "combined", "self_trained"], 
+                    default="keyence",  # nargs='+',
                     help="""Currently supported trained models by training images:
                             "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                               - denser HSPCs in CHT region / consistent orientation
@@ -16,7 +17,17 @@ parser.add_argument('--img_type', metavar='image_type', type=str, default="keyen
                              "self_trained": provide .json of newly trained models from train_zf_counter
                               - if planning to using this function, please keep models (_ckpt.pth) and model .json
                                 in same location or change filepaths if moved in main .json""")
-parser.add_argument('--mode', metavar='mode', type=str, default="full",
+parser.add_argument('--specify_images', metavar='image_variable_specification', type=str, default="none", 
+                    choices = ["interactive", "config", "none"], 
+                    help="""Running mode. Valid values:
+                            - interactive: interactive tool in CLI that allows for file exclusion, variable parsing, and figure creation                             
+                            - config: in `img_dir`, need a zf_counter_config.csv with columns (file, run) where file is filename and run is T/F
+                              on running image ***note: no figure creation as right now does not support other variables***
+                                  - this config file can be created by first running generate_config.py with --img_dir arg 
+                                  - do not use this config choice unless this file has been created 
+                            - none: inference will be ran on all images without figure creation      
+                              """)                                 
+parser.add_argument('--mode', metavar='mode', type=str, default="full", choices=["full", "tail"],
                     help="""Running mode. Valid values:
                             - tail: outputs just predicted CHT (img_mask.png) for each region                             
                             - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
