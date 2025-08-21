@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 import shutil
+import pandas as pd
 
 parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
 parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -37,8 +38,8 @@ parser.add_argument('--inf_dir', metavar='inference_directory', type=str, defaul
                           -cell-counts will be found at this directory''')
 parser.add_argument('--json_path', metavar='metavar_json_path', type=str, default=Path.cwd(),
                     help='''If --img_type == "self_trained" need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json 
-                                note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
-parser.add_argument('--batch_size', metavar='batch_size', type=int, default=16,
+                                  note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
+parser.add_argument('--batch_size', metavar='batch_size', type=int, default=1,
                     help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
 
 args = parser.parse_args()
@@ -58,18 +59,19 @@ if __name__ == "__main__":
     import a03_cht_patch_proc as cht_proc
     import a06_deployed_loops as unf
     import a04_utils as utils
+    import interactive_cli as int_cli
     
     model_root = Path('/workspace/ai_imaging_models/models')
 
     ## defaults 
-    large_cht_model_path = None
+    large_cht_model_name = None
+    between_cht_name = None 
     large_cht_model_arch = None
     split_small_dir = None
     split_large_dir = None
     cutoff = None
     small_cellprob_threshold = None
     large_cellprob_threshold = None
-    between_cht_path = None 
     between_cht_rgb_to_grey = None
     between_cht_aug_type = None
     split_between_dir = None
@@ -77,8 +79,8 @@ if __name__ == "__main__":
     between_cellprob_threshold = None
 
     if args.img_type == "keyence":
-        cht_model_path = (model_root / "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth")
-        hspc_model_path = (model_root / "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth")
+        cht_model_name = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
+        hspc_model_name = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
         cht_model_arch = "Unet"
         hspc_model_arch = "Unet"
         cht_aug_type = "original"
@@ -91,9 +93,9 @@ if __name__ == "__main__":
         ninety_five_perc_area = 14.0
         small_cellprob_threshold = 0.60
     elif args.img_type == "chem_screen":
-        cht_model_path = (model_root / "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth")
-        large_cht_model_path = (model_root / "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth")
-        hspc_model_path = (model_root / "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth")
+        cht_model_name = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
+        large_cht_model_name = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
+        hspc_model_name = "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth"
         cht_model_arch = "Unet"
         large_cht_model_arch = "Unet"
         hspc_model_arch = "Unet"
@@ -111,10 +113,10 @@ if __name__ == "__main__":
         split_small_dir = None 
         split_large_dir = None
     elif args.img_type == "combined":
-        cht_model_path = (model_root / "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth")
-        between_cht_path = (model_root / "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth")
-        large_cht_model_path = (model_root / "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth")
-        hspc_model_path = (model_root / "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth")
+        cht_model_name = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
+        between_cht_name = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
+        large_cht_model_name = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
+        hspc_model_name = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
         cht_model_arch = "Unet"
         between_model_arch = "Unet"
         large_cht_model_arch = "Unet" 
@@ -192,7 +194,30 @@ if __name__ == "__main__":
     inf_dir = Path(args.inf_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
     
-    utils.copy_new_dir(img_dir, inf_dir)
+    ## loading in correct directories from hugging face
+    if args.specify_images != "self_trained":
+        hf_id = "x-vesco"  ## my hugging_face id 
+        hf_repo = "zf_cell_counter" ## the repos name 
+
+        cht_model_path = utils.get_model_path(cht_model_name, model_root, hf_id, hf_repo)
+        between_cht_path = utils.get_model_path(between_cht_name, model_root, hf_id, hf_repo)
+        large_cht_model_path = utils.get_model_path(large_cht_model_name, model_root, hf_id, hf_repo)
+        hspc_model_path = utils.get_model_path(hspc_model_name, model_root, hf_id, hf_repo)
+
+    if args.specify_images == "interactive":
+        config, parse_var_df = int_cli.interactive_file_variable_chooser(img_dir)
+        tf_dict = config["files"]
+    if args.specify_images == "config":
+        ## creating dictionary to store these variables as .jsons
+        config = {}
+        tf_df = pd.read_csv(img_dir / "zf_counter_config.csv")
+        tf_dict = dict(zip(tf_df["file"], tf_df["run"]))
+        config["files"] = tf_dict
+    else:
+        tf_dict = None
+    
+      ## copying images to new directory for inference
+    utils.copy_new_dir(img_dir, inf_dir, needed_exts = None, tf_dict = tf_dict)
     
     if args.img_type in ["chem_screen", "combined"]:
         unf.run_split_cht_unet(root_dir = inf_dir, 
@@ -353,7 +378,7 @@ if __name__ == "__main__":
                 between_df = pd.read_csv(between_csv)
                 dfs.append(between_df)                
             combined_df = pd.concat(dfs, ignore_index=True)
-            combined_df.to_csv(Path(inf_dir) / f"{Path(inf_dir).name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
+            combined_df.to_csv(Path(inf_dir) / f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
         else:
             ## creates _probs.npy 
             unf.run_unet(model_path = hspc_model_path,
@@ -367,15 +392,41 @@ if __name__ == "__main__":
                          implementation = hspc_model_arch,
                          save_prob_maps = True)
                           
-            cht_proc.assemble_probs_per_dir(image_dir = Path(inf_dir) / "crop_and_rotated", 
-                                            patch_dir = Path(inf_dir) / "patches",
-                                            cht_final_dim = cht_final_dim,
-                                            validation = False,
-                                            cellprob_thresholds = [0.5],
-                                            med_cell_area = med_cell_area,
-                                            ninety_five_perc_area = ninety_five_perc_area)
-        
-            
-      
+            full_cellcounts_csv = cht_proc.assemble_probs_per_dir(image_dir = Path(inf_dir) / "crop_and_rotated", 
+                                                                  patch_dir = Path(inf_dir) / "patches",
+                                                                  cht_final_dim = cht_final_dim,
+                                                                  validation = False,
+                                                                  cellprob_thresholds = [0.5],
+                                                                  med_cell_area = med_cell_area,
+                                                                  ninety_five_perc_area = ninety_five_perc_area)
+            combined_df = pd.read_csv(full_cellcounts_csv)
+        if args.specify_images == "interactive" and parse_var_df.shape[1] > 2:
+            combined_df['stem'] = combined_df['file'].apply(
+                lambda p: Path(p).stem if pd.notna(p) else pd.NA)
+            parse_var_df['stem'] = parse_var_df['file'].apply(
+                lambda p: Path(p).stem if pd.notna(p) else pd.NA)
+            combined_df = pd.merge(combined_df, parse_var_df, how='left', on='stem')
+            combined_df.to_csv(Path(inf_dir) / f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
+        if args.specify_images == "config" and len(tf_df.columns) > 2:
+            combined_df['stem'] = combined_df['file'].apply(
+                lambda p: Path(p).stem if pd.notna(p) else pd.NA)
+            tf_df['stem'] = tf_df['file'].apply(
+                lambda p: Path(p).stem if pd.notna(p) else pd.NA)
+            combined_df = pd.merge(combined_df, td_df, how='left', on='stem')
+            combined_df.to_csv(Path(inf_dir) / f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
+            ## right now just supporting the first column that is not run or file
+            for col in tf_df.columns:
+                if col in ["run", "file", "stem"]:
+                    continue
+                else:
+                    config["exp_var"] = col
+                    config["multi_var_handling"] = "single"
+                    break
+                  
+          
+
+                              
+                                  
+                            
       
 

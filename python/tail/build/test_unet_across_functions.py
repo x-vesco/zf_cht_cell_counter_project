@@ -19,6 +19,6 @@ def dice_across_thresholds(prob_map: torch.Tensor,
         binary_pred = (prob_map > thresh).float()
         intersection = (binary_pred * mask).sum(dim=(1,2,3))
         union = binary_pred.sum(dim=(1,2,3)) + mask.sum(dim=(1,2,3))
-        dice = (2.0 * intersection + 1e-7) / (union + 1e-7)XxX
+        dice = (2.0 * intersection + 1e-7) / (union + 1e-7)
         dice_scores[thresh] = dice.mean().item()
     return dice_scores

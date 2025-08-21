@@ -24,11 +24,15 @@ For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/z
         3.  *combined* - this model was designed on combined directories that may not fit either use-case, but are still HSPC reporter lines within the CHT
             1.  as of right now, the *tail* model toggles between the *chem_screen* and *keyence* images based on size
             2.  the HSPC model is trained on cells from both the *keyence* and *chem_screen* sources and runs three different tail models depending on the max dimension (\<= 640 pixels), (\> 640, \<= 2040 pixels), and (\>2048 pixels) to get CHT segmentation and then runs each HSPC patch on a model trained on all currently annotated HSPCs (from Keyence and Chem Screen)
+        4.  *self_trained*: provide .json of newly trained models from `train_zf_counter` -
+            1.  if planning to using this function, please keep models `(_ckpt.pth)` and model .json in same location or change filepaths if moved in main .json
     3.  ***mode*** - currently supported end-point of segmentation
         1.  *tail* - only runs inference to create CHT segmentation images with `_mask.png` ext
         2.  *full -* runs inference to segment CHT, segment and count HSPCs, save those images, and save the respective HSPC counts
     4.  ***inf_dir*** - the directory in which the images will be copied, inference will be ran, and counts will be saved
-    5.  ***batch_size*** - \# of images inference is ran on at once, higher values (16 or 32) allow for faster running but smaller values (can be ran with batch_size = 1) allow for inference when there is less GPU availability
+    5.  ***json_path*** - if using *self_trained* need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json
+        1.  note: please make sure .json and model paths (\_ckpt.pth) in this file are current if have been moved
+    6.  ***batch_size*** - \# of images inference is ran on at once, higher values (16 or 32) allow for faster running but smaller values (can be ran with batch_size = 1) allow for inference when there is less GPU availability
 
 #### **Options**
 
@@ -38,6 +42,7 @@ For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/z
   --img_type [chem_screen|keyence|combined] \
   --mode [tail|full] \
   --inf_dir "/path/to/output" \
+  -- json_path 'path/to/train_zebrafish_counter_mm_dd_yyyy.json'
   --batch_size 16
 ```
 

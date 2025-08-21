@@ -154,26 +154,30 @@ if __name__ == "__main__":
         args.hspc_starting_model = None
     
     model_root = Path('/workspace/ai_imaging_models/models')
-
+    
+    hspc_model_name = None
+    cht_model_name = None 
+    large_cht_model_name = None
+    
     if args.cht_starting_model == "keyence":
-        cht_model_path = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
-        large_cht_model_path = None        
+        cht_model_name = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
+        large_cht_model_name = None        
         args.cht_aug_type = "original"
         args.cht_rgb_to_grey = "stdgreyconv" 
         args.cht_model_architecture = "Unet"
     elif args.cht_starting_model == "chem_screen":
-        cht_model_path = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
-        large_cht_model_path = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
+        cht_model_name = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
+        large_cht_model_name = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
         args.cht_aug_type = "original"
         args.cht_rgb_to_grey = "stdgreyconv"
         args.cht_model_architecture = "Unet"
     elif args.cht_starting_model is None:
-        cht_model_path = None ## all other variables are parsed 
-        large_cht_model_path = None
+        cht_model_name = None ## all other variables are parsed 
+        large_cht_model_name = None
     else:    
         raise ValueError(f"Arguement --cht_starting_model is needed: currently {args.cht_starting_model}")        
     if args.hspc_starting_model == "keyence":
-        hspc_model_path = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
+        hspc_model_name = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
         args.hspc_aug_type = "original"
         args.hspc_rgb_to_grey = "stdgreyconv" 
         args.cht_model_architecture = "Unet"
@@ -182,7 +186,7 @@ if __name__ == "__main__":
         med_cell_area = 9.239933101762512
         ninety_five_perc_area = 14.0
     elif args.hspc_starting_model == "chem_screen":
-        hspc_model_path = "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth"
+        hspc_model_name = "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth"
         hspc_aug_type = "original"
         hspc_rgb_to_grey = "stdgreyconv"
         args.hspc_model_architecture = "Unet"
@@ -191,7 +195,7 @@ if __name__ == "__main__":
         med_cell_area = 10.580242861831309
         ninety_five_perc_area = 18.0
     elif args.hspc_starting_model == "combined":
-        hspc_model_path = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
+        hspc_model_name = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
         args.hspc_aug_type = "original"
         args.hspc_rgb_to_grey = "stdgreyconv"
         args.hspc_model_architecture = "Unet"        
@@ -200,7 +204,7 @@ if __name__ == "__main__":
         med_cell_area = 9.910088
         ninety_five_perc_area = 16.0   
     elif args.hspc_starting_model is None:
-        hspc_model_path = None
+        hspc_model_name = None
         patch_height = None
         cht_final_dim = None
         med_cell_area = None
@@ -208,18 +212,6 @@ if __name__ == "__main__":
     else:
         raise ValueError(f"Arguement --hspc_img_type is needed: currently {args.hspc_img_type}")
     
-    if cht_model_path is not None:
-        cht_starting_model = Path(model_root / cht_model_path) 
-    else:
-        cht_starting_model = None
-    if hspc_model_path is not None:
-        hspc_starting_model = Path(model_root / hspc_model_path) 
-    else:
-        hspc_starting_model = None
-    if large_cht_model_path is not None:
-        large_cht_starting_model = Path(model_root / large_cht_model_path) 
-    else:
-        large_cht_starting_model = None
 
         
     img_dir = Path(args.img_dir).expanduser().resolve()
@@ -227,6 +219,15 @@ if __name__ == "__main__":
     inf_dir.mkdir(parents=True, exist_ok=True)
     model_dir = Path(args.model_dir).expanduser().resolve()
     model_dir.mkdir(parents=True, exist_ok=True)
+
+    ### allows us to get models from hugging face // finds repo after downloaded // then as last resort downloads
+    hf_id = "x-vesco"  ## my hugging_face id 
+    hf_repo = "zf_cell_counter" ## the repos name 
+
+    cht_model_path = utils.get_model_path(cht_model_name, model_root, hf_id, hf_repo)
+    between_cht_path = utils.get_model_path(between_cht_name, model_root, hf_id, hf_repo)
+    large_cht_model_path = utils.get_model_path(large_cht_model_name, model_root, hf_id, hf_repo)
+    hspc_model_path = utils.get_model_path(hspc_model_name, model_root, hf_id, hf_repo)
 
     ### THIS IS WHERE WE NEED TO OPEN LABELME
     ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
@@ -253,7 +254,7 @@ if __name__ == "__main__":
                                             needs_interpol = False,
                                             mask_type = "tail",
                                             weighted_BCEWithLogitsLoss = True,
-                                            starting_model = cht_starting_model,
+                                            starting_model = cht_model_path,
                                             number_non_improve = args.cht_number_non_improve)
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
@@ -294,7 +295,7 @@ if __name__ == "__main__":
                                                       needs_interpol = False,
                                                       mask_type = "tail",
                                                       weighted_BCEWithLogitsLoss = True,
-                                                      starting_model = large_cht_starting_model,
+                                                      starting_model = large_cht_model_path,
                                                       number_non_improve = args.cht_number_non_improve)
         print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         print("Runnning on the oversized images")
@@ -343,7 +344,7 @@ if __name__ == "__main__":
                                             needs_interpol = False,
                                             mask_type = "hspc",
                                             weighted_BCEWithLogitsLoss = True,
-                                            starting_model = hspc_starting_model,
+                                            starting_model = hspc_model_path,
                                             number_non_improve = args.hspc_number_non_improve)
     ## now validating this new model  
     print("Running full-image validation")
@@ -456,13 +457,13 @@ if __name__ == "__main__":
             "train_aug_multiply": int(args.cht_train_aug_multiply),
             "number_non_improve": int(args.cht_number_non_improve),
             "cellprob_threshold": cht_high_threshold,
-            "starting_model": str(cht_starting_model) if cht_starting_model is not None else None,
+            "starting_model": str(cht_model_path) if cht_model_path is not None else None,
             "checkpoint_path": str(retrained_cht_model_path),
             "json_path": (str(retrained_cht_model_path)).replace("_ckpt.pth", ".json")
         }, 
         "cht_model_large": {
             "used": bool(globals().get("retrained_large_cht_model_path")),
-            "starting_model": str(large_cht_starting_model) if large_cht_starting_model is not None else None,
+            "starting_model": str(large_cht_model_path) if large_cht_model_path is not None else None,
             "architecture": getattr(args, "cht_model_architecture", "Unet"),
             "cellprob_threshold": (
                 float(globals().get("large_cht_high_threshold"))
@@ -482,7 +483,7 @@ if __name__ == "__main__":
             "batch_size": int(args.hspc_batch_size),
             "train_aug_multiply": int(args.hspc_train_aug_multiply),
             "number_non_improve": int(args.hspc_number_non_improve),
-            "starting_model": str(hspc_starting_model) if hspc_starting_model is not None else None,
+            "starting_model": str(hspc_model_path) if hspc_model_path is not None else None,
             "checkpoint_path": str(retrained_hspc_model_path),
             "json_path": (str(retrained_hspc_model_path)).replace("_ckpt.pth", ".json")
     }    

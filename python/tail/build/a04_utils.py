@@ -26,6 +26,9 @@ from skimage.color import rgb2gray
 from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
+## for loading models 
+from huggingface_hub import hf_hub_download
+
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
 ## Copyright © 2025 Howard Hughes Medical Institute, Authored by Carsen Stringer, 
@@ -1270,7 +1273,7 @@ def gen_original_dimension_mask_batchwise(
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
               print(f"Successfully saved mask for {os.path.basename(path)}")
 
-def copy_new_dir(old_dir, new_dir, needed_exts = None):
+def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     """
     Copy all files from old_dir to new_dir if they are different directories.
     """
@@ -1285,8 +1288,21 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None):
         return new_dir
 
     new_dir.mkdir(parents=True, exist_ok=True)
-
-    for file_path in old_dir.iterdir():
+    if tf_dict is not None:
+        iter_filenames = [
+            key
+            for d in tf_dict if isinstance(d, dict)
+            for key, val in d.items()
+            if val is True
+        ]
+        iter_files = [
+            (old_dir / name) for name in iter_filenames
+            if isinstance(name, (str, Path)) and (old_dir / name).is_file()
+        ]
+    else:
+        iter_files = [p for p in old_dir.iterdir() if p.is_file()]
+        
+    for file_path in iter_files:
         if not file_path.is_file():
             continue
         ext = file_path.suffix.lower()
@@ -1335,3 +1351,12 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None):
 #                       cell_ext = "_seg.npy",
 #                       new_ext = "_weight.npy")
 
+def get_model_path(model_pth, model_root, hf_id, hf_repo):
+    from pathlib import Path
+    if model_pth is None:
+        return None
+    if (Path(model_root) / model_pth).exists():
+        ph = Path(model_root / model_pth)
+    else:
+        ph = hf_hub_download(repo_id = f"{hf_id}/{hf_repo}", filename = str(model_pth))
+    return ph  

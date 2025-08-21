@@ -69,19 +69,16 @@ def interactive_file_variable_chooser(target_dir):
     for fname in config["files"]:
         config["files"][fname] = (fname in selected)
     
+    # show a few example values from this term position across files
+    print("Naming and categorizing the variables variable found in the filepaths")
+    print(f"Example filepath: {filepaths[0]}")
     for idx, term in enumerate(config['terms']):
-        # show a few example values from this term position across files
-        col_values = cols[idx]
-        examples = sorted(set(col_values))[:8]
-    
-        print("Naming and categorizing the following variable found in the filepaths")
-        print(f"Example filepath: {filepaths[0]}")
-        print(f"Term {idx+1} examples: {examples}")
-    
+
+        print(f"Term {idx+1} examples: {term['examples']}")
         term_qs = [
             inquirer.Text(
                 'key',
-                message="Which variables will be used to ",
+                message="Provide a variable name: (no spaces - use underscores)",
                 default=term.get('key', f"term{idx+1}")
             ),
             inquirer.List(
@@ -144,4 +141,3 @@ def interactive_file_variable_chooser(target_dir):
     config['multi_var_handling'] = answers['multi_var_handling']                          
                           
     return config, df
-
