@@ -6,7 +6,6 @@ build-backend = "hatchling.build"
 name = "zf_cht_cell_counter"
 version = "1.0.0"
 dependencies = [
-  "cellpose==4.0.5.dev23+g15eb3c6",
   "matplotlib>=3.10,<3.11",
   "numpy>=2.2,<3",
   "opencv-python-headless==4.11.0.86",
@@ -16,7 +15,7 @@ dependencies = [
   "pillow==11.3.0",
   "polars>=1.32,<2",
   "read-roi==1.6.0",
-  "scipy>=1.16,<2",
+  "scipy>=1.15.2",
   "scikit-image==0.25.*",
   "torch==2.7.1",
   "torchvision==0.22.1",
@@ -33,10 +32,9 @@ maintainers = [
 description = "A Command-Line Interface Tool for Zebrafish CHT Cell Counting"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICEN[CS]E.*"]
 keywords = ["zebrafish", "hematopoietic", "stem cells", "cell counter"]
 classifiers = [
-  "Development Status :: 1- Beta",
+  "Development Status :: 3 - Alpha",
   "Programming Language :: Python"
 ]
 
@@ -52,7 +50,8 @@ labelling = [
 Repository = "https://github.com/blaserlab/needtorename.git"
 
 [project.scripts]
-run-counter = "build:run_unet:main"
+run_count = "zf_cht_cell_counter.run_unet:main"
+train_count = "zf_cht_cell_counter.finetune_unet:main"
 
 
 

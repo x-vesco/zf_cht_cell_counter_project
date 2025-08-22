@@ -1,9 +1,14 @@
-import copy
 import sys
 import os
+import copy 
 
-## our functions
-import a06_deployed_loops as unf
+# preprend src path first
+current_dir = os.path.dirname(__file__)
+src_path = os.path.abspath(os.path.join(current_dir, '..', 'src'))
+sys.path.insert(0, src_path)
+
+# importing modules
+from zf_cht_cell_counter import a06_deployed_loops as unf
 
 model_name = ("stdgreyconv_original_07_24_2025_wgt_stch_hspcs_patch_split_weight_ckpt.pth")
 comb_dir_name = ("wgt_stch_hspcs_patch_split")

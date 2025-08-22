@@ -1,17 +1,16 @@
-import os 
-import copy 
+import sys
+import os
 import sys
 
+# preprend src path first
 current_dir = os.path.dirname(__file__)
-build_path = current_dir.replace(os.path.basename(current_dir), "build")
-# prepend so it’s searched before everything else
-sys.path.insert(0, build_path)
+src_path = os.path.abspath(os.path.join(current_dir, '..', 'src'))
+sys.path.insert(0, src_path)
 
-## loading in all functions to complete pipeline
-import a01_img_mask_preproc as prp
-import a02_dataset_transformations as tfm
-import a03_unet_functions as unf
-
+# importing modules
+from zf_cht_cell_counter import a01_img_mask_preproc as prp
+from zf_cht_cell_counter import a02_dataset_transformations as tfm
+from zf_cht_cell_counter import a06_deployed_loops as unf
 ## json to png conv for masks 
 # new_stitch_10x_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024/40x_stitched_edited_images")
 # prp.gen_all_labelme(new_stitch_10x_dir)

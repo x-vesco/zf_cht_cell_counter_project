@@ -14,29 +14,12 @@ from tqdm import tqdm
 from PIL import Image
 import torchvision.transforms.functional as TF  # for rgb_to_grayscale
 
-# my modules:
-try:
-    from a02_dataset_transformations import (
-        TailDataset,
-        InferenceDataset,
-    )
-except ImportError:  #  fall back to the one in tail/build/
-    from tail.build.a02_dataset_transformations import (
-        TailDataset,
-        InferenceDataset,
-    )
-    
-try:
-    import a05_model_architecture as model_arch
-except ImportError:  #  fall back to the one in tail/build/
-    import  tail.build.a05_model_architecture as model_arch
+  ## my modules:
+from .a02_dataset_transformations import TailDataset, InferenceDataset
+from . import a04_utils as utils
+from . import a05_model_architecture as model_arch
 
-try:
-    import a04_utils as utils
-except ImportError:  #  fall back to the one in tail/build/
-    import  tail.build.a04_utils as utils
-
-## function for dice coefficent 
+  ## function for dice coefficent 
 def dice_coefficient(prediction, target, epsilon=1e-07):
     prediction_copy = prediction.clone()
     prediction_copy[prediction_copy < 0] = 0
@@ -46,10 +29,6 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
 
-## unique_model_path
-#model_path = os.path.join(output_path,save_pth)
-## unique output path for csv 
-#csv_output_path = os.path.join(output_path,save_csv)
 ##---------------------TRAIN UNET FUNCTION START -------------------------------
 def train_unet(root_dir,
                model_path,
@@ -297,6 +276,7 @@ def train_unet(root_dir,
     
                 # computing single image dice -- connecting to csv of counts
                 single_dice = dice_coefficient(y_pred[i], mask[i])
+                single_dice = single_dice.detach().cpu().item()
                 single_image_path = os.path.basename(image_path[i])
                 # check if the current image exists in the DataFrame's "real_path" column
                 df_check = hspcs_count_df.with_columns(
@@ -425,6 +405,7 @@ def train_unet(root_dir,
                   
                     # computing single image dice -- connecting to csv of counts
                     single_dice = dice_coefficient(y_pred[i], mask[i])
+                    single_dice = single_dice.detach().cpu().item()
                     single_image_path = os.path.basename(image_path[i])
                     # check if the current image exists in the DataFrame's "real_path" column
                     df_check = hspcs_count_df.with_columns(
@@ -888,6 +869,7 @@ def test_unet(model_path,
               
                 # computing single image dice -- connecting to csv of counts
                 single_dice = dice_coefficient(y_pred[i], mask[i])
+                single_dice = single_dice.detach().cpu().item()
                 single_image_path = os.path.basename(image_path[i])
                 # check if the current image exists in the DataFrame's "real_path" column
                 df_check = hspcs_count_df.with_columns(

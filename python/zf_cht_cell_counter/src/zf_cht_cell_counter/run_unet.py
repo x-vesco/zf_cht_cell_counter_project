@@ -1,65 +1,68 @@
 import argparse
 from pathlib import Path
-import shutil
-import pandas as pd
+import sys 
 
-parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
-parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
-                    help='Image directory: All images in this directory will be evaluated')
-parser.add_argument('--img_type', metavar='image_type', type=str, choices = ["keyence", "chem_screen", "combined", "self_trained"], 
-                    default="keyence",  # nargs='+',
-                    help="""Currently supported trained models by training images:
-                            "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
-                              - denser HSPCs in CHT region / consistent orientation
-                            "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
-                              - much more spaced out with large areas of black space
-                            "combined": trained on both of these directories
-                              - best to use if unsure on fit but is less effective at predicting CHT region
-                             "self_trained": provide .json of newly trained models from train_zf_counter
-                              - if planning to using this function, please keep models (_ckpt.pth) and model .json
-                                in same location or change filepaths if moved in main .json""")
-parser.add_argument('--specify_images', metavar='image_variable_specification', type=str, default="none", 
-                    choices = ["interactive", "config", "none"], 
-                    help="""Running mode. Valid values:
-                            - interactive: interactive tool in CLI that allows for file exclusion, variable parsing, and figure creation                             
-                            - config: in `img_dir`, need a zf_counter_config.csv with columns (file, run) where file is filename and run is T/F
-                              on running image ***note: no figure creation as right now does not support other variables***
-                                  - this config file can be created by first running generate_config.py with --img_dir arg 
-                                  - do not use this config choice unless this file has been created 
-                            - none: inference will be ran on all images without figure creation      
-                              """)                                 
-parser.add_argument('--mode', metavar='mode', type=str, default="full", choices=["full", "tail"],
-                    help="""Running mode. Valid values:
-                            - tail: outputs just predicted CHT (img_mask.png) for each region                             
-                            - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
-                            """)                                  
-parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
-                    help='''Inference directory: All images will be coppied to here, with CHT and HSPC infernence
-                          -cell-counts will be found at this directory''')
-parser.add_argument('--json_path', metavar='metavar_json_path', type=str, default=Path.cwd(),
-                    help='''If --img_type == "self_trained" need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json 
-                                  note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
-parser.add_argument('--batch_size', metavar='batch_size', type=int, default=1,
-                    help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
+    parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
+                        help='Image directory: All images in this directory will be evaluated')
+    parser.add_argument('--img_type', metavar='image_type', type=str, choices = ["keyence", "chem_screen", "combined", "self_trained"], 
+                        default="keyence",  # nargs='+',
+                        help="""Currently supported trained models by training images:
+                                "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
+                                  - denser HSPCs in CHT region / consistent orientation
+                                "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
+                                  - much more spaced out with large areas of black space
+                                "combined": trained on both of these directories
+                                  - best to use if unsure on fit but is less effective at predicting CHT region
+                                 "self_trained": provide .json of newly trained models from train_zf_counter
+                                  - if planning to using this function, please keep models (_ckpt.pth) and model .json
+                                    in same location or change filepaths if moved in main .json""")
+    parser.add_argument('--specify_images', metavar='image_variable_specification', type=str, default="none", 
+                        choices = ["interactive", "config", "none"], 
+                        help="""Running mode. Valid values:
+                                - interactive: interactive tool in CLI that allows for file exclusion, variable parsing, and figure creation                             
+                                - config: in `img_dir`, need a zf_counter_config.csv with columns (file, run) where file is filename and run is T/F
+                                  on running image ***note: no figure creation as right now does not support other variables***
+                                      - this config file can be created by first running generate_config.py with --img_dir arg 
+                                      - do not use this config choice unless this file has been created 
+                                - none: inference will be ran on all images without figure creation      
+                                  """)                                 
+    parser.add_argument('--mode', metavar='mode', type=str, default="full", choices=["full", "tail"],
+                        help="""Running mode. Valid values:
+                                - tail: outputs just predicted CHT (img_mask.png) for each region                             
+                                - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
+                                """)                                  
+    parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
+                        help='''Inference directory: All images will be coppied to here, with CHT and HSPC infernence
+                              -cell-counts will be found at this directory''')
+    parser.add_argument('--json_path', metavar='metavar_json_path', type=str, default=Path.cwd(),
+                        help='''If --img_type == "self_trained" need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json 
+                                      note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
+    parser.add_argument('--batch_size', metavar='batch_size', type=int, default=1,
+                        help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    return parser
 
-args = parser.parse_args()
-
-img_dir = Path(args.img_dir).expanduser().resolve()
-
-if not img_dir.exists() or not img_dir.is_dir():
-    raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
-
-if __name__ == "__main__":
+  ## the actual complied commands
+def cli(args: argparse.Namespace) -> int:
     import numpy as np
     import copy 
     import sys 
     import shutil
-
+    from pathlib import Path
+    import pandas as pd 
+    
     ## loading in all functions to complete pipeline
-    import a03_cht_patch_proc as cht_proc
-    import a06_deployed_loops as unf
-    import a04_utils as utils
-    import interactive_cli as int_cli
+    from . import a03_cht_patch_proc as cht_proc
+    from . import a06_deployed_loops as unf
+    from . import a04_utils as utils
+    from . import interactive_cli as int_cli
+
+    img_dir = Path(args.img_dir).expanduser().resolve()
+    
+    if not img_dir.exists() or not img_dir.is_dir():
+        raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
+    
     
     model_root = Path('/workspace/ai_imaging_models/models')
 
@@ -228,7 +231,7 @@ if __name__ == "__main__":
                               large_model_rgb_to_grey = cht_rgb_to_grey,
                               small_model_aug_type = cht_aug_type,
                               large_model_aug_type = cht_aug_type,
-                              batch_size = 16,
+                              batch_size = args.batch_size,
                               small_implementation = cht_model_arch, 
                               large_implementation = large_cht_model_arch,
                               small_cellprob_threshold = small_cellprob_threshold,
@@ -422,11 +425,15 @@ if __name__ == "__main__":
                     config["exp_var"] = col
                     config["multi_var_handling"] = "single"
                     break
-                  
+    return 0               
           
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return cli(args)
 
-                              
-                                  
-                            
+### supports both main function and and python - .py running 
+if __name__ == "__main__":
+    raise SystemExit(main())
       
 

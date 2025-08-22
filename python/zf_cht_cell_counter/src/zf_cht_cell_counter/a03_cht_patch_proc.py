@@ -13,7 +13,7 @@ from skimage.morphology import area_opening, area_closing, remove_small_objects
 from skimage.transform import rotate
 from skimage.io import imread
 
-import a04_utils as utils
+from . import a04_utils as utils
 
 def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
     y0 = (cht_final_dim - patch_height) // 2
