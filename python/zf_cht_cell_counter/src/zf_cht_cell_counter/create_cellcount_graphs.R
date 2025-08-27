@@ -3,8 +3,13 @@ library(cowplot)
 library(pander)
 library(ggpubr)
 
-counts_df <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/allchem_counted/allchem_counted_cellcounts_08_22_2025.csv")
-## FROM DR BLASER
+counts_df <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/out_of_bounds_validation/72hr_count_imgs/72hr_count_imgs__cellcounts_08_11_2025.csv") |>
+  mutate(file = str_remove(file, "\\.png$")) %>%
+  separate(file,
+           into = c("hours", "drug", "treatment", "replicate"),
+           sep = "_",
+           remove = FALSE)
+
 jitter_alpha_fill <- 0.2
 jitter_shape <- 21
 jitter_size <- 2
@@ -19,10 +24,7 @@ summarybox_alpha <- 0.3
 summarybox_geom <- "crossbar"
 
 counts_df_plot <- counts_df |>
-  filter(drug == "ibrutinib") |>
-  mutate(conc_uM = as.numeric(sub("uM", "", conc_uM))) |>
-  mutate(log_conc_uM = log(conc_uM)) |>
-  ggplot(aes(x = conc_uM, y = cell_count, fill = drug, color = drug)) +
+  ggplot(aes(x = treatment, y = cell_count, fill = treatment, color = treatment)) +
   geom_jitter(
     shape = jitter_shape,
     width = jitter_width,

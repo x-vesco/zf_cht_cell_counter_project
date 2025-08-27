@@ -49,7 +49,7 @@ for n in names:
                                                    patch_dir =  os.path.join(base_path, "patches", n),
                                                    patch_height = ph,
                                                    cht_final_dim = cfd,
-                                                   print_img = False,
+                                                   print_img = True,
                                                    rotation_marigin = None)
 
 

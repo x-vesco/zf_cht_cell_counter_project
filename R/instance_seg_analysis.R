@@ -379,11 +379,11 @@ full_img_stch_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/
 full_img_stch_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
 
 cmb_wgt_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ap_metrics.csv")
-cmb_wgt_ap_plot <- create_metrics_plot(df = cmb_wgt_metrics, metric_hash = metric_hash, subtitle = "UPDATED WEIGHT")
+cmb_wgt_ap_plot <- create_metrics_plot(df = cmb_wgt_metrics, metric_hash = metric_hash, subtitle = "Precision Across Training for All-Purpose Patch Segmentation")
 cmb_wgt_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
 cmb_wgt_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
 
-full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/output/stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ap_metrics.csv")
+full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/crop_and_rotated/crop_and_rotated__cellcounts_08_06_2025.csv")
 df_long <- full_img_stch_metrics |>
   group_by(threshold, inst_seg_type) |>
   summarise(
@@ -400,3 +400,26 @@ df_long <- full_img_stch_metrics |>
 
     summary_f1 = 2 * (summary_ap * summary_recall) / (summary_ap + summary_recall)
   )
+
+full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_training_imgs/crop_and_rotated/crop_and_rotated__cellcounts_08_05_2025.csv")
+df_long <- full_img_stch_metrics |>
+  group_by(threshold, inst_seg_type) |>
+  summarise(
+    total_tp = sum(tp, na.rm = TRUE),
+    total_fp = sum(fp, na.rm = TRUE),
+    total_fn = sum(fn, na.rm = TRUE),
+
+    summary_ap = total_tp / (total_tp + total_fp),
+    summary_recall = total_tp / (total_tp + total_fn),
+
+    summary_tp = mean(tp, na.rm = TRUE),
+    summary_fp = mean(fp, na.rm = TRUE),
+    summary_fn = mean(fn, na.rm = TRUE),
+
+    summary_f1 = 2 * (summary_ap * summary_recall) / (summary_ap + summary_recall)
+  )
+
+full_img_patches <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_training_imgs/output/stdgreyconv_original_08_05_2025_patches_weight_ap_metrics.csv")
+
+
+

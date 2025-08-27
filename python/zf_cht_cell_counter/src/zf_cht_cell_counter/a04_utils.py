@@ -1273,6 +1273,12 @@ def gen_original_dimension_mask_batchwise(
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
               print(f"Successfully saved mask for {os.path.basename(path)}")
 
+def copy_new_dir_filewise(tf_df, new_dir):
+    for rows in itterows(tf_df):
+        files = tf_df["file_full"]
+    """
+    """
+  
 def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     """
     Copy all files from old_dir to new_dir if they are different directories.

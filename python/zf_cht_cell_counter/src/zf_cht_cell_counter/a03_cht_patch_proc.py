@@ -614,7 +614,8 @@ def assemble_probs_per_dir(image_dir: str,
                            validation = True,
                            cellprob_thresholds = [0.5],
                            med_cell_area = 10,
-                           ninety_five_perc_area = 15):
+                           ninety_five_perc_area = 15,
+                           thesholds = [0.25, 0.50, 0.75]):
     '''
     args:
     image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
@@ -681,7 +682,7 @@ def assemble_probs_per_dir(image_dir: str,
                                                     mask=all_hspcs, 
                                                     image_path=all_img_paths, 
                                                     cht_binary=all_cht_masks, 
-                                                    thresholds = [0.25, 0.50, 0.75], 
+                                                    thresholds = thesholds, 
                                                     epoch=0,
                                                     train_test = "test",
                                                     cellprob_thresholds = cellprob_thresholds, 

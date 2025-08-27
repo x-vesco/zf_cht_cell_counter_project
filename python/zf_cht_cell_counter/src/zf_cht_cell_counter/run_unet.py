@@ -214,7 +214,7 @@ def cli(args: argparse.Namespace) -> int:
         ## creating dictionary to store these variables as .jsons
         config = {}
         tf_df = pd.read_csv(img_dir / "zf_counter_config.csv")
-        tf_dict = dict(zip(tf_df["file"], tf_df["run"]))
+        tf_dict = dict(zip(tf_df["file"], tf_df["useable"]))
         config["files"] = tf_dict
     else:
         tf_dict = None

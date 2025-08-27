@@ -23,8 +23,9 @@ patch_height, cfd = cht_proc.dir_image_proc_cht(root_dir = root_dir,
                             patch_dir =  os.path.join(root_dir, "patches"),
                             patch_height = patch_height,
                             cht_final_dim = None,
-                            print_img = False,
-                            rotation_margin = None)
+                            print_img = True,
+                            create_weight_maps = True,
+                            rotation_marigin = None)
 
 unf.run_unet(model_path = model_path,
               root_dir = os.path.join(root_dir, "patches"),
