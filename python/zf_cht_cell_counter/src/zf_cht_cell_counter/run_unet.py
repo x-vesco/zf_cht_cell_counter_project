@@ -57,12 +57,10 @@ def cli(args: argparse.Namespace) -> int:
     from . import a06_deployed_loops as unf
     from . import a04_utils as utils
     from . import interactive_cli as int_cli
+    from . import generate_config as config
 
     img_dir = Path(args.img_dir).expanduser().resolve()
-    
-    if not img_dir.exists() or not img_dir.is_dir():
-        raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
-    
+  
     
     model_root = Path('/workspace/ai_imaging_models/models')
 
@@ -219,8 +217,20 @@ def cli(args: argparse.Namespace) -> int:
     else:
         tf_dict = None
     
-      ## copying images to new directory for inference
-    utils.copy_new_dir(img_dir, inf_dir, needed_exts = None, tf_dict = tf_dict)
+    if str(img_dir).endswith("csv") or str(img_dir).endswith(".xlsx"):
+        config_df = config.read_image_index(index_path = str(img_dir), 
+                                            path_col_name = "path", 
+                                            target_dir = inf_dir)
+        utils.copy_new_dir_filewise(tf_df = config_df,
+                                    new_dir = inf_dir, 
+                                    src_col="file_full", 
+                                    flag_col="useable")
+        config_df.to_csv(os.path.join(inf_dir, "config_matrix.csv"))                            
+    else:             
+        if not img_dir.exists() or not img_dir.is_dir():
+            raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
+        ## copying images to new directory for inference
+        utils.copy_new_dir(img_dir, inf_dir, needed_exts = None, tf_dict = tf_dict)
     
     if args.img_type in ["chem_screen", "combined"]:
         unf.run_split_cht_unet(root_dir = inf_dir, 

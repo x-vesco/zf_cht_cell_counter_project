@@ -2,7 +2,7 @@ import os
 import shutil
 import re
 import random
-from math import sqrt
+from math import sqrt, isnan
 from statistics import stdev
 import numpy as np
 import pandas as pd
@@ -1194,7 +1194,15 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     fractional_cells = detected_cells/max_cell
     return fractional_cells 
   
-
+def comp_true_false(x):
+    if x is None or (isinstance(x, float) and isnan(x)): return None
+    if isinstance(x, bool): return x
+    if isinstance(x, (int, float)): return x != 0
+    s = str(x).strip().lower()
+    if s in {'1','true','yes','y','t','on'}: return True
+    if s in {'0','false','no','n','f','off'}: return False
+    return None
+      
 def gen_original_dimension_mask(pred_mask, 
                                 og_dimensions, 
                                 padding,
@@ -1273,11 +1281,21 @@ def gen_original_dimension_mask_batchwise(
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
               print(f"Successfully saved mask for {os.path.basename(path)}")
 
-def copy_new_dir_filewise(tf_df, new_dir):
-    for rows in itterows(tf_df):
-        files = tf_df["file_full"]
-    """
-    """
+import shutil
+from pathlib import Path
+
+
+def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable"):
+    dst = Path(new_dir).expanduser()
+    dst.mkdir(parents=True, exist_ok=True)
+
+    # Use your function to interpret truthiness
+    sel = tf_df[flag_col].map(lambda v: comp_true_false(v) is True).fillna(False)
+
+    for p in tf_df.loc[sel, src_col].dropna().astype(str):
+        pth = Path(p).expanduser()
+        if pth.exists():
+            shutil.copy2(pth, dst / pth.name)
   
 def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     """
