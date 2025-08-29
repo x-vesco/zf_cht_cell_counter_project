@@ -805,46 +805,34 @@ def check_sigmoid(x, threshold = 0.95):
 
 def randomized_label_map(label_image: np.ndarray, seed: int = 42):
     import matplotlib
-    matplotlib.use('Agg')   
-    import matplotlib.pyplot as plt 
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
     from PIL import Image
+    import numpy as np
+
     """
-    Remap each non-zero label in `label_image` to a unique random value in [1, 255].
+    Remap each non-zero label in `label_image` to a unique random value in [0, 1).
     Zeros remain zeros.
-    args:
-        label_image (np.ndarray): 2D array of integer labels.
-        seed (int): RNG seed for reproducibility.
-    returns:
-        PIL image : Same img as `label_image` with remapped labels
     """
     unique_labels = np.unique(label_image)
-    # exclude background=0
     labels_to_shuffle = unique_labels[unique_labels != 0]
 
-    if len(labels_to_shuffle) > 255:
-        raise ValueError(
-            f"Too many labels ({len(labels_to_shuffle)}) to map uniquely into 1–255."
-        )
     rng = np.random.default_rng(seed)
-    # sample without replacement from 1..255
-    new_values = rng.choice(
-        np.arange(1, 256, dtype=np.uint8),
-        size=len(labels_to_shuffle),
-        replace=False
-    )
-    # build the remapping dict
-    label_remap = {0: 0}
+    # changed: sample floats in [0,1) no 255 limit
+    new_values = rng.random(len(labels_to_shuffle))
+
+    # changed: map to floats (and background to 0.0)
+    label_remap = {0: 0.0}
     label_remap.update(zip(labels_to_shuffle.tolist(), new_values.tolist()))
 
-    # apply mapping
-    remapped = np.vectorize(label_remap.get, otypes=[np.uint8])(label_image)
-    remapped_flt = remapped.astype(float) / 255.0
+    # changed: produce float array directly (no uint8, no /255)
+    remapped_flt = np.vectorize(label_remap.get, otypes=[float])(label_image)
 
     cmap = plt.get_cmap("nipy_spectral")
     remapped_color = cmap(remapped_flt)
 
-    remapped_255 = (remapped_color[..., :3] * 255).astype(np.uint8)  # drop 4th slice
-    return Image.fromarray(remapped_255,  mode="RGB")
+    remapped_255 = (remapped_color[..., :3] * 255).astype(np.uint8)
+    return Image.fromarray(remapped_255, mode="RGB")
   
 ## function for instance segmenation approaches 
 def compare_instance_seg(y_pred, 
@@ -1294,8 +1282,14 @@ def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", fla
 
     for p in tf_df.loc[sel, src_col].dropna().astype(str):
         pth = Path(p).expanduser()
-        if pth.exists():
+        if pth.exists() and pth.suffix.lower() == ".png":
             shutil.copy2(pth, dst / pth.name)
+        elif pth.exists() and pth.suffix.lower() in (".tif", ".tiff", ".jpg", ".jpeg"): 
+            with Image.open(pth) as im:
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+                im.save((dst / f"{pth.stem}.png"), format="PNG", optimize=True)
+
   
 def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     """

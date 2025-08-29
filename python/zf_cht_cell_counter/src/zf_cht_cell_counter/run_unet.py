@@ -225,7 +225,7 @@ def cli(args: argparse.Namespace) -> int:
                                     new_dir = inf_dir, 
                                     src_col="file_full", 
                                     flag_col="useable")
-        config_df.to_csv(os.path.join(inf_dir, "config_matrix.csv"))                            
+        config_df.to_csv(Path(inf_dir) / "config_matrix.csv")                          
     else:             
         if not img_dir.exists() or not img_dir.is_dir():
             raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
@@ -420,7 +420,7 @@ def cli(args: argparse.Namespace) -> int:
                 lambda p: Path(p).stem if pd.notna(p) else pd.NA)
             combined_df = pd.merge(combined_df, parse_var_df, how='left', on='stem')
             combined_df.to_csv(Path(inf_dir) / f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
-        if args.specify_images == "config" and len(tf_df.columns) > 2:
+        elif args.specify_images == "config" and len(tf_df.columns) > 2:
             combined_df['stem'] = combined_df['file'].apply(
                 lambda p: Path(p).stem if pd.notna(p) else pd.NA)
             tf_df['stem'] = tf_df['file'].apply(
@@ -435,6 +435,18 @@ def cli(args: argparse.Namespace) -> int:
                     config["exp_var"] = col
                     config["multi_var_handling"] = "single"
                     break
+        elif str(img_dir).endswith("csv") or str(img_dir).endswith(".xlsx"):
+            from datetime import datetime
+            date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+            combined_df['stem'] = combined_df['file'].apply(
+                lambda p: Path(p).stem if pd.notna(p) else pd.NA).astype('string')
+            config_df['stem'] = config_df['file'].apply(
+                lambda p: Path(p).stem if pd.notna(p) else pd.NA).astype('string')
+            config_df = config_df.rename(columns={'file': 'original_file'}) 
+            combined_df = pd.merge(combined_df, config_df, how='left', on='stem')
+            combined_df = combined_df.drop_duplicates()
+            combined_df.to_csv(Path(inf_dir) / f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
+    
     return 0               
           
 def main(argv: list[str] | None = None) -> int:
