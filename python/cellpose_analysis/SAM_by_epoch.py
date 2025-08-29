@@ -2,12 +2,6 @@
 ## these images are much larger -- dim = 5076Wx2467H (pixels)
 ## importing necessary packages 
 
-# preprend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'src/zf_cht_cell_counter'))
-sys.path.insert(0, src_path)
-
-import a03_cht_patch_proc as cht_proc
 
 import os 
 import numpy as np
@@ -26,14 +20,16 @@ import shutil
 import re
 from skimage.measure import regionprops, label
 
+## torch for interpolation
+import torch.nn.functional as F
+import torch
+
+## to get correct patches
+import comp_folder_creation as comp
 
 ## area code of Ohio State
 random.seed(43210)
 
-## where models will be saved 
-save_path = os.path.expanduser('/workspace/ai_imaging_models/models')
-## where output csv is saved
-output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
 ## formula to calculate overall accuracy for each epoch
 def calculate_overall_accuracy(exp, cal):
@@ -72,56 +68,61 @@ def flatten_average_precision(masks_true, masks_pred, thresholds):
     return(prec_results_dict)
 
 
-## TEST PARAMETERS -- these are what the loop is based off of 
-n_epochs = [10, 20, 50, 100, 200] ## need to see if decay after this range
-flow_thresholds = [0.4, 1] ## Took out 0 threshold range (.1-3) higher = more cells
-cellprob_thresholds = [-2, -1, 0] ## range (-6 to 6) lower includes more cells
-weight_decay =  0.1
-learning_rates = [1e-5, 5e-5, 1e-4]
-results = [] ## placeholder for results
-patch_height = 248
+def label_data_extract_patch(patch_dir: str, 
+                             scale_factor = int(1)):
+    """
+    Converts PNG images to PNG format, moves them to a new directory, and handles associated mask files.
+    Args:
+        patch_dir (str): Directory where the images are located
+        scale_factor (int): Scaling factor to multipl
+    """
+    ## create directory if does not exist
+    if not os.path.exists(patch_dir):
+        patch_dir = os.path.expanduser(patch_dir)
+    
+    data = []
+    labels = []
+    clean_roots = []
+    mask_data = []
+    for i in os.listdir(patch_dir):
+        if i.endswith(".png") and not i.endswith("_mask.png"):
+            png_path = os.path.join(patch_dir, i)
+            mask_image = png_path.replace(".png", "_mask.png")
+            seg_npy_mask = png_path.replace(".png", "_seg.npy")
+    
+            if os.path.exists(seg_npy_mask) and os.path.exists(png_path) and os.path.exists(mask_image):
+                img = io.imread(png_path) # Convert PNG to numpy array
+                seg_nump = np.load(seg_npy_mask, allow_pickle=True)
+                cht_mask = io.imread(mask_image)
+                cht_mask = (cht_mask / 255.0).astype(int)
+                if scale_factor != int(1):
+                    img_t = torch.from_numpy(img).unsqueeze(0)
+                    seg_nump_t = torch.from_numpy(seg_nump.astype(np.uint8)).unsqueeze(0)
+                    cht_mask_t = torch.from_numpy(cht_mask.astype(np.uint8)).unsqueeze(0)
+                    up_img = F.interpolate(img_t, scale_factor = scale_factor, mode = 'bilinear')
+                    up_seg_nump = F.interpolate(seg_nump_t, scale_factor = (scale_factor, scale_factor), mode = 'nearest')
+                    up_cht_mask = F.interpolate(cht_mask_t, scale_factor = (scale_factor, scale_factor), mode = 'nearest')
+                    img = up_img.squeeze().numpy()
+                    seg_nump = up_seg_nump.squeeze().numpy()
+                    cht_mask = up_cht_mask.squeeze().numpy()
+                img_tp = np.transpose(img, (2, 0, 1)) 
+                ## converting to float32 per cellpose documentation 
+                img_tp_rescale = img_tp.astype(np.float32) / 255.0
+                print(f"Shape of image {i}: {img_tp_rescale.shape}")
+                print(f"Max pix of image {i}: {np.max(img_tp_rescale)}")
+                ## creating np from mask
+                data.append(img_tp_rescale)
+                labels.append(seg_nump)
+                clean_roots.append(i)
+                mask_data.append(cht_mask)
+                
+    return clean_roots, data, labels, mask_data
 
-cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_small_dir,
-                            cht_train_dir=Path(inf_dir) / split_small_dir / "crop_and_rotated",
-                            patch_dir=Path(inf_dir) / split_small_dir / "patches",
-                            patch_height=patch_height,
-                            cht_final_dim=cht_final_dim["small"],
-                            print_img=False,
-                            create_weight_maps=False,
-                            rotation_marigin=None)
-                                            
-# root path for all images and annotations
-root_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions")
-output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
-
-# Collect unique root names
-all_files = os.listdir(root_dir)
-root_names = list(set(
-    f.split("_mask.png")[0] if f.endswith("_mask.png") 
-    else f.split(".json")[0] if f.endswith(".json") 
-    else f.split(".tif")[0] if f.endswith(".tif") 
-    else None
-    for f in all_files
-    if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
-))
-hspc_annot_names = list() 
-hspc_no_annot_names = list()
-
-for root_name in root_names:
-    if os.path.exists(os.path.join(root_dir,root_name+'_seg.npy')): 
-        hspc_annot_names.append(root_name)
-    else:
-        hspc_no_annot_names.append(root_name)
-
-## 70% clean goes to train_data 
-train_roots_w_hspcs = random.sample(hspc_annot_names, k = round(len(hspc_annot_names)*.7))
-## 30% goes to test_data 
-test_roots_w_hspcs = list(set(hspc_annot_names) - set(train_roots_w_hspcs))
-
-## adding in all no hspcs annotation to training data
-train_roots_all = train_roots_w_hspcs + hspc_no_annot_names
-
-def label_data_extract_fn(roots, root_dir, new_dir, simple_proc=True, cht_crop=False):
+def label_data_extract_fn(roots, 
+                          root_dir, 
+                          new_dir, 
+                          simple_proc=True, 
+                          cht_crop=False):
     """
     Converts TIFF images to PNG format, moves them to a new directory, and handles associated mask files.
     Args:
@@ -199,6 +200,27 @@ def label_data_extract_fn(roots, root_dir, new_dir, simple_proc=True, cht_crop=F
 full_stamp = datetime.datetime.now()
 mdy = full_stamp.strftime("%m%d%y")
 
+## where models will be saved 
+save_path = os.path.expanduser('/workspace/ai_imaging_models/models/cellpose')
+## where output csv is saved
+output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+
+## TEST PARAMETERS -- these are what the loop is based off of 
+n_epochs = [10, 20, 50, 100, 200] ## need to see if decay after this range
+flow_thresholds = [0.2, 0.4, 0.6] ## Took out 0 threshold range (.1-3) higher = more cells
+cellprob_thresholds = [-0.2, 0, 0.2] ## range (-6 to 6) lower includes more cells
+weight_decay =  0.1
+learning_rates = [1e-5, 5e-5, 1e-4]
+results = [] ## placeholder for results
+patch_height = 248
+
+create_crop_image_folders(smaller_dir = ,
+                          larger_dir =  ,
+                          desired_ph = None,
+                          folder_name_prefix = "fitting",
+                          combined_name = "combined", 
+                          perc_test = 0.1,
+                          perc_val = 0.1)
 
 ## Train Data -- converting images to pngs, moving to train dataset with mask
 train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cellpose_sam_images/train'
