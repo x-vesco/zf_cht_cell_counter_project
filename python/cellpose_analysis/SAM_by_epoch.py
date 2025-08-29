@@ -1,6 +1,14 @@
 ## Purpose: To find which parameters described in cellpose are most suitable to create cellpose model of **high-res** data
 ## these images are much larger -- dim = 5076Wx2467H (pixels)
 ## importing necessary packages 
+
+# preprend src path first
+current_dir = os.path.dirname(__file__)
+src_path = os.path.abspath(os.path.join(current_dir, '..', 'src/zf_cht_cell_counter'))
+sys.path.insert(0, src_path)
+
+import a03_cht_patch_proc as cht_proc
+
 import os 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -17,6 +25,7 @@ import random
 import shutil
 import re
 from skimage.measure import regionprops, label
+
 
 ## area code of Ohio State
 random.seed(43210)
@@ -70,7 +79,17 @@ cellprob_thresholds = [-2, -1, 0] ## range (-6 to 6) lower includes more cells
 weight_decay =  0.1
 learning_rates = [1e-5, 5e-5, 1e-4]
 results = [] ## placeholder for results
+patch_height = 248
 
+cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_small_dir,
+                            cht_train_dir=Path(inf_dir) / split_small_dir / "crop_and_rotated",
+                            patch_dir=Path(inf_dir) / split_small_dir / "patches",
+                            patch_height=patch_height,
+                            cht_final_dim=cht_final_dim["small"],
+                            print_img=False,
+                            create_weight_maps=False,
+                            rotation_marigin=None)
+                                            
 # root path for all images and annotations
 root_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions")
 output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')

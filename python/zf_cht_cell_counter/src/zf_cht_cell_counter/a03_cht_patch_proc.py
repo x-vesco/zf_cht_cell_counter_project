@@ -302,7 +302,6 @@ def dir_image_proc_cht(root_dir,
             # width is limiting dimension -- height needed for crops 
             width = maxc - minc
             height = maxr - minr
-            
             cht_info[root_name] = {
                 "img_path": img_path,
                 "cht_mask_path": cht_mask_path,
