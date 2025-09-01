@@ -38,8 +38,8 @@ def create_crop_image_folders(
     else
         new_small_dir, new_large_dir
     '''
-    smaller_path = Path(smaller_dir).expanduser() if smaller_dir else None
-    larger_path = Path(larger_dir).expanduser() if larger_dir else None
+    smaller_path = Path(smaller_dir).expanduser().resolve() if smaller_dir else None
+    larger_path = Path(larger_dir).expanduser().resolve() if larger_dir else None
     init_ph = desired_ph if desired_ph else None
     
         ## creating overlapping CHT patches in patch_dir -- will write over init_ph if NoneType
@@ -87,7 +87,7 @@ def create_crop_image_folders(
         small_cfd = None
         for n in names:
             print(f"Processing: {n}")
-            print(f"Input patch_height={init_ph}, cht_final_dim={cfd}")
+            print(f"Input patch_height={init_ph}, cht_final_dim={small_cfd}")
             _, small_cfd = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_small_dir), "full_img_split", n),
                                                        cht_train_dir = os.path.join(str(new_small_dir), "crop_and_rotated", n),
                                                        patch_dir =  os.path.join(str(new_small_dir), "patches", n),
@@ -116,12 +116,3 @@ def create_crop_image_folders(
             return str(new_large_dir)
                 
                 
-
-create_crop_image_folders(
-    smaller_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_keyence_dir",
-    larger_dir =  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_chemscreen_dir",
-    desired_ph = 128,
-    folder_name_prefix = "fitting",
-    combined_name = "combined", 
-    perc_test = 0.1,
-    perc_val = 0.1)    

@@ -614,7 +614,8 @@ def assemble_probs_per_dir(image_dir: str,
                            cellprob_thresholds = [0.5],
                            med_cell_area = 10,
                            ninety_five_perc_area = 15,
-                           thesholds = [0.25, 0.50, 0.75]):
+                           thesholds = [0.25, 0.50, 0.75], 
+                           metric_save_name = None):
     '''
     args:
     image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
@@ -637,13 +638,15 @@ def assemble_probs_per_dir(image_dir: str,
     
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok = True)
-
+    
     if image_dir.endswith("validation") or image_dir.endswith("crop_and_rotated"):
         root_samples_name = os.path.basename(os.path.dirname(image_dir))
-        metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
+        if metric_save_name is None:
+            metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         metric_output_csv = os.path.join(os.path.dirname(image_dir), metric_save_name)
     else:
-        metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
+        if metric_save_name is None:
+            metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         metric_output_csv = os.path.join(root_dir,metric_save_name)
           
     ## get images
