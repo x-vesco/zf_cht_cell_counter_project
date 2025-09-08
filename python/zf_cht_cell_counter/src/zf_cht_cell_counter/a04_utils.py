@@ -26,8 +26,6 @@ from skimage.color import rgb2gray
 from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
-## for loading models 
-from huggingface_hub import hf_hub_download
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -775,6 +773,27 @@ def fps_whole_one_img(wshd_mask,
             start_index += 1
     return after_fps_mask        
 
+def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
+    """Return True if `arr` looks like an instance label image (0..N, N>=1)."""
+    if arr is None:
+        return False
+    # Fast path for integer/boolean arrays
+    if np.issubdtype(arr.dtype, np.integer) or arr.dtype == np.bool_:
+        # {0,1} is binary; >1 means labeled instances present
+        return np.nanmax(arr) > 1 or np.unique(arr).size > 2
+    # float arrays that might be integer-valued
+    if np.issubdtype(a.dtype, np.floating):
+        flat = a.ravel()
+        flat = flat[np.isfinite(flat)]
+        if flat.size == 0:
+            return False
+        if flat.size > sample_cap:
+            flat = flat[:sample_cap]
+        # re-create integer values 
+        if np.allclose(flat, np.round(flat)):
+            return np.nanmax(flat) > 1 or np.unique(np.round(flat)).size > 2
+    return False
+
 def check_sigmoid(x, threshold = 0.95):
     """
     applies sigmoid only if input doesn't appear already sigmoid-transformed.
@@ -794,6 +813,9 @@ def check_sigmoid(x, threshold = 0.95):
                 return x
         return F.sigmoid(x)
     elif isinstance(x, np.ndarray): # np array
+          ## skip integer labelled values
+        if not np.issubdtype(x.dtype, np.floating):
+            return x
         in_range = (x >= 0) & (x <= 1)
         if np.all(in_range):
             prop_midrange = np.mean((x > 0.01) & (x < 0.99))
@@ -925,7 +947,10 @@ def compare_instance_seg(y_pred,
             img_grey = grayscale_transform(ig)
             img_np = img_grey.cpu().numpy()
         elif isinstance(ig, np.ndarray):
-            img_np = rgb2gray(ig)
+            if ig.ndim > 2:
+                img_np = rgb2gray(ig)
+            else:
+                img_np = img
         else:
             raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
         
@@ -975,51 +1000,11 @@ def compare_instance_seg(y_pred,
         if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         
-        ## make sure only predicted cells are in cht  
-        for cell_prob in cellprob_thresholds:
-            yb = (y_probs >= cell_prob).astype(np.uint8)
-            if cht_bin is not None:
-                yb = yb * cht_binary_np.astype(np.uint8)
-
-            ## baseline connected components 
-            cc_label = label(yb, return_num = True)
-            cc_label_mask, n_cells = cc_label
-            ## do not want cc_label_mask with many 1-pixel peaks
-            if np.max(cc_label_mask) > 1:
-                cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
-                cc_label_mask, _, _ = relabel_sequential(cc_label_mask_no_smalls)
-    
-            # intensity-based peaks per component
-            coords = peak_local_max(
-                img_np,
-                labels=cc_label_mask, 
-                threshold_rel = 0.3,
-                min_distance=2, 
-                num_peaks_per_label=5)
-            
-            # coords to marker image
-            local_max = np.zeros_like(img_np, dtype=bool)
-            local_max[tuple(coords.T)] = True
-            markers = ndi.label(local_max)[0]
-            
-            # apply watershed (only inside mask)
-            watershed_mask = watershed(-img_np, markers=markers, mask=yb)
-            watershed_mask, _, _ = relabel_sequential(watershed_mask)
-
-            ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
-            if np.max(watershed_mask) > 1:
-                watershed_mask = remove_small_objects(watershed_mask, min_size=4)
-            watershed_min = watershed_mask.astype(np.int32) * ((yb > 0).astype(np.int32))
-            watershed_min, _, _ = relabel_sequential(watershed_min)
-
-            fps_mask =fps_whole_one_img(wshd_mask = watershed_min, 
-                                        img_np = img_np,
-                                        med_cell_area = med_cell_area, 
-                                        ninety_five_perc_area= ninety_five_perc_area,
-                                        niter = 20)
+        if is_instance(y_probs):
+            inst_seg = y_probs
             if save_fps_dir is not None:  
                 dpi = 300  #put to 600 depending if need for pub
-                splatter_img = randomized_label_map(fps_mask)
+                splatter_img = randomized_label_map(inst_seg)
                 
                 if isinstance(ig, torch.Tensor):
                     ig_col = ig.cpu().numpy()
@@ -1039,6 +1024,113 @@ def compare_instance_seg(y_pred,
                 canvas.close()
                 ig_pil.close()
                 splatter_img.close()
+
+            if mk is None:
+                all_max_feret_diams = []
+                all_min_ax_lens = []
+                for i in inst_seg:
+                    all_max_feret_diams.append(i.feret_diameter_max) 
+                    all_min_ax_lens.append(i.minor_axis_length) ## approx lower minimum
+                sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
+                sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
+                avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
+                avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
+                cell_count = len(np.unique(fps_mask)) - 1 
+                cell_max = np.max(fps_mask)
+                metric_dict = {
+                  "file": img_name,
+                  "method": "connected_comp_fps",
+                  "cellprob_threshold": float("nan"),
+                  "cell_count": cell_count,
+                  "sd_max_feret": sd_max_feret,
+                  "sd_min_ax_len": sd_min_ax_len,
+                  "avg_max_feret": avg_max_feret,
+                  "avg_min_ax_len": avg_min_ax_len,
+                }
+                all_metrics.append(metric_dict)
+            else:    
+                for thresh in thresholds:
+                    ap, tp, fp, fn = map(float, average_precision(mask_np, inst_seg, threshold=thresh))
+                    metric_dict = {
+                        "file": img_name,
+                        "threshold": thresh,
+                        "cellprob_threshold": float("nan"),
+                        "epoch": epoch,
+                        "inst_seg_type": name,
+                        "train_test": train_test,
+                        "ap": ap,
+                        "tp": tp,
+                        "fp": fp,
+                        "fn": fn
+                        }
+                    all_metrics.append(metric_dict)
+            metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
+        
+        else:  
+            ## make sure only predicted cells are in cht  
+            for cell_prob in cellprob_thresholds:
+                yb = (y_probs >= cell_prob).astype(np.uint8)
+                if cht_bin is not None:
+                    yb = yb * cht_binary_np.astype(np.uint8)
+    
+                ## baseline connected components 
+                cc_label = label(yb, return_num = True)
+                cc_label_mask, n_cells = cc_label
+                ## do not want cc_label_mask with many 1-pixel peaks
+                if np.max(cc_label_mask) > 1:
+                    cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+                    cc_label_mask, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+        
+                # intensity-based peaks per component
+                coords = peak_local_max(
+                    img_np,
+                    labels=cc_label_mask, 
+                    threshold_rel = 0.3,
+                    min_distance=2, 
+                    num_peaks_per_label=5)
+                
+                # coords to marker image
+                local_max = np.zeros_like(img_np, dtype=bool)
+                local_max[tuple(coords.T)] = True
+                markers = ndi.label(local_max)[0]
+                
+                # apply watershed (only inside mask)
+                watershed_mask = watershed(-img_np, markers=markers, mask=yb)
+                watershed_mask, _, _ = relabel_sequential(watershed_mask)
+    
+                ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
+                if np.max(watershed_mask) > 1:
+                    watershed_mask = remove_small_objects(watershed_mask, min_size=4)
+                watershed_min = watershed_mask.astype(np.int32) * ((yb > 0).astype(np.int32))
+                watershed_min, _, _ = relabel_sequential(watershed_min)
+    
+                fps_mask =fps_whole_one_img(wshd_mask = watershed_min, 
+                                            img_np = img_np,
+                                            med_cell_area = med_cell_area, 
+                                            ninety_five_perc_area= ninety_five_perc_area,
+                                            niter = 20)
+                if save_fps_dir is not None:  
+                    dpi = 300  #put to 600 depending if need for pub
+                    splatter_img = randomized_label_map(fps_mask)
+                    
+                    if isinstance(ig, torch.Tensor):
+                        ig_col = ig.cpu().numpy()
+                    else:
+                        ig_col = ig
+                    ig_pil = Image.fromarray((ig_col).astype(np.uint8))
+                    
+                    save_path = os.path.join(save_fps_dir, f"{os.path.splitext(im_pth)[0]}_cellseg.png")
+                    # finding correct dimensions
+                    w = max(ig_pil.width, splatter_img.width)
+                    h = ig_pil.height + splatter_img.height
+                    
+                    canvas = Image.new('RGB', (w, h), (0, 0, 0))  # black background
+                    canvas.paste(ig_pil, (0, 0))
+                    canvas.paste(splatter_img.convert('RGB'), (0, ig_pil.height))
+                    canvas.save(save_path)
+                    canvas.close()
+                    ig_pil.close()
+                    splatter_img.close()
 
             if mk is None:
                 fps_cellseg = regionprops(fps_mask)
@@ -1091,15 +1183,15 @@ def compare_instance_seg(y_pred,
                             }
                         all_metrics.append(metric_dict)
                         
-    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
+        metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
     
-    if mask is not None and cht_binary is not None:
-        if len(cellprob_thresholds) > 1:
-            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
-        else:
-            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
-        
-    return metrics_df, med_cell_area, ninety_five_perc_area
+        if mask is not None and cht_binary is not None:
+            if len(cellprob_thresholds) > 1:
+                mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+            else:
+                mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
+            
+        return metrics_df, med_cell_area, ninety_five_perc_area
 
 def dice_by_threshold(prob_map: torch.Tensor, 
                      mask: torch.Tensor, 
@@ -1370,7 +1462,10 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
 #                       new_ext = "_weight.npy")
 
 def get_model_path(model_pth, model_root, hf_id, hf_repo):
+    ## for loading models 
+    from huggingface_hub import hf_hub_download
     from pathlib import Path
+    
     if model_pth is None:
         return None
     if (Path(model_root) / model_pth).exists():

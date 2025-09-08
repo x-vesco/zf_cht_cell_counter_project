@@ -14,22 +14,12 @@ from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist
 from stardist.matching import matching, matching_dataset
 from stardist.models import Config2D, StarDist2D, StarDistData2D
 
-from skimage.segmentation import relabel_sequential
 import foundational_model_utils as found_utils
 
-## this TRUE for a quick_demo
+  ## this TRUE for a quick_demo
 quick_demo = False
-## this is TRUE if want to first train on pretrained database of fluro images
+  ## this is TRUE if want to first train on pretrained database of fluro images
 pretrained = True
-
-  ## function to ensure masks are same dtype as found in cellpose and 0,1,2 etc. indexed 
-def relabel_seg(list_nps):
-    seq_list = []
-    for arr in list_nps:
-        relab, _, _ = relabel_sequential(arr)
-        seq_list.append(relab.astype(np.uint16))
-    return(seq_list)    
-        
         
   ## where output csv is saved
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist')
@@ -72,13 +62,13 @@ train_dir = os.path.join(combined_dir, "patches", "train")
 test_dir = os.path.join(combined_dir, "patches", "test")
 val_dir = os.path.join(combined_dir, "patches", "validation")
 tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = scale_factor, as_gray = True)
-test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = scale_factor, as_gray = True)
+test_roots, test_data, test_labels, tcest_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = scale_factor, as_gray = True)
 val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = scale_factor, as_gray = True)
 
   ## ensure that we have the right data type and relabelled for seg_npy instance seg
-tr_labels = relabel_seg(tr_labels)
-test_labels = relabel_seg(test_labels)
-val_labels = relabel_seg(val_labels)
+tr_labels = found_utils.relabel_seg(tr_labels)
+test_labels = found_utils.relabel_seg(test_labels)
+val_labels = found_utils.relabel_seg(val_labels)
 
 axis_norm = (0,1)   ## normalize channels independently
 
