@@ -26,15 +26,6 @@ import torch
 ## to get correct patches
 import foundation_model_utils as found_utils
 
-# preprend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
-sys.path.insert(0, src_path)
-
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-from zf_cht_cell_counter import a04_utils as utils
-
 ## area code of Ohio State
 random.seed(43210)
 

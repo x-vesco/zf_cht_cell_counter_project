@@ -774,24 +774,28 @@ def fps_whole_one_img(wshd_mask,
     return after_fps_mask        
 
 def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
-    """Return True if `arr` looks like an instance label image (0..N, N>=1)."""
+    """
+    returns True if `arr` looks like an instance label image (0, 1,...N)
+    accepts:
+      - all zeros (empty label image)
+      - binary {0,1}
+      - multi-instance {0..N, N >= 2}
+    """
     if arr is None:
         return False
-    # Fast path for integer/boolean arrays
+    # integer or boolean arrays
     if np.issubdtype(arr.dtype, np.integer) or arr.dtype == np.bool_:
-        # {0,1} is binary; >1 means labeled instances present
-        return np.nanmax(arr) > 1 or np.unique(arr).size > 2
-    # float arrays that might be integer-valued
-    if np.issubdtype(a.dtype, np.floating):
-        flat = a.ravel()
+        return True  
+    # float arrays that might hold integer-like labels
+    if np.issubdtype(arr.dtype, np.floating):
+        flat = arr.ravel()
         flat = flat[np.isfinite(flat)]
         if flat.size == 0:
-            return False
+            return True  # empty float array → accept
         if flat.size > sample_cap:
             flat = flat[:sample_cap]
-        # re-create integer values 
-        if np.allclose(flat, np.round(flat)):
-            return np.nanmax(flat) > 1 or np.unique(np.round(flat)).size > 2
+        if np.allclose(flat, np.round(flat)): ## checks if all are close to rounded eq
+            return True
     return False
 
 def check_sigmoid(x, threshold = 0.95):
@@ -925,7 +929,6 @@ def compare_instance_seg(y_pred,
           iterator = zip(y_pred, img, image_path, cht_binary)
     else:
         iterator = zip(y_pred, img, image_path)
-      
 
     # iterate
     for items in iterator:
@@ -946,6 +949,7 @@ def compare_instance_seg(y_pred,
             grayscale_transform = Grayscale(num_output_channels=1)
             img_grey = grayscale_transform(ig)
             img_np = img_grey.cpu().numpy()
+            img_np = img_np.squeeze() ## squeeze so no (1,1024,1024)
         elif isinstance(ig, np.ndarray):
             if ig.ndim > 2:
                 img_np = rgb2gray(ig)
@@ -993,14 +997,11 @@ def compare_instance_seg(y_pred,
         if save_prob_maps:
             probs_path = im_pth.replace(".png","_probs.npy")
             np.save(probs_path, y_probs)
-
-        ## squeeze so no (1,1024,1024)
-        img_np = img_np.squeeze()
         
         if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         
-        if is_instance(y_probs):
+        if is_instance_labeled(y_probs):
             inst_seg = y_probs
             if save_fps_dir is not None:  
                 dpi = 300  #put to 600 depending if need for pub
@@ -1056,7 +1057,7 @@ def compare_instance_seg(y_pred,
                         "threshold": thresh,
                         "cellprob_threshold": float("nan"),
                         "epoch": epoch,
-                        "inst_seg_type": name,
+                        "inst_seg_type": "NA",
                         "train_test": train_test,
                         "ap": ap,
                         "tp": tp,
@@ -1185,13 +1186,13 @@ def compare_instance_seg(y_pred,
                         
         metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
     
-        if mask is not None and cht_binary is not None:
-            if len(cellprob_thresholds) > 1:
-                mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
-            else:
-                mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
-            
-        return metrics_df, med_cell_area, ninety_five_perc_area
+    if mask is not None and cht_binary is not None:
+        if len(cellprob_thresholds) > 1:
+            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        else:
+            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        
+    return metrics_df, med_cell_area, ninety_five_perc_area
 
 def dice_by_threshold(prob_map: torch.Tensor, 
                      mask: torch.Tensor, 
