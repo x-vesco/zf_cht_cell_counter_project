@@ -1,5 +1,4 @@
 ## scatch for stardist training -- uses tensorflow and conda-env stardist_env
-
 from __future__ import print_function, unicode_literals, absolute_import, division
 import sys
 import os
@@ -9,12 +8,14 @@ import matplotlib.pyplot as plt
 from glob import glob
 from tqdm import tqdm
 from csbdeep.utils import Path, normalize
+from math import ceil
+from time import gmtime, strftime
 
 from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist, calculate_extents, gputools_available
 from stardist.matching import matching, matching_dataset
 from stardist.models import Config2D, StarDist2D, StarDistData2D
 
-import foundational_model_utils as found_utils
+import foundational_model_utils as found_utils ## from same directory
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
@@ -22,50 +23,126 @@ src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter import a04_utils as utils
 
-
-def stardist_epoch_loop(starting_model_name = "2D_versatile_fluo",
-                        local_name = "stardist_vers_fluo_finetune",
-                        model_dir: str,
-                        tr_roots, 
+def stardist_epoch_loop(model_dir: str,
+                        output_dir: str,
+                        tr_roots,
                         tr_data,
                         tr_labels,
                         test_roots,
                         test_data,
                         test_labels,
-                        cht_binary,
-                        max_epochs = 800,
-                        epoch_interval = int(10),
-                        f_one_nonimprove = int(20)):
-    epochs = range(range(epoch_interval, (max_epochs+1), epoch_interval))
+                        test_cht_binary,
+                        starting_model_name: str | None = None,
+                        local_name: str = "stardist_vers_fluo_finetune",
+                        max_epochs: int = 800,
+                        epoch_interval: int = 10,
+                        f_one_nonimprove: int = 50,
+                        tolerance: float = 0.01,
+                        augmenter=None,
+                        use_gpu: bool = True):
+    '''
+    args:
+      starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)
+      local_name (str): model name in chosen model_dir
+      model_dir (str): chosen directory to save stardist model
+      output_dir (str): output directory to save model's instance seg analysis 
+      tr_roots (list of strs): list of names of images 
+      tr_data (list of np.darrays): imgs (greyscale) 
+      tr_labels (list of np.darrays): integer-labelled cell segmentation  
+      test_roots  (list of strs): list of names of images 
+      test_data  (list of np.darrays): imgs (greyscale) 
+      test_labels (list of np.darrays): integer-labelled cell segmentation 
+      test_cht_binary (list of np.darrays): binary {0,1} CHT segmentation
+      max_epochs (int): highest number of allowed epochs
+      epoch_interval (int): # of epochs between instance segmentation testing
+      f_one_nonimprove (int): # of epochs before stopping due to no improvement in F1 score
+      tolerance (float): difference between previous F1 score to be considered improvement 
+      augmenter: stardist augmenter function or None
+      use_gpu (bol): var if gpu with gpu_tools available for training/inference
+    returns:
+      model: returns stardist model so do not have to reload for validation images
+      comb_df (pd array): instance segmentation dataframe
+    '''                      
+    ## actual intervals of our epochs                      
+    epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
     model_dir = Path(model_dir).expanduser().resolve()
+    output_dir = Path(output_dir).expanduser().resolve()
     max_f1 = float(0)
-    
+    ## number of intervals for stopping
+    temperance = ceil(f_one_nonimprove / epoch_interval)
+    non_improve = int(0) ## counter for non improvement at epoch intervals
+    ## collecting all interval instance seg 
+    inst_dfs = []
+    ## need date 
+    mdy = strftime("%m%d%Y", gmtime()) 
     
     ## iterate through each needed epoch
     for ep in epochs:
         if ep == epoch_interval:
-            model = StarDist2D.from_pretrained(starting_model_name,
-                                              name = local_name,
-                                              basedir= model_dir)
+            if starting_model_name is None:
+                ## find appropiate # of rays
+                n_rays = [2**i for i in range(2,7)]
+                scores = []
+                ran_rays = []
+                for r in tqdm(n_rays):
+                    recon_tr_labels = [relabel_image_stardist(lbl, n_rays=r) for lbl in tr_labels]
+                    mean_iou = matching_dataset(tr_labels, recon_tr_labels, thresh=0, show_progress=False).mean_true_score
+                    scores.append(mean_iou)
+                    ran_rays.append(r)
+                    if mean_iou >= 0.9:
+                        break
+                print(f"Chosen # of rays is {ran_rays[-1]} which has an mIOU = {scores[-1]}")
+                
+                  ## Predict on subsampled grid for efficiency and larger field of view
+                grid = (2,2)
+                n_channel = 1 ## all are images are grey-scale like stardist
+                conf = Config2D (
+                    n_rays       = ran_rays[-1],
+                    grid         = grid,
+                    use_gpu      = use_gpu,
+                    n_channel_in = n_channel,
+                )
+                model = StarDist2D(conf, name=local_name, basedir=str(model_dir))
+                median_size = calculate_extents(list(tr_labels), np.median)
+                fov = np.array(model._axes_tile_overlap('YX'))
+                print(f"median object size:      {median_size}")
+                print(f"network field of view :  {fov}")
+                if any(median_size > fov):
+                    print("WARNING: median object size larger than field of view of the neural network.")
+            else:  ## getting base weights and configuration of chosen starting model
+                base_model = StarDist2D.from_pretrained("2D_versatile_fluo")
+                conf = base_model.config
+                model = StarDist2D(conf, name=local_name, basedir=str(model_dir))
+                model.keras_model.set_weights(base_model.keras_model.get_weights())
+
         else:
-            model = StarDist2D(None, name=model_name, basedir=model_dir) ## reload model
+            model = StarDist2D(None, name=model_name, basedir=str(model_dir)) ## reload model
             
         model.train(tr_data,
-                tr_labels,
-                validation_data=(test_data,test_labels),
-                augmenter=augmenter,
-                epochs=epoch_interval)
-                
-        model.optimize_thresholds(test_data,test_labels)
-        test_preds = [model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
-              for arr in tqdm(test_data)]
+                    tr_labels,
+                    validation_data=(test_data,test_labels),
+                    augmenter=augmenter,
+                    epochs=epoch_interval)
+        
+        
+        
+        ## due to massive compute strain        
+        indices = random.sample(range(len(tr_data)), 50)
+        sub_tr_data   = [tr_data[i] for i in indices]
+        sub_tr_labels = [tr_labels[i] for i in indices]
+        model.optimize_thresholds(sub_tr_data, sub_tr_labels)
+        
+        test_preds = [
+          model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
+          for arr in tqdm(test_data)
+        ]
         
         ## comparing instance segmentation  
         inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = test_preds, 
                                                        img = test_data, 
                                                        mask = test_labels, 
                                                        image_path = test_roots, 
-                                                       cht_binary = cht_binary, 
+                                                       cht_binary = test_cht_binary, 
                                                        thresholds = [0.50], 
                                                        epoch = ep, 
                                                        train_test = "test",
@@ -74,32 +151,53 @@ def stardist_epoch_loop(starting_model_name = "2D_versatile_fluo",
                                                        ninety_five_perc_area = 14, 
                                                        save_prob_maps = False,
                                                        save_fps_dir = None)
-          tot_tp = inst_df["tp"].sum()
-          tot_fp = inst_df["fp"].sum()
-          tot_fn = inst_df["fn"].sum()
-          tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
-          tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
-          tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
-          
-          if tot_f1 < max_f1:
-              non_improve += 1
-              if non_improve == temperance:
-                  break
-          else:
-              non_improve = 0
-              max_f1 = tot_f1
-              
-          
+        inst_dfs.append(inst_df) ## add in stats from instance seg 
+        tot_tp = inst_df["tp"].sum()
+        tot_fp = inst_df["fp"].sum()
+        tot_fn = inst_df["fn"].sum()
+        tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
+        tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
+        tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
+        print(f"Epoch {ep}: Test Images - AP = {tot_prec:.3f}, Recall = {tot_recall:.3f}, F1 = {tot_f1:.3f}")
+        if tot_f1 <= (max_f1+tolerance):
+            non_improve += 1
+            latest_weights = model.logdir / "weights_now.h5"
+            best_weights = model.logdir / "weights_best_f1.h5"
+            if latest_weights.exists():
+                copy2(latest_weights, best_weights)
+                print(f"Saved new best F1 checkpoint: {best_weights}")
+            if non_improve >= temperance:
+                comb_df = pd.concat(inst_dfs, axis = 0)
+                print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
+                output_path = output_dir / f"{local_name}_start_{starting_model_name}_epoch{ep}_{mdy}_ap_metrics.csv"
+                comb_df.to_csv(output_path)
+                return model, comb_df
+        else:
+            non_improve = 0
+            max_f1 = tot_f1
+    ## if runs to max epoch        
+    comb_df = pd.concat(inst_dfs, axis = 0)
+    output_path = output_dir / f"{local_name}_start_{starting_model_name}_epoch{ep}_{mdy}_ap_metrics.csv"
+    comb_df.to_csv(output_path)
+    return model, comb_df
+  
+## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
   ## this TRUE for a quick_demo
 quick_demo = False
   ## this is TRUE if want to first train on pretrained database of fluro images
 pretrained = True
-        
+  
+  ## declaring names
+model_name = "stardist_vers_fluo_finetune"  
+starting_stardist_model = "2D_versatile_fluo"
+
   ## where output csv is saved
-output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist')
-if not os.path.exists(output_path):
-    os.makedirs(output_path)
-    
+output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist')
+if not os.path.exists(output_dir):
+    os.makedirs(output_dir)
+  ## where models with save
+model_dir = "/workspace/ai_imaging_models/models/stardist"
+
   ## keyence directory
 keyence_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
   ## chem screen directory 
@@ -108,6 +206,8 @@ chemscreen_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Im
 ## images are (128,128) so now training on larger ROI (256, 256) images
 scale_factor = int(2)
 patch_height = int(124)
+
+##  -----------------------END OF VARIABLE DECLARATION -------------------------
 
 #   ## creating directories for each group
 # training_groups = found_utils.create_crop_image_folders(smaller_dir = keyence_dir,
@@ -123,7 +223,6 @@ training_groups = ["/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_pr
 "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_chem_screen_temp_root"
 ]
 
-
 if len(training_groups) == 2:
     small_dir, large_dir = training_groups
 elif len(training_groups) == 3:
@@ -136,17 +235,13 @@ train_dir = os.path.join(combined_dir, "patches", "train")
 test_dir = os.path.join(combined_dir, "patches", "test")
 val_dir = os.path.join(combined_dir, "patches", "validation")
 tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = scale_factor, as_gray = True)
-test_roots, test_data, test_labels, tcest_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = scale_factor, as_gray = True)
+test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = scale_factor, as_gray = True)
 val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = scale_factor, as_gray = True)
 
   ## ensure that we have the right data type and relabelled for seg_npy instance seg
 tr_labels = found_utils.relabel_seg(tr_labels)
 test_labels = found_utils.relabel_seg(test_labels)
 val_labels = found_utils.relabel_seg(val_labels)
-
-
-print(df)
-df.to_csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist/test_compare_seg.csv")
 
 axis_norm = (0,1)   ## normalize channels independently
 
@@ -162,44 +257,6 @@ if use_gpu:
     from csbdeep.utils.tf import limit_gpu_memory
     # adjust as necessary: limit GPU memory to be used by TensorFlow to leave some to OpenCL-based computations
     limit_gpu_memory(0.8, total_memory = 24000)
-
-if pretrained:
-    model = StarDist2D.from_pretrained('2D_versatile_fluo')
-else:
-      ## find appropiate # of rays
-    n_rays = [2**i for i in range(2,7)]
-    scores = []
-    ran_rays = []
-    for r in tqdm(n_rays):
-        recon_tr_labels = [relabel_image_stardist(lbl, n_rays=r) for lbl in tr_labels]
-        mean_iou = matching_dataset(tr_labels, recon_tr_labels, thresh=0, show_progress=False).mean_true_score
-        scores.append(mean_iou)
-        ran_rays.append(r)
-        if mean_iou >= 0.9:
-            break
-
-    print(f"Chosen # of rays is {ran_rays[-1]} which has an mIOU = {scores[-1]}")
-
-      ## Predict on subsampled grid for increased efficiency and larger field of view
-    grid = (2,2)
-    # Training on 1-channel like example
-    n_channel = 1
-    conf = Config2D (
-        n_rays       = ran_rays[-1],
-        grid         = grid,
-        use_gpu      = use_gpu,
-        n_channel_in = n_channel,
-    )
-    print(conf)
-    vars(conf)
-    model = StarDist2D(conf, name='stardist', basedir='models')
-
-median_size = calculate_extents(list(tr_labels), np.median)
-fov = np.array(model._axes_tile_overlap('YX'))
-print(f"median object size:      {median_size}")
-print(f"network field of view :  {fov}")
-if any(median_size > fov):
-    print("WARNING: median object size larger than field of view of the neural network.")
 
 def random_fliprot(img, mask):
     assert img.ndim >= mask.ndim
@@ -242,6 +299,21 @@ if quick_demo:
     model = StarDist2D.from_pretrained('2D_demo')
 else:
     print("Training own model")
-    model.train(tr_data, tr_labels, validation_data=(test_data,test_labels), augmenter=augmenter)
+    model, comb_df = stardist_epoch_loop(starting_model_name = starting_stardist_model,
+                                        local_name = model_name,
+                                        model_dir = model_dir,
+                                        output_dir = output_dir,
+                                        tr_roots = tr_roots, 
+                                        tr_data = tr_data,
+                                        tr_labels = tr_labels,
+                                        test_roots = test_roots,
+                                        test_data = test_data,
+                                        test_labels = test_labels,
+                                        test_cht_binary =  test_mask_data,
+                                        max_epochs = 800,
+                                        epoch_interval = int(10),
+                                        f_one_nonimprove = int(50),
+                                        tolerance = float(0.01), 
+                                        augmenter = augmenter)
 None;
 
