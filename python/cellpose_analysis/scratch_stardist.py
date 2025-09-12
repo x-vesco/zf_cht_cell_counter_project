@@ -10,6 +10,7 @@ from tqdm import tqdm
 from csbdeep.utils import Path, normalize
 from math import ceil
 from time import gmtime, strftime
+from random import sample
 
 from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist, calculate_extents, gputools_available
 from stardist.matching import matching, matching_dataset
@@ -32,6 +33,10 @@ def stardist_epoch_loop(model_dir: str,
                         test_data,
                         test_labels,
                         test_cht_binary,
+                        val_roots,
+                        val_data,
+                        val_labels,
+                        val_cht_binary,
                         starting_model_name: str | None = None,
                         local_name: str = "stardist_vers_fluo_finetune",
                         max_epochs: int = 800,
@@ -62,20 +67,22 @@ def stardist_epoch_loop(model_dir: str,
     returns:
       model: returns stardist model so do not have to reload for validation images
       comb_df (pd array): instance segmentation dataframe
-    '''                      
+    '''    
+    ## need date 
+    mdy = strftime("%m%d%Y", gmtime()) 
     ## actual intervals of our epochs                      
     epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
     model_dir = Path(model_dir).expanduser().resolve()
     output_dir = Path(output_dir).expanduser().resolve()
+    test_path = output_dir / f"test_{local_name}_start_{starting_model_name}_{mdy}_ap_metrics.csv"
+    val_path = output_dir / f"val_{local_name}_start_{starting_model_name}_{mdy}_ap_metrics.csv"
     max_f1 = float(0)
     ## number of intervals for stopping
     temperance = ceil(f_one_nonimprove / epoch_interval)
     non_improve = int(0) ## counter for non improvement at epoch intervals
     ## collecting all interval instance seg 
     inst_dfs = []
-    ## need date 
-    mdy = strftime("%m%d%Y", gmtime()) 
-    
+
     ## iterate through each needed epoch
     for ep in epochs:
         if ep == epoch_interval:
@@ -127,7 +134,7 @@ def stardist_epoch_loop(model_dir: str,
         
         
         ## due to massive compute strain        
-        indices = random.sample(range(len(tr_data)), 50)
+        indices = sample(range(len(tr_data)), 50)
         sub_tr_data   = [tr_data[i] for i in indices]
         sub_tr_labels = [tr_labels[i] for i in indices]
         model.optimize_thresholds(sub_tr_data, sub_tr_labels)
@@ -137,20 +144,20 @@ def stardist_epoch_loop(model_dir: str,
           for arr in tqdm(test_data)
         ]
         
-        ## comparing instance segmentation  
+        ## comparing instance segmentation at I.O.U >= 0.5
         inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = test_preds, 
-                                                       img = test_data, 
-                                                       mask = test_labels, 
-                                                       image_path = test_roots, 
-                                                       cht_binary = test_cht_binary, 
-                                                       thresholds = [0.50], 
-                                                       epoch = ep, 
-                                                       train_test = "test",
-                                                       cellprob_thresholds = None,
-                                                       med_cell_area = 9, 
-                                                       ninety_five_perc_area = 14, 
-                                                       save_prob_maps = False,
-                                                       save_fps_dir = None)
+                                                           img = test_data, 
+                                                           mask = test_labels, 
+                                                           image_path = test_roots, 
+                                                           cht_binary = test_cht_binary, 
+                                                           thresholds = [0.50], 
+                                                           epoch = ep, 
+                                                           train_test = "test",
+                                                           cellprob_thresholds = None,
+                                                           med_cell_area = 9, 
+                                                           ninety_five_perc_area = 14, 
+                                                           save_prob_maps = False,
+                                                           save_fps_dir = None)
         inst_dfs.append(inst_df) ## add in stats from instance seg 
         tot_tp = inst_df["tp"].sum()
         tot_fp = inst_df["fp"].sum()
@@ -167,18 +174,54 @@ def stardist_epoch_loop(model_dir: str,
                 copy2(latest_weights, best_weights)
                 print(f"Saved new best F1 checkpoint: {best_weights}")
             if non_improve >= temperance:
-                comb_df = pd.concat(inst_dfs, axis = 0)
+                test_df = pd.concat(inst_dfs, axis = 0)
                 print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
-                output_path = output_dir / f"{local_name}_start_{starting_model_name}_epoch{ep}_{mdy}_ap_metrics.csv"
-                comb_df.to_csv(output_path)
+              
+                val_preds = [
+                    model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
+                    for arr in tqdm(val_data)
+                ]
+                val_df, _, _ =  utils.compare_instance_seg(y_pred =  val_preds, 
+                                                           img = val_data, 
+                                                           mask = val_labels, 
+                                                           image_path = val_roots, 
+                                                           cht_binary = val_cht_binary, 
+                                                           thresholds = range(0.20, 0.95, 0.05), 
+                                                           epoch = ep, 
+                                                           train_test = "test",
+                                                           cellprob_thresholds = None,
+                                                           med_cell_area = 9, 
+                                                           ninety_five_perc_area = 14, 
+                                                           save_prob_maps = False,
+                                                           save_fps_dir = None)
+                val_df.to_csv(val_path)
+                test_df.to_csv(test_path)
                 return model, comb_df
         else:
             non_improve = 0
             max_f1 = tot_f1
     ## if runs to max epoch        
-    comb_df = pd.concat(inst_dfs, axis = 0)
-    output_path = output_dir / f"{local_name}_start_{starting_model_name}_epoch{ep}_{mdy}_ap_metrics.csv"
-    comb_df.to_csv(output_path)
+    test_df = pd.concat(inst_dfs, axis = 0)
+    print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
+    val_preds = [
+        model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
+        for arr in tqdm(val_data)
+    ]    
+    val_df, _, _ =  utils.compare_instance_seg(y_pred = val_preds, 
+                                               img = val_data, 
+                                               mask = val_labels, 
+                                               image_path = val_roots, 
+                                               cht_binary = val_cht_binary, 
+                                               thresholds = range(0.20, 0.95, 0.05), 
+                                               epoch = ep, 
+                                               train_test = "test",
+                                               cellprob_thresholds = None,
+                                               med_cell_area = 9, 
+                                               ninety_five_perc_area = 14, 
+                                               save_prob_maps = False,
+                                               save_fps_dir = None)
+    val_df.to_csv(val_path)
+    test_df.to_csv(test_path)
     return model, comb_df
   
 ## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
@@ -310,6 +353,10 @@ else:
                                         test_data = test_data,
                                         test_labels = test_labels,
                                         test_cht_binary =  test_mask_data,
+                                        val_roots = val_roots,
+                                        val_data = val_data,
+                                        val_labels = val_labels,
+                                        val_cht_binary = val_mask_data,
                                         max_epochs = 800,
                                         epoch_interval = int(10),
                                         f_one_nonimprove = int(50),
