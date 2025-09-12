@@ -7,6 +7,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 from glob import glob
 from tqdm import tqdm
+import pandas as pd
 from csbdeep.utils import Path, normalize
 from math import ceil
 from time import gmtime, strftime
@@ -131,8 +132,6 @@ def stardist_epoch_loop(model_dir: str,
                     augmenter=augmenter,
                     epochs=epoch_interval)
         
-        
-        
         ## due to massive compute strain        
         indices = sample(range(len(tr_data)), 50)
         sub_tr_data   = [tr_data[i] for i in indices]
@@ -186,7 +185,7 @@ def stardist_epoch_loop(model_dir: str,
                                                            mask = val_labels, 
                                                            image_path = val_roots, 
                                                            cht_binary = val_cht_binary, 
-                                                           thresholds = range(0.20, 0.95, 0.05), 
+                                                           thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
                                                            epoch = ep, 
                                                            train_test = "test",
                                                            cellprob_thresholds = None,
@@ -360,7 +359,7 @@ else:
                                         max_epochs = 800,
                                         epoch_interval = int(10),
                                         f_one_nonimprove = int(50),
-                                        tolerance = float(0.01), 
+                                        tolerance = float(0.001), 
                                         augmenter = augmenter)
 None;
 
