@@ -33,7 +33,7 @@ two_annotators_cor_plot <- function(csv_path, image_description, first_annot_nam
       geom_point() +
       geom_smooth(method = "lm", se = FALSE, color = "lightblue3") +
       annotate("text", x = Inf, y = -Inf, hjust = 1.1, vjust = -1,
-               label = paste0("R² = ", round(cor_bw, 3)),
+               label = paste0("R=", round(cor_bw, 3)),
                size = 5) +
       labs(title = "Correlation between Two Annotators",
            subtitle = image_description,
@@ -115,7 +115,7 @@ Visualized at random images Colors are as follows:
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/build"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
 
 import a04_utils as utils
 
@@ -152,7 +152,7 @@ Visualized at random images Colors are as follows:
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/tail/build"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
 
 import a04_utils as utils
 
@@ -167,4 +167,10 @@ utils.compute_annot_agreement_hungarian(roi_dir = roi_dir,
                                   min_pos_dis = 5)
 ```
 
+
+UPDATED ON 09/15/2025 with 77 chemical screening mCherry-images from Konur's screen
+
+```{r}
+
+```
 
