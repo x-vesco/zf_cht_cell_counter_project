@@ -32,6 +32,11 @@ import skimage.io as io
 import torch.nn.functional as F
 from skimage.segmentation import relabel_sequential
 from time import gmtime, strftime
+import sys
+import pandas as pd
+from shutil import copy2
+from math import ceil
+from typing import Iterable
 
 import foundational_model_utils as found_utils ## from same directory
 
@@ -41,7 +46,6 @@ src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter import a04_utils as utils
 
-## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
 ## BELOW IS TO CHECK IF DTYPE IS CORRECT IMGS:unit8, MASK: int32
 # ex_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/example_imgs_sam"
 # ex_dir = Path(ex_dir).expanduser().resolve()
@@ -147,6 +151,7 @@ def create_micro_sam_dir(
                     sp_png.save(new_seg_path)
                     cht_png = Image.fromarray(cht_mask)
                     cht_png.save(new_cht_path)
+    return dest_dir                    
 ## -----------------------from micro-sam notebook ------------------------------
 def run_automatic_instance_segmentation(
     image: np.ndarray,
@@ -194,53 +199,57 @@ def run_automatic_instance_segmentation(
 ## -----------------------instance segmentation function------------------------
 def inst_seg_dir_wise(dir_path: Union[str, Path],
                       epoch: int = 0, 
+                      checkpoint_path: str = "latest.pth",
+                      model_type: str = "vit_b_lm",
+                      device: str = "cuda",
                       thresholds: Optional[Iterable[float]] = None):  
       
     dir_path = Path(dir_path).expanduser().resolve()
-    assert dir_path.exists(), f"Directory: {dir_path} does not exist "
+    assert dir_path.exists(), f"Directory: {dir_path} does not exist"
+    img_dir = dir_path / "image"
+    seg_dir = dir_path / "seg_mask"
+    cht_dir = dir_path / "cht_mask"
+
     if thresholds is None:
         thresholds = [0.5] # default
     else:
         thresholds = [float(t) for t in thresholds]
 
     imgs, seg_masks, cht_masks, img_paths, preds = [], [], [], [], []
-    best_chpt = str(model_dir / checkpoint_name / "best.pt")
-    assert best_ckpt.exists(), f"Cannot find finetuned checkpoint: {best_ckpt}"
+    assert checkpoint_path.exists(), f"Cannot find finetuned checkpoint: {checkpoint_path}"
 
     dir_path = Path(dir_path).expanduser().resolve()
-    img_dir = dir_path / "image"
-    seg_dir = dir_path / "seg_mask"
-    cht_dir = dir_path / "cht_mask"
-    stems = [str(p.stem for p in img_dir.rglob("*.png")]
+    stems = sorted({p.stem for p in img_dir.rglob("*.png") if not p.stem.endswith(("_mask", "_seg"))})
     for stem in stems:
         img_path = img_dir / f"{stem}.png"
         seg_path = seg_dir / f"{stem}_mask.png"
         cht_path = cht_dir / f"{stem}_seg.npy"
-        if img_path.exists() and seg_path.exists() and cht_path.exists():
-            img = io.imread(img_path)
-            seg = io.imread(seg_path).astype(np.int32, copy=False) # label image
-            cht = (io.imread(cht_path) > 0).astype(np.uint8) # binary 0/1
-            H, W = img.shape[:2]
-            assert seg.shape[:2] == (H, W) and cht.shape[:2] == (H, W), \
-            f"{stem}: dims mismatch img{img.shape} seg{seg.shape} cht{cht.shape}"
-            pred = run_automatic_instance_segmentation(
-                image=img,
-                checkpoint_path=str(best_chpt),
-                model_type=model_type,
-                device=device,
-            )
-            preds.append(pred.astype(np.int32, copy=False))
-            imgs.append(img) 
-            seg_masks.append(seg) 
-            cht_masks.append(cht) 
-            img_paths.append(str(img_path))
+        if not (img_path.exists() and seg_path.exists() and cht_path.exists()):
+            continue 
+          
+        img = io.imread(img_path)
+        seg = io.imread(seg_path).astype(np.int32, copy=False) # label image
+        cht = (io.imread(cht_path) > 0).astype(np.uint8) # binary 0/1
+        H, W = img.shape[:2]
+        assert seg.shape[:2] == (H, W) and cht.shape[:2] == (H, W), \
+        f"{stem}: dims mismatch img{img.shape} seg{seg.shape} cht{cht.shape}"
+        pred = run_automatic_instance_segmentation(
+            image=img,
+            checkpoint_path=str(checkpoint_path),
+            model_type=model_type,
+            device=device,
+        )
+        preds.append(pred.astype(np.int32, copy=False))
+        imgs.append(img) 
+        seg_masks.append(seg) 
+        cht_masks.append(cht) 
+        img_paths.append(str(img_path))
             
-    n = len(imgs)
-    assert n > 0, f"No samples found in {dir_path}"
-    assert n == len(seg_masks) == len(cht_masks) == len(preds) == len(img_paths), \
+    assert len(imgs) > 0, f"No samples found in {dir_path}"
+    assert len(imgs) == len(seg_masks) == len(cht_masks) == len(preds) == len(img_paths), \
         f"len mismatch: imgs {len(imgs)} segs {len(seg_masks)} chts {len(cht_masks)} preds {len(preds)} paths {len(img_paths)}"
     ## comparing instance segmentation at I.O.U >= 0.5
-    inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = pred, 
+    inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = preds, 
                                                        img = imgs, 
                                                        mask = seg_masks, 
                                                        image_path = img_paths, 
@@ -252,7 +261,8 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
                                                        med_cell_area = 9, 
                                                        ninety_five_perc_area = 14, 
                                                        save_prob_maps = False,
-                                                       save_fps_dir = None)
+                                                       save_fps_dir = None
+                                                       )
     return inst_df
 ## -----------------------------------------------------------------------------
 ##---------------------------micro-sam epoch loop ------------------------------
@@ -262,25 +272,29 @@ def microsam_epoch_loop(model_dir: str,
                         test_loader,
                         test_dir: Optional[str] = None,
                         val_dir: Optional[str] = None,
-                        checkpoint_name: str = "",
-                        model_type: str = "stardist_vers_fluo_finetune",
+                        checkpoint_name: str = "ckpt",
+                        model_type: str = "vit_b_lm",
                         n_objects_per_batch: int = 5,
-                        max_epochs: int = 800,
+                        max_epochs: int = 500,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
-                        tolerance: float = 0.01):
+                        tolerance: float = 0.01
+                        ):
     '''
     args:
-      starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)
-      local_name (str): model name in chosen model_dir
-      model_dir (str): chosen directory to save stardist model
-      output_dir (str): output directory to save model's instance seg analysis 
-      max_epochs (int): highest number of allowed epochs
-      epoch_interval (int): # of epochs between instance segmentation testing
-      f_one_nonimprove (int): # of epochs before stopping due to no improvement in F1 score
-      tolerance (float): difference between previous F1 score to be considered improvement 
-      augmenter: stardist augmenter function or None
-      use_gpu (bol): var if gpu with gpu_tools available for training/inference
+      model_dir: directory for checkpoints
+      output_dir: directory for saving CSV metric outputs
+      train_loader: training dataset loader
+      test_loader: test dataset loader
+      test_dir: folder containing test images to evaluate on after each interval
+      val_dir: folder containing validation images for final evaluation (optional)
+      checkpoint_name: name for checkpoint subfolder
+      model_type: SAM backbone variant
+      n_objects_per_batch: number of masks sampled per training batch
+      max_epochs: total epochs before forced stop
+      epoch_interval: number of epochs between metric checks
+      f_one_nonimprove: patience for early stopping (in epochs)
+      tolerance: minimal F1 improvement needed to reset patience
     returns:
       model: returns stardist model so do not have to reload for validation images
       comb_df (pd array): instance segmentation dataframe
@@ -291,8 +305,8 @@ def microsam_epoch_loop(model_dir: str,
     epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
     model_dir = Path(model_dir).expanduser().resolve()
     output_dir = Path(output_dir).expanduser().resolve()
-    test_path = output_dir / f"test_{local_name}_start_{starting_model_name}_{mdy}_ap_metrics.csv"
-    val_path = output_dir / f"val_{local_name}_start_{starting_model_name}_{mdy}_ap_metrics.csv"
+    test_path = output_dir / f"test_start_{model_type}_{mdy}_ap_metrics.csv"
+    val_path = output_dir / f"val_start_{model_type}_{mdy}_ap_metrics.csv"
     max_f1 = float(0)
     ## number of intervals for stopping
     temperance = ceil(f_one_nonimprove / epoch_interval)
@@ -308,23 +322,25 @@ def microsam_epoch_loop(model_dir: str,
             chpt_pth = None
         else:
             chpt_pth = str(model_dir / checkpoint_name / "latest.pt")
-  
+
         ## run training
         sam_training.train_sam(
             name=checkpoint_name,
             save_root=model_dir,
             model_type=model_type,
             train_loader=train_loader,
-            test_loader=test_loader,
+            val_loader=test_loader,
             n_epochs=epoch_interval,
             checkpoint_path = chpt_pth,
             n_objects_per_batch=n_objects_per_batch,
             with_segmentation_decoder=train_instance_segmentation,
             device=device
         )
-
         inst_df = inst_seg_dir_wise(dir_path = test_dir, 
                                     epoch = ep, 
+                                    checkpoint_path = str(model_dir / "models"/ "checkpoints" / checkpoint_name / "latest.pt"), 
+                                    model_type = model_type,
+                                    device = device,
                                     thresholds = [0.25, 0.50, 0.75])  
 
         inst_dfs.append(inst_df) ## add in stats from instance seg 
@@ -335,35 +351,45 @@ def microsam_epoch_loop(model_dir: str,
         tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
         tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
         print(f"Epoch {ep}: Test Images - AP = {tot_prec:.3f}, Recall = {tot_recall:.3f}, F1 = {tot_f1:.3f}")
-        if tot_f1 <= (max_f1+tolerance):
+        if tot_f1 > (max_f1+tolerance):
+            non_improve = 0
+            max_f1 = tot_f1 
+            latest_weights = model_dir / "models"/ "checkpoints" / checkpoint_name / "latest.pt"
+            best_weights = model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"
+            if latest_weights.exists():
+                copy2(latest_weights, best_weights)
+        else:  
             non_improve += 1
-            latest_weights = model.logdir / "weights_now.h5"
-            best_weights = model.logdir / "weights_best_f1.h5"
             if latest_weights.exists():
                 copy2(latest_weights, best_weights)
                 print(f"Saved new best F1 checkpoint: {best_weights}")
             if non_improve >= temperance:
-                test_df = pd.concat(inst_dfs, axis = 0)
-                print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
-                val_df = inst_seg_dir_wise(dir_path = test_dir, 
-                                           epoch = ep, 
-                                           thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
-                val_df.to_csv(val_path)
-                test_df.to_csv(test_path)
-        else:
-            non_improve = 0
-            max_f1 = tot_f1               
-    ## if runs to max epoch        
-    test_df = pd.concat(inst_dfs, axis = 0)
+                if val_dir is not None:
+                    print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
+                    test_df = pd.concat(inst_dfs, axis = 0)
+                    test_df.to_csv(test_path)
+                    val_df =inst_seg_dir_wise(dir_path = val_dir, 
+                                              epoch = ep, 
+                                              checkpoint_path = str(model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"), 
+                                              model_type = model_type,
+                                              device = device,
+                                              thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
+                    val_df.to_csv(val_path)
+                return ## stop training    
+              
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
-    val_df = inst_seg_dir_wise(dir_path = test_dir, 
-                               epoch = ep, 
-                               thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
-    val_df.to_csv(val_path)
-    test_df.to_csv(test_path)
+    test_df = pd.concat(inst_dfs, axis=0) ## if runs to max epoch
+    test_df.to_csv(test_path, index=False)
+    if val_dir is not None:
+        val_df =inst_seg_dir_wise(dir_path = val_dir, 
+                                  epoch = ep, 
+                                  checkpoint_path = str(model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"), 
+                                  model_type = model_type,
+                                  device = device,
+                                  thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
+        val_df.to_csv(val_path)
 
 ## ----------------------------------------------------------------------------
-
   ## keyence directory
 keyence_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
   ## chem screen directory
@@ -388,24 +414,31 @@ elif len(training_groups) == 3:
     combined_dir, small_dir, large_dir = training_groups
 else:
     raise ValueError(f"length of output ({len(training_groups)}) of create_crop_image_folders must be 2 or 3")
+
+## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
 ### ------------------------ directory variables ------------------------------- 
 ## where output csv is saved
 output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam')
 if not os.path.exists(output_dir):
     os.makedirs(output_dir)
 ## where models with save
-model_dir = "/workspace/ai_imaging_models/models/stardist"
+model_dir = "/workspace/ai_imaging_models/models/micro_sam"
+if not os.path.exists(model_dir):
+    os.makedirs(model_dir)
 
 dest_dir_name = "micro_sam_comb_training"
+## what are the splits for the data 
 partition = ["train", "test", "validation"]
-# create_micro_sam_dir(original_dir = os.path.join(combined_dir, "patches"),
-#                     dest_dir_name = dest_dir_name,
-#                     partition = partition,
-#                     scale_factor =  int(4),
-#                     as_gray = True)
+# dest_dir = create_micro_sam_dir(original_dir = os.path.join(combined_dir, "patches"),
+#                                                dest_dir_name = dest_dir_name,
+#                                                partition = partition,
+#                                                scale_factor =  int(4),
+#                                                as_gray = True)
+dest_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/micro_sam_comb_training").expanduser().resolve()
+
 ### ------------------------ loader variables ---------------------------------- 
 raw_key, label_key = "*.png", "*_seg.png"
-batch_size = 1  # the training batch size
+batch_size = 2  # the training batch size
 patch_shape = (512, 512)  # the size of patches for training
 train_instance_segmentation = True
 print_imgs = False
@@ -425,7 +458,6 @@ model_type = "vit_b_lm"
 mdy = strftime("%m%d%Y", gmtime()) 
 checkpoint_name = f"micro_sam_{model_type}_{mdy}"
 ### ---------------------------------------------------------------------------- 
-
 
 train_loader = sam_training.default_sam_loader(
     raw_paths= train_raw,
@@ -460,21 +492,35 @@ test_loader = sam_training.default_sam_loader(
 if print_imgs:
     check_loader(train_loader, 4, plt=True)
     # Save the current matplotlib figure
-    plt.savefig(os.path.join(optpth, "train_loader.png"), dpi=300, bbox_inches='tight')
+    plt.savefig(os.path.join(output_dir, "train_loader.png"), dpi=300, bbox_inches='tight')
     plt.close()
     check_loader(test_loader, 4, plt=True)
-    plt.savefig(os.path.join(optpth, "test_loader.png"), dpi=300, bbox_inches='tight')
+    plt.savefig(os.path.join(output_dir, "test_loader.png"), dpi=300, bbox_inches='tight')
     plt.close()
 
-# run training
-sam_training.train_sam(
-    name=checkpoint_name,
-    save_root=model_dir,
-    model_type=model_type,
-    train_loader=train_loader,
-    val_loader=test_loader,
-    n_epochs=n_epochs,
-    n_objects_per_batch=n_objects_per_batch,
-    with_segmentation_decoder=train_instance_segmentation,
-    device=device,
-)
+microsam_epoch_loop(model_dir = model_dir,
+                    output_dir = output_dir,
+                    train_loader = train_loader,
+                    test_loader = test_loader,
+                    test_dir = str(dest_dir / "test"),
+                    val_dir = str(dest_dir / "validation"),
+                    checkpoint_name = checkpoint_name,
+                    model_type =  model_type,
+                    n_objects_per_batch = n_objects_per_batch,
+                    max_epochs = int(500),
+                    epoch_interval = int(10),
+                    f_one_nonimprove = int(50),
+                    tolerance = float(0.01))
+
+### run training old
+# sam_training.train_sam(
+#     name=checkpoint_name,
+#     save_root=model_dir,
+#     model_type=model_type,
+#     train_loader=train_loader,
+#     val_loader=test_loader,
+#     n_epochs=n_epochs,
+#     n_objects_per_batch=n_objects_per_batch,
+#     with_segmentation_decoder=train_instance_segmentation,
+#     device=device,
+# )

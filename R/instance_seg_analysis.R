@@ -383,6 +383,30 @@ cmb_wgt_ap_plot <- create_metrics_plot(df = cmb_wgt_metrics, metric_hash = metri
 cmb_wgt_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
 cmb_wgt_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
 
+
+test_sdst_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist/test_stardist_vers_fluo_finetune_start_2D_versatile_fluo_09172025_ap_metrics.csv")
+val_sdst_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist/val_stardist_vers_fluo_finetune_start_2D_versatile_fluo_09172025_ap_metrics.csv")
+test_sdst_ap_plot <- create_metrics_plot(df = test_sdst_metrics, metric_hash = metric_hash, subtitle = "Stardist-Trained Model Through Validation")
+# looking just simply at validation of val metrics
+sdst_val_plot <- val_sdst_metrics |>
+  group_by(threshold) |>
+  summarise(
+    sum_tp = sum(tp, na.rm = T),
+    sum_fp = sum(fp, na.rm = T),
+    sum_fn = sum(fn, na.rm = T),
+    .groups = "drop"
+  ) |>
+  mutate(
+    avg_prec = sum_tp / (sum_tp + sum_fp),
+    avg_recall = sum_tp / (sum_tp + sum_fn),
+    avg_f1 = 2*avg_prec*avg_recall/(avg_prec + avg_recall)) |>
+  pivot_longer(cols = c("avg_prec", "avg_recall", "avg_f1"),
+               names_to = "Metric",
+               values_to = "Value") |>
+  ggplot(aes(x = threshold, y = Value, col = Metric)) +
+  theme_cowplot() +
+  geom_line()
+
 full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/crop_and_rotated/crop_and_rotated__cellcounts_08_06_2025.csv")
 df_long <- full_img_stch_metrics |>
   group_by(threshold, inst_seg_type) |>
@@ -420,5 +444,4 @@ df_long <- full_img_stch_metrics |>
   )
 
 full_img_patches <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_training_imgs/output/stdgreyconv_original_08_05_2025_patches_weight_ap_metrics.csv")
-
 
