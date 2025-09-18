@@ -413,6 +413,70 @@ def match_cells_to_rois_hungarian(cell_seg,
             used_rois.append(notperf_roi_pairs[j])
     
     return used_cells, used_rois
+import random
+import numpy as np
+xs, ys = [], []
+for _ in range(0, 1000, 1):
+    x = random.uniform(0,1000)
+    y = random.uniform(0,1000)
+    xs.append(x)
+    ys.append(y)
+roi_pairs_np = np.column_stack([xs, ys])
+
+import math
+import numpy as np
+
+import numpy as np
+import math
+
+def rotate_points_like_skimage(pts_xy: np.ndarray, cx: float, cy: float, angle_deg: float) -> np.ndarray:
+    """Rotate (x,y) CCW by angle_deg around (cx,cy), like skimage.rotate(img, angle_deg, center=(cx,cy))."""
+    pts = np.asarray(pts_xy, dtype=np.float32)
+    th = math.radians(angle_deg)
+    c, s = math.cos(th), math.sin(th)
+    dx = pts[:, 0] - cx
+    dy = pts[:, 1] - cy
+    x_new = cx + c*dx - s*dy
+    y_new = cy + s*dx + c*dy
+    return np.column_stack([x_new, y_new])
+
+def map_rois_full_to_canvas_simple(
+    roi_xy_full: np.ndarray,   # (N,2) as [[x,y],...] in ORIGINAL full image coords
+    *,
+    flip_lr: bool,             # True if you did the 180° flip branch (img[:, ::-1])
+    rot_angle_deg: float,      # rot_angle you passed to skimage.rotate (CCW)
+    cx: float, cy: float,      # rotation center you used (x_mask, y_mask)
+    full_W: int,               # original image width (before transforms)
+    bb_minr: int, bb_minc: int,# crop top-left BEFORE padding
+    pad_minr: int, pad_minc: int,
+    patch_height: int,          # = patch_height
+    cht_final_dim: int          # = cht_final_dim
+    ) -> np.ndarray:
+    """
+    Returns (N,2) int array of [(y_canvas, x_canvas), ...] on the assembled prob-map canvas.
+    """
+    pts = np.asarray(roi_xy_full, dtype=np.float32)  # (x,y)
+
+    # flip or rotate
+    if flip_lr:
+        # horizontal flip
+        x = (full_W - 1) - pts[:, 0]
+        y = pts[:, 1]
+        pts_rot = np.column_stack([x, y])
+    else:
+        if abs(rot_angle_deg) > 1e-6: ## tolerance for small angles
+            pts_rot = rotate_points_like_skimage(pts, cx, cy, rot_angle_deg)
+        else:
+            pts_rot = pts
+
+    ## translate back to original padding
+    x_original = (pts_rot[:, 0] - bb_minc) + pad_minc
+    y_original = (pts_rot[:, 1] - bb_minr) + pad_minr
+
+    # 4) round + clip, and return as (y,x) for array indexing
+    y = np.clip(y_original, 0, patch_height - 1)
+    x = np.clip(x_original, 0, cht_final_dim - 1)
+    return np.column_stack([y, x])
 
 
 def compute_annot_agreement_hungarian(roi_dir, 
@@ -420,7 +484,8 @@ def compute_annot_agreement_hungarian(roi_dir,
                             simp_npy, 
                             name_of_annotator = "johndoe",
                             print_overlap_img = True, 
-                            min_pos_dis = 3):
+                            min_pos_dis = 3,
+                            cht_rot_df: Optional[pd.DataFrame] = None):
     '''
     arg:
     roi_dir (str): path to file directory with .roi for images of interest 
@@ -429,6 +494,7 @@ def compute_annot_agreement_hungarian(roi_dir,
     name_of_annotator: name of whoever did .roi annotations -- Konur is our gt atm
     print_overlap_img (bol): print images that overlay masks according to agreement
     min_pos_dis (flt): minimum distance between center-center and point to consider same cell
+    cht_rot_df(pd.DateFrame): pd.DF w/ rows ['center_x', 'center_y', 'angle']
     return:
     roi_dir/inter_human_agreement_results/NAME.csv -- csv with results
     '''
@@ -501,8 +567,32 @@ def compute_annot_agreement_hungarian(roi_dir,
                 roi_basename = os.path.basename(file_path)
                 root_name = roi_basename.replace(".roi","")
                 roi_data = roi_loaded[root_name]
-                roi_pairs_np = list(zip(roi_data['x'], roi_data['y']))
-            
+
+                roi_pairs_xy = np.column_stack([roi_data['x'], roi_data['y']]).astype(np.float32)
+
+                # optionally rotate rois to match skimage-rotated images
+                if cht_rot_df is not None:
+                    row = cht_rot_df.loc[cht_rot_df["root_name"] == root_name]
+                    if not row.empty:
+                        cx = float(row["center_x"].iloc[0])
+                        cy = float(row["center_y"].iloc[0])
+                        angle_deg = float(row["angle"].iloc[0])
+                        roi_pairs_xy = rotate_points_xy(roi_pairs_xy, cx, cy, angle_deg, y_down_image=False)
+
+                # convert to (y,x) but make sure it is clipped
+                H, W = cell_seg.shape[:2]
+                np_roi_pairs = []
+                for x_f, y_f in roi_pairs_xy:
+                    y_i = int(round(y_f))
+                    x_i = int(round(x_f))
+                    if y_i < 0: y_i = 0
+                    elif y_i >= H: y_i = H - 1
+                    if x_i < 0: x_i = 0
+                    elif x_i >= W: x_i = W - 1
+                    np_roi_pairs.append((y_i, x_i))
+                # keeping the original for counting second annotator size
+                roi_pairs_np = list(map(tuple, roi_pairs_xy.tolist()))
+
                 ## find overlap
                 np_roi_pairs = [(y, x) for x, y in zip(roi_data['x'], roi_data['y'])]
                 seen_labels = set()
@@ -529,7 +619,7 @@ def compute_annot_agreement_hungarian(roi_dir,
                 used_cells, used_rois = match_cells_to_rois_hungarian(
                     cell_seg, notperf_cell_indices, notperf_roi_pairs, min_pos_dis
                 )
-                
+        
 
                 ## our actual not matches
                 nomatch_cell_indices = [cell for cell in notperf_cell_indices if cell not in used_cells]
@@ -1474,3 +1564,4 @@ def get_model_path(model_pth, model_root, hf_id, hf_repo):
     else:
         ph = hf_hub_download(repo_id = f"{hf_id}/{hf_repo}", filename = str(model_pth))
     return ph  
+

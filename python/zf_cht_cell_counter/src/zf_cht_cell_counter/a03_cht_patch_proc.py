@@ -311,11 +311,15 @@ def dir_image_proc_cht(root_dir,
                 "maxr": maxr,
                 "maxc": maxc,
                 "width": width,
+                "full_width": int(img_np.shape[1]),
                 "height": height,
                 "img_np_rot": img_np_rot,
                 "mask_image_rot": mask_image_rot, 
-                "cell_seg_rot": cell_seg_rot
-            }
+                "cell_seg_rot": cell_seg_rot,
+                "x_mask": x_mask,
+                "y_mask": y_mask,
+                "rot_angle": rot_angle
+                 }
   
   if cht_final_dim is None:  
       cht_final_dim = max(info["width"] for info in cht_info.values())
@@ -337,6 +341,7 @@ def dir_image_proc_cht(root_dir,
           patch_height = max_sqr
       stride_pairs = find_img_strides(img_width = cht_final_dim, patch_height = patch_height, min_prop_overlap = 0.25)
 
+  roi_meta_rows = [] ## needed to get roi data
   for root_name in root_names:
       if root_name not in cht_info:
             continue
@@ -391,7 +396,30 @@ def dir_image_proc_cht(root_dir,
       bb_maxr = min(height_img, bb_maxr)
       bb_minc = max(0, bb_minc)
       bb_maxc = min(width_img, bb_maxc)
-      
+
+      # see if we flipped it
+      flip_lr = (
+        rotation_marigin is not None
+        and (180 - rotation_marigin) < root_name_spec["full_width"] < (180 + rotation_marigin)
+      )
+      # we consider "used angle" only if not flipped; if you flipped, you didn’t rotate
+      rot_angle_true = 0.0 if flip_lr else float(root_name_spec["rot_angle"])
+
+    roi_meta_rows.append = ({
+    "root_name": root_name,
+    "flip_lr": bool(flip_lr),
+    "rot_angle_deg": rot_angle_true,
+    "cx": float(root_name_spec["x_mask"]),  
+    "cy": float(root_name_spec["y_mask"]),
+    "full_width": int(root_name_spec["full_width"]),
+    "bb_minr": int(bb_minr),
+    "bb_minc": int(bb_minc),
+    "pad_minr": int(pad_minr),
+    "pad_minc": int(pad_minc),
+    "patch_height": int(patch_height if patch_height is not None else cht_final_dim),
+    "cht_final_dim": int(cht_final_dim)
+    })
+
       if cell_seg_rot is not None:
           crop_cell_seg =  cell_seg_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
           crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
@@ -452,6 +480,9 @@ def dir_image_proc_cht(root_dir,
           plt.savefig(save_path, dpi=300)
           plt.close(fig)
 
+  if "roi_meta_rows" in locals() and roi_meta_rows:
+      roi_meta_df = pd.DataFrame(roi_meta_rows)
+
   print("All patches and image patches have been produced")
   
   if create_weight_maps and patch_dir is not None:
@@ -470,7 +501,7 @@ def dir_image_proc_cht(root_dir,
       print(f"Weights have been produced with a maximum of {chosen_weight} and average cell diameter of {avg_diam}")
       
   ## needed if looking to have model with same patch size     
-  return patch_height, cht_final_dim
+  return patch_height, cht_final_dim, roi_meta_df
 
 def assemble_prob_maps(large_img_filepath, 
                        large_img_dir, 
