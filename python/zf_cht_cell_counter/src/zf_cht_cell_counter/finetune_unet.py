@@ -234,7 +234,7 @@ def cli(args):
     ### THIS IS WHERE WE NEED TO OPEN LABELME
     ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
     
-    utils.copy_new_dir(img_dir, inf_dir, needed_exts = ("_seg.npy", "_mask.png"))
+    utils.copy_new_dir(img_dir, inf_dir, needed_exts = ("_seg.npy", ".json"))
     
     print("First: Training for the CHT region")
     prp.png_train_test_part(Path(inf_dir),
@@ -324,7 +324,7 @@ def cli(args):
             
     print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
     for t in ("train", "test", "validation"):
-        patch_height, cht_final_dim< _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
+        patch_height, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
                                                                   cht_train_dir = inf_dir / "crop_and_rotated" / t,
                                                                   patch_dir =  inf_dir / "patches" / t,
                                                                   patch_height = patch_height,

@@ -137,7 +137,7 @@ inf_dir/                                # Main inference output directory
 #### **Paths, Models, + Modes**
 
 | Argument | Type / Default | Description / Choices |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--img_dir` | `str`, default = `Path.cwd()` | **Image directory**: All images in this directory will be evaluated. |
 | `--inf_dir` | `str`, default = `Path.cwd() / "inference"` | **Inference directory**: Images with HSPC (`_seg.npy`) and CHT (`_mask.png`) annotations are copied here; cell counts are written here. |
 | `--model_dir` | `str`, default = `Path.cwd() / "models"` | **Model directory**: Where the fine-tuned model state-dict and its `.json` live. If you want to reuse the model later, keep this directory stable. |
@@ -158,7 +158,7 @@ inf_dir/                                # Main inference output directory
 #### Training Hyperparameters:
 
 | Argument | Type / Default | Description |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--cht_lr` | `float`, default = `5e-5` | Learning rate for **CHT** model finetuning. |
 | `--hspc_lr` | `float`, default = `5e-5` | Learning rate for **HSPC** model finetuning. |
 | `--cht_number_non_improve` | `int`, default = `10` | Early-stopping patience for CHT: number of epochs allowed without improvement on test loss. |
@@ -193,7 +193,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Choices / Default | Meaning |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--rgb_to_grey` | `rgb`, `stdgreyconv`, `learn_grey` (default = `stdgreyconv`) | Global color handling: `rgb`=3-channel; `stdgreyconv`=fixed 0.299/0.587/0.114; `learn_grey`=1×1 conv. |
 | `--cht_rgb_to_grey` | same choices | **Override** for CHT only; falls back to `--rgb_to_grey` if not provided. |
 | `--hspc_rgb_to_grey` | same choices | **Override** for HSPC only; falls back to `--rgb_to_grey`. |
@@ -203,7 +203,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Default | Options & Notes |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--cht_model_architecture` | `Unet` | `'Unet'`: classic U-Net (strong default) • `'attention'`: Attention U-Net (focus skip connections on CHT areas) • `'r2unet'`: Recurrent Residual U-Net (reportedly better for low contrast; may underperform here) • `'small_unet'`: lightweight U-Net for limited VRAM / large tiles. |
 | `--hspc_model_architecture` | `Unet` | Same choices/notes as above. |
 
@@ -212,7 +212,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Type / Default | Description |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--cutoff` | `int`, default = `2048` | Pixel-size cutoff (max dimension) for routing images to **small vs large** CHT model. |
 
 #### ***inf_dir*** Structure Explanation (when `--mode full`):
@@ -287,8 +287,33 @@ inf_dir/                      # inference output root
   --rgb_to_grey stdgreyconv \
   --cht_aug_type normalize_rotation \
   --hspc_aug_type flip_rotate \
+  --cutoff 2048 \
   --cht_lr 1e-4 \
   --hspc_lr 1e-4 \
+  --cht_number_non_improve 10 \
+  --hspc_number_non_improve 20 \
+  --cht_batch_size 8 \
+  --hspc_batch_size 16 \
+  --perc_test 0.10 \
+  --perc_val 0.10
+  
+./finetune_zf_counter.sh \
+  --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_ex" \
+  --inf_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_results" \
+  --mode full \
+  --model_dir "/workspace/ai_imaging_models/models" \
+  --cht_starting_model none \
+  --hspc_starting_model none \
+  --cht_model_architecture Unet \
+  --hspc_model_architecture Unet \
+  --rgb_to_grey stdgreyconv \
+  --cht_aug_type normalize_original \
+  --hspc_aug_type normalize_original \
+  --cutoff 2048 \
+  --cht_lr 1e-4 \
+  --hspc_lr 1e-4 \
+  --cht_number_non_improve 10 \
+  --hspc_number_non_improve 20 \
   --cht_batch_size 8 \
   --hspc_batch_size 16 \
   --perc_test 0.10 \

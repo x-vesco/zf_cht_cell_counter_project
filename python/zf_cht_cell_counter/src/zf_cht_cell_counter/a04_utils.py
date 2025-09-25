@@ -32,6 +32,8 @@ from skimage.color import rgb2gray
 from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
+from . import a01_img_mask_preproc as prp
+
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
 ## Copyright © 2025 Howard Hughes Medical Institute, Authored by Carsen Stringer, 
@@ -1669,6 +1671,7 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
                         shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
             except Exception as e:
                 print(f"Failed to convert to png {file_path}: {e}")
+    prp.gen_all_labelme(str(new_dir))          
 
 # root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
 # roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")

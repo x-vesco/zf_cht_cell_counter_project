@@ -19,42 +19,52 @@ def normalize9999(
     Y,
     lower=0.01,
     upper=99.99,
-    bg_eps=1, # smallest value considered foreground
+    bg_eps=1,  # in DN; for 0–1 images interpreted as bg_eps/255
 ):
-    """
-    Normalize fluorescence image so 0.0 corresponds to the `lower` percentile and 1.0 to the `upper`
-    percentile, computed ONLY over foreground pixels (X > bg threshold). Background stays 0.
-
-    Args:
-        Y (ndarray): 2D or 3D image.
-        lower (float): lower percentile (e.g., 0.01 for 0.01st).
-        upper (float): upper percentile (e.g., 99.99 for 99.99th).
-        bg_eps (float or int): background threshold. If the image appears 0–1, this will be divided by 255.
-    Returns:
-        ndarray (float32): normalized image in [0,1] with background 0.
-    """
     X = Y.astype(np.float32, copy=False)
 
-    # find scale 
-    xmin = float(X.min())
-    xmax = float(X.max())
-    if xmax <= 1.1 and xmin >= -0.1:
-        bg_thr = (bg_eps / 255.0) if bg_eps > 1 else float(bg_eps) ## looks like 0-1 scale
-    else:
-        bg_thr = float(bg_eps) ## likely 0-255 scale
+    # find scaling 
+    xmin = float(np.nanmin(X))
+    xmax = float(np.nanmax(X))
+    is_unit = (xmax <= 1.1) and (xmin >= -0.1)
 
-    # fgd pixels
-    vals = X[fg_mask]
-    lo = np.percentile(vals, lower)
-    hi = np.percentile(vals, upper)
+    # find threshold based on scaling 
+    bg_thr = float(bg_eps) / 255.0 if is_unit else float(bg_eps)
+
+    # creating foreground mask
+    if X.ndim == 2:
+        fg_mask = X > bg_thr
+    elif X.ndim == 3:
+        fg_mask = np.max(X, axis=-1) > bg_thr ## max channel thresholding
+    else:
+        raise ValueError("Provided Image Must be 2D or 3D (H,W[,C]).")
+
+    # guard empty foreground
+    if not np.any(fg_mask):
+        #  relax threshold as a fallback 
+        fg_mask = X > (xmin + 1e-6) ## looser mask
+        if not np.any(fg_mask):  
+            return np.zeros_like(X, dtype=np.float32)
+
+    # percentiles
+    vals = X[fg_mask] if X.ndim == 2 else X[fg_mask, :]  # (N) or (N,C)
+    if not (0.0 <= lower < upper <= 100.0):
+        raise ValueError("`lower` and `upper` must satisfy 0 <= lower < upper <= 100.")
+    lo = np.nanpercentile(vals, lower)
+    hi = np.nanpercentile(vals, upper)
 
     out_arr = np.zeros_like(X, dtype=np.float32)
     denom = hi - lo
     if denom > 1e-8:
-        perc_values =  (X[fg_mask] - lo) / denom
-        out_arr[fg_mask] = np.clip(perc_values, 0.0, 1.0)
-
+        if X.ndim == 2:
+            v = (X[fg_mask] - lo) / denom
+            out_arr[fg_mask] = np.clip(v, 0.0, 1.0)
+        else:
+            v = (X[fg_mask, :] - lo) / denom
+            out_arr[fg_mask, :] = np.clip(v, 0.0, 1.0)
+            
     return out_arr
+
 
 
 # class PatchInferenceDataset(Dataset):

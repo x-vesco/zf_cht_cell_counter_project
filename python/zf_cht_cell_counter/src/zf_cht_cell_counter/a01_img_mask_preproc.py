@@ -38,7 +38,13 @@ def gen_mask_img(root_dir, json_filename):
     
     target_dirname = os.path.dirname(json_filename)
     original_img_filename = target_dirname + '/' + data["imagePath"]
-
+    if not os.path.exists(original_img_filename):
+        og_base = os.path.splitext(data["imagePath"])[0]
+        original_img_filename = target_dirname +  '/' + f"{og_base}.png"
+    if not os.path.exists(original_img_filename):
+        print("No Image Found to Benchmark Dimensions {og_base}")
+        return
+      
     # read image to get shape
     image = cv2.imread(original_img_filename)
     
@@ -70,7 +76,8 @@ def gen_all_labelme(root_dir):
                 gen_mask_img(full_root_dir, relative_filename)
             else:
                 pass
-              
+gen_all_labelme("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_results")   
+
 ###---------------------------TRAIN AND TEST PARTITION-----------------------###
 def png_train_test_part(root_dir,
                         new_dir, 
@@ -128,7 +135,7 @@ def png_train_test_part(root_dir,
   len_hspcs_annot = len(hspc_annot_names)
   len_no_hspcs_annot = len(hspc_no_annot_names)
   
-  # Shuffle for randomness
+  # shuttle for randomness
   random.shuffle(hspc_annot_names)
   random.shuffle(hspc_no_annot_names)
 
@@ -197,6 +204,7 @@ def png_train_test_part(root_dir,
       for i in roots:
           tif_path = os.path.join(root_dir,i+'.tif')
           mask_path = os.path.join(root_dir,i+'_mask.png')
+          json_path = os.path.join(root_dir,i+'.json')
           png_path = os.path.join(root_dir,i+'.png')
           seg_npy_path = os.path.join(root_dir,i+'_seg.npy')
           weight_npy_path = os.path.join(root_dir,i+'_weight.npy')
