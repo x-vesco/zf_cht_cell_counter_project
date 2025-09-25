@@ -37,7 +37,7 @@ stitched_10x_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_proj
 chem_screen_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp')
   
   ## creating overlapping CHT patches in patch_dir
-ph, cht_final_dim = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
                                                 cht_train_dir = os.path.join(chem_screen_dir, "crop_and_rotated"),
                                                 patch_dir = os.path.join(chem_screen_dir, "patches"),
                                                 cht_final_dim = None,
@@ -46,7 +46,7 @@ ph, cht_final_dim = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
                                                 create_weight_maps = True,
                                                 rotation_marigin = None)
    ## using that found patch height to create patches on stitched images
-ph, cht_final_dim = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
                                                 cht_train_dir = os.path.join(stitched_10x_dir, "crop_and_rotated"),
                                                 patch_dir = os.path.join(stitched_10x_dir, "patches"),
                                                 cht_final_dim = None,

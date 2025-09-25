@@ -18,7 +18,7 @@ root_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_
 model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_30_2025_full_img_cs_patches_weight_ckpt.pth")
 
 patch_height = 128
-patch_height, cfd = cht_proc.dir_image_proc_cht(root_dir = root_dir,
+patch_height, cfd, _ = cht_proc.dir_image_proc_cht(root_dir = root_dir,
                             cht_train_dir = os.path.join(root_dir, "crop_and_rotated"),
                             patch_dir =  os.path.join(root_dir, "patches"),
                             patch_height = patch_height,

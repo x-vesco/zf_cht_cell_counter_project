@@ -13,36 +13,49 @@ import cv2
 import matplotlib.pyplot as plt
 from torchvision.transforms import InterpolationMode, GaussianBlur
 
-## normalizing flouresence data to low = 0.01 high = 99.99
-def normalize9999(Y, lower=0.01, upper=99.99, downsample=False):
+import numpy as np
+
+def normalize9999(
+    Y,
+    lower=0.01,
+    upper=99.99,
+    bg_eps=1, # smallest value considered foreground
+):
     """
-    normalize image so that 0.0 corresponds to the 0.01st percentile and 1.0 corresponds to the 99.99th percentile.
-    args:
-        Y (ndarray): The input image (for downsample, use [Ly x Lx] or [Lz x Ly x Lx]).
-        lower (int, optional): The lower percentile. Defaults to 1.
-        upper (int, optional): The upper percentile. Defaults to 99.
-        copy (bool, optional): Whether to create a copy of the input image. Defaults to True.
-        downsample (bool, optional): Whether to downsample image to compute percentiles. Defaults to False.
-    returns:
-        ndarray: The normalized image.
+    Normalize fluorescence image so 0.0 corresponds to the `lower` percentile and 1.0 to the `upper`
+    percentile, computed ONLY over foreground pixels (X > bg threshold). Background stays 0.
+
+    Args:
+        Y (ndarray): 2D or 3D image.
+        lower (float): lower percentile (e.g., 0.01 for 0.01st).
+        upper (float): upper percentile (e.g., 99.99 for 99.99th).
+        bg_eps (float or int): background threshold. If the image appears 0–1, this will be divided by 255.
+    Returns:
+        ndarray (float32): normalized image in [0,1] with background 0.
     """
-    X = Y
-    X = X.astype("float32") if X.dtype!="float64" and X.dtype!="float32" else X
-    if downsample and X.size > 224**3:
-        nskip = [max(1, X.shape[i] // 224) for i in range(X.ndim)]
-        nskip[0] = max(1, X.shape[0] // 50) if X.ndim == 3 else nskip[0]
-        slc = tuple([slice(0, X.shape[i], nskip[i]) for i in range(X.ndim)])
-        x01 = np.percentile(X[slc], lower)
-        x99 = np.percentile(X[slc], upper)
+    X = Y.astype(np.float32, copy=False)
+
+    # find scale 
+    xmin = float(X.min())
+    xmax = float(X.max())
+    if xmax <= 1.1 and xmin >= -0.1:
+        bg_thr = (bg_eps / 255.0) if bg_eps > 1 else float(bg_eps) ## looks like 0-1 scale
     else:
-        x01 = np.percentile(X, lower)
-        x99 = np.percentile(X, upper)
-    if x99 - x01 > 1e-3:
-        X -= x01 
-        X /= (x99 - x01)
-    else:
-        X[:] = 0
-    return X 
+        bg_thr = float(bg_eps) ## likely 0-255 scale
+
+    # fgd pixels
+    vals = X[fg_mask]
+    lo = np.percentile(vals, lower)
+    hi = np.percentile(vals, upper)
+
+    out_arr = np.zeros_like(X, dtype=np.float32)
+    denom = hi - lo
+    if denom > 1e-8:
+        perc_values =  (X[fg_mask] - lo) / denom
+        out_arr[fg_mask] = np.clip(perc_values, 0.0, 1.0)
+
+    return out_arr
+
 
 # class PatchInferenceDataset(Dataset):
 #     def __init__(self, image_dir):

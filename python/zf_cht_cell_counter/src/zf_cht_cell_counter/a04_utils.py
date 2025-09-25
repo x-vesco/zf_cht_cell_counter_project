@@ -7,17 +7,23 @@ from statistics import stdev
 import numpy as np
 import pandas as pd
 import cv2
+import math
+import numpy as np
 from PIL import Image
 import torch
 import torch.nn.functional as F
 import torchvision.transforms.functional as TF
 from torchvision.transforms import Resize, InterpolationMode, Grayscale
+from typing import Optional
+import shutil
+from pathlib import Path
 
 # scipy/skimage
 from scipy.spatial.distance import cdist
-from scipy.ndimage import distance_transform_edt, find_objects, label as ndi_label
+from scipy.ndimage import label as ndi_label, distance_transform_edt, find_objects
 from scipy.optimize import linear_sum_assignment
-from skimage.measure import regionprops, label
+from skimage.measure import label as sk_label, regionprops
+from skimage.io import imread
 from skimage.morphology import remove_small_objects, dilation, footprint_rectangle
 from skimage.segmentation import relabel_sequential, watershed
 from skimage.feature import peak_local_max
@@ -25,7 +31,6 @@ import scipy.ndimage as ndi
 from skimage.color import rgb2gray
 from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
-
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -423,16 +428,16 @@ for _ in range(0, 1000, 1):
     ys.append(y)
 roi_pairs_np = np.column_stack([xs, ys])
 
-import math
-import numpy as np
-
 import numpy as np
 import math
 
 def rotate_points_like_skimage(pts_xy: np.ndarray, cx: float, cy: float, angle_deg: float) -> np.ndarray:
-    """Rotate (x,y) CCW by angle_deg around (cx,cy), like skimage.rotate(img, angle_deg, center=(cx,cy))."""
+    """
+    Rotate (x,y) points around (cx,cy) so they align with skimage.rotate(img, angle_deg, center=(cx,cy)).
+    Note: image coords have y pointing down, so we use -angle here.
+    """
     pts = np.asarray(pts_xy, dtype=np.float32)
-    th = math.radians(angle_deg)
+    th = -math.radians(angle_deg)  ## CCW rotation https://scikit-image.org/docs/0.23.x/api/skimage.transform.html#skimage.transform.rotate
     c, s = math.cos(th), math.sin(th)
     dx = pts[:, 0] - cx
     dy = pts[:, 1] - cy
@@ -440,22 +445,45 @@ def rotate_points_like_skimage(pts_xy: np.ndarray, cx: float, cy: float, angle_d
     y_new = cy + s*dx + c*dy
     return np.column_stack([x_new, y_new])
 
-def map_rois_full_to_canvas_simple(
-    roi_xy_full: np.ndarray,   # (N,2) as [[x,y],...] in ORIGINAL full image coords
-    *,
-    flip_lr: bool,             # True if you did the 180° flip branch (img[:, ::-1])
-    rot_angle_deg: float,      # rot_angle you passed to skimage.rotate (CCW)
-    cx: float, cy: float,      # rotation center you used (x_mask, y_mask)
-    full_W: int,               # original image width (before transforms)
-    bb_minr: int, bb_minc: int,# crop top-left BEFORE padding
-    pad_minr: int, pad_minc: int,
-    patch_height: int,          # = patch_height
-    cht_final_dim: int          # = cht_final_dim
-    ) -> np.ndarray:
+def map_rois_full_to_canvas_simple(  # (N,2) as [[x,y],...] in ORIGINAL full image coords
+    roi_xy_full: np.ndarray,
+    row: pd.Series) -> np.ndarray:
     """
     Returns (N,2) int array of [(y_canvas, x_canvas), ...] on the assembled prob-map canvas.
+        Required row fields (aliases allowed):
+      flip_lr: bool
+      rot_angle_deg or rot_angle: float (CCW, as used in skimage.rotate)
+      cx or x_mask: float   (rotation center x)
+      cy or y_mask: float   (rotation center y)
+      full_W or orig_W or width_img: int (FULL image width; required if flip_lr=True)
+      bb_minr, bb_minc, pad_minr, pad_minc: int
+      patch_height: int
+      cht_final_dim: int
     """
-    pts = np.asarray(roi_xy_full, dtype=np.float32)  # (x,y)
+    def sget(names, *, required=True): ## function to get row value for many alias
+        if isinstance(names, str):
+            names = [names]
+        for n in names:
+            if n in row.index:
+                return row[n]
+        if required:
+            raise KeyError(f"Missing required key (tried aliases): {names}")
+        return None
+
+    flip_lr       = bool(sget("flip_lr"))
+    rot_angle_deg = float(sget(["rot_angle_deg", "rot_angle"], required=False) or 0.0)
+    cx            = float(sget(["cx", "x_mask"]))
+    cy            = float(sget(["cy", "y_mask"]))
+    full_W        = sget(["full_W", "orig_W", "width_img"], required=False)
+    if flip_lr and full_W is None:
+        raise KeyError("flip_lr=True but row has no 'full_W'/'orig_W'/'width_img' (need FULL image width for flip).")
+    full_W        = int(full_W) if full_W is not None else None
+    center_r  = int(sget("center_r"))
+    center_c  = int(sget("center_c"))
+    patch_height  = int(sget("patch_height"))
+    cht_final_dim = int(sget("cht_final_dim"))
+
+    pts = np.asarray(roi_xy_full, dtype=np.float32)  # (x,y) in full-image coords
 
     # flip or rotate
     if flip_lr:
@@ -468,24 +496,43 @@ def map_rois_full_to_canvas_simple(
             pts_rot = rotate_points_like_skimage(pts, cx, cy, rot_angle_deg)
         else:
             pts_rot = pts
+    half_cht_dim = cht_final_dim // 2
+    half_patch_dim = patch_height // 2
+    ## bounding box dimensions dealing with sizing issues
+    bb_minr = center_r - half_patch_dim
+    bb_maxr = center_r + half_patch_dim
+    ## now for columns
+    bb_minc = center_c - half_cht_dim
+    bb_maxc = center_c + half_cht_dim
+    # Compute padding 
+    pad_minr = max(0, -bb_minr)
+    pad_minc = max(0, -bb_minc)
+    # Clip bounding box coordinates to stay inside image
+    bb_minr = max(0, bb_minr)
+    bb_minc = max(0, bb_minc)
 
     ## translate back to original padding
-    x_original = (pts_rot[:, 0] - bb_minc) + pad_minc
-    y_original = (pts_rot[:, 1] - bb_minr) + pad_minr
+    x_original = (pts_rot[:, 0] - bb_minc) + pad_minc ## CHECK THIS
+    y_original = (pts_rot[:, 1] - bb_minr) + pad_minr ##CHECK THIS
 
     # 4) round + clip, and return as (y,x) for array indexing
-    y = np.clip(y_original, 0, patch_height - 1)
-    x = np.clip(x_original, 0, cht_final_dim - 1)
+    y_round = np.rint(y_original).astype(np.intp, copy=False)
+    x_round = np.rint(x_original).astype(np.intp, copy=False)
+
+    y = np.clip(y_round, 0, patch_height)
+    x = np.clip(x_round, 0, cht_final_dim - 1)
+    print(y,x)
     return np.column_stack([y, x])
 
 
-def compute_annot_agreement_hungarian(roi_dir, 
-                            root_dir, 
-                            simp_npy, 
-                            name_of_annotator = "johndoe",
-                            print_overlap_img = True, 
-                            min_pos_dis = 3,
-                            cht_rot_df: Optional[pd.DataFrame] = None):
+def compute_annot_agreement_hungarian(roi_dir: str, 
+                                      root_dir: str, 
+                                      simp_npy: bool = False, 
+                                      name_of_annotator = "johndoe",
+                                      print_overlap_img = True, 
+                                      min_pos_dis:int = 3,
+                                      cht_rot_df: Optional[pd.DataFrame] = None,
+                                      ground_truth = "roi_dir"):
     '''
     arg:
     roi_dir (str): path to file directory with .roi for images of interest 
@@ -511,6 +558,8 @@ def compute_annot_agreement_hungarian(roi_dir,
     if not os.path.exists(root_dir):
       root_dir = os.path.expanduser(root_dir)
   
+    assert ground_truth == "roi_dir" or ground_truth == "root_dir", f"ground_truth variable ({ground_truth}) must be roi_dir or root_dir"
+   
     ## saving date of testing
     mdy = datetime.now().strftime("%m%d%Y")
     
@@ -544,23 +593,78 @@ def compute_annot_agreement_hungarian(roi_dir,
             if well in fls_list and date in fls_list and fls.endswith("_seg.npy"):
                 return os.path.join(alt_dir, fls)
 
-            
+    if cht_rot_df is None:
+        comp_ext = "_seg.npy"
+    else:
+        comp_ext = "_probs.npy"
+        
+    saved_imgs = set() 
 
     for file in roi_terms:
         file_path = os.path.join(roi_dir, file)
-        alt_dir_path = os.path.join(root_dir, file)
         if file.endswith('.roi'):
-            if re.match(r"\d{8}", file):
-                seg_npy_path = find_alt_match(file, root_dir)
-            else:    
-                seg_npy_path = alt_dir_path.replace(".roi", "_seg.npy")
-            if seg_npy_path is not None and os.path.exists(seg_npy_path):
-                seg_npy_rootname = os.path.basename(seg_npy_path)
-                seg_npy_base = seg_npy_rootname.replace("_seg.npy", "")
-                cell_seg = np.load(seg_npy_path, allow_pickle=True)
-                if not simp_npy:
-                    cell_seg = cell_seg.item()
-                    cell_seg = cell_seg["masks"]
+            npy_path = os.path.join(root_dir, file.replace(".roi", comp_ext))
+            if not os.path.exists(npy_path):
+                npy_path = find_alt_match(file, root_dir)
+          
+            if npy_path and os.path.exists(npy_path):
+                npy_name = os.path.basename(npy_path)
+                basename = npy_name.replace(comp_ext, "")
+                cht_path = npy_path.replace(comp_ext, "_mask.png")
+                img_path = npy_path.replace(comp_ext, ".png")
+                if comp_ext == "_probs.npy": ## need to now take _probs.npy
+                    assert os.path.exists(img_path), f"{img_path} path does not exist"
+                    ig = imread(img_path)
+                    img_np = rgb2gray(ig)
+                    y_probs = np.load(npy_path, allow_pickle=True)
+                    yb = (y_probs >= 0.50).astype(np.uint8)
+                    if os.path.exists(cht_path):
+                        cht_binary_np = imread(cht_path)
+                        if cht_binary_np.max() > 1:
+                            cht_binary_np = (cht_binary_np > 127).astype(np.uint8)
+                            cht_binary_np = cht_binary_np.squeeze()
+                        yb = yb * cht_binary_np.astype(np.uint8)
+        
+                    ## baseline connected components 
+                    cc_label_mask, n_cells = sk_label(yb, return_num = True)
+                    ## do not want cc_label_mask with many 1-pixel peaks
+                    if np.max(cc_label_mask) > 1:
+                        cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
+                        cc_label_mask, _, _ = relabel_sequential(cc_label_mask_no_smalls)
+            
+                    # intensity-based peaks per component
+                    coords = peak_local_max(
+                        image = img_np,
+                        labels=cc_label_mask, 
+                        threshold_rel = 0.3,
+                        min_distance=2, 
+                        num_peaks_per_label=5)
+                    
+                    # coords to marker image
+                    local_max = np.zeros_like(img_np, dtype=bool)
+                    local_max[tuple(coords.T)] = True
+                    markers = ndi_label(local_max)[0]
+                    
+                    # apply watershed (only inside mask)
+                    watershed_mask = watershed(-img_np, markers=markers, mask=yb)
+                    watershed_mask, _, _ = relabel_sequential(watershed_mask)
+        
+                    ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
+                    if np.max(watershed_mask) > 1:
+                        watershed_mask = remove_small_objects(watershed_mask, min_size=4)
+                    watershed_min = watershed_mask.astype(np.int32) * ((yb > 0).astype(np.int32))
+                    watershed_min, _, _ = relabel_sequential(watershed_min)
+
+                    cell_seg = fps_whole_one_img(wshd_mask=watershed_min, 
+                                                img_np=img_np,
+                                                med_cell_area=9.5, 
+                                                ninety_five_perc_area=18,
+                                                niter = 20)            
+                else:
+                    cell_seg = np.load(npy_path, allow_pickle=True)
+                    if not simp_npy:
+                      cell_seg = cell_seg.item()
+                      cell_seg = cell_seg["masks"]
                     
                 ## loading in .roi to readable format    
                 roi_loaded = read_roi_file(file_path)
@@ -568,58 +672,50 @@ def compute_annot_agreement_hungarian(roi_dir,
                 root_name = roi_basename.replace(".roi","")
                 roi_data = roi_loaded[root_name]
 
+                def xy_to_yx_rounded_clipped(xy, H, W):
+                    xs = np.clip(np.rint(xy[:, 0]).astype(int), 0, W - 1)
+                    ys = np.clip(np.rint(xy[:, 1]).astype(int), 0, H - 1)
+                    return np.column_stack([ys, xs])  # (y,x)
+                  
+                H,W = np.shape(cell_seg)
                 roi_pairs_xy = np.column_stack([roi_data['x'], roi_data['y']]).astype(np.float32)
 
                 # optionally rotate rois to match skimage-rotated images
                 if cht_rot_df is not None:
-                    row = cht_rot_df.loc[cht_rot_df["root_name"] == root_name]
-                    if not row.empty:
-                        cx = float(row["center_x"].iloc[0])
-                        cy = float(row["center_y"].iloc[0])
-                        angle_deg = float(row["angle"].iloc[0])
-                        roi_pairs_xy = rotate_points_xy(roi_pairs_xy, cx, cy, angle_deg, y_down_image=False)
+                    row_df = cht_rot_df.loc[cht_rot_df["root_name"] == root_name]
+                    assert not row_df.empty, "Cannot Map ROIS due to empty ROI row"
+                    yx_pairs = map_rois_full_to_canvas_simple(
+                            roi_xy_full=roi_pairs_xy,
+                            row=row_df.iloc[0]) 
+                      ## ensure rois are still in dims
+                    yx_pairs[:, 0] = np.clip(yx_pairs[:, 0], 0, H - 1) 
+                    yx_pairs[:, 1] = np.clip(yx_pairs[:, 1], 0, W - 1)
+                else:
+                    yx_pairs = xy_to_yx_rounded_clipped(roi_pairs_xy, H, W)
 
-                # convert to (y,x) but make sure it is clipped
-                H, W = cell_seg.shape[:2]
-                np_roi_pairs = []
-                for x_f, y_f in roi_pairs_xy:
-                    y_i = int(round(y_f))
-                    x_i = int(round(x_f))
-                    if y_i < 0: y_i = 0
-                    elif y_i >= H: y_i = H - 1
-                    if x_i < 0: x_i = 0
-                    elif x_i >= W: x_i = W - 1
-                    np_roi_pairs.append((y_i, x_i))
-                # keeping the original for counting second annotator size
-                roi_pairs_np = list(map(tuple, roi_pairs_xy.tolist()))
+                np_roi_pairs = [tuple(yx) for yx in yx_pairs]  # (y,x)
 
                 ## find overlap
-                np_roi_pairs = [(y, x) for x, y in zip(roi_data['x'], roi_data['y'])]
                 seen_labels = set()
-                matched_cell_indices = []
-                notperf_cell_indices = []
-                notperf_roi_pairs = []
+                matched_cell_indices, notperf_cell_indices, notperf_roi_pairs = [], [], []
                 
                 for y, x in np_roi_pairs:
-                    label = cell_seg[y, x]
-                    if label != 0 and label not in seen_labels:
-                        matched_cell_indices.append(label)
-                        seen_labels.add(label)
+                    lab = cell_seg[y, x]
+                    if lab != 0 and lab not in seen_labels:
+                        matched_cell_indices.append(lab)
+                        seen_labels.add(lab)
                     else:
                         notperf_roi_pairs.append((y, x))                
                 ## find cells that do not have .roi points inside
                 uniq = np.unique(cell_seg)
-                if 0 in uniq:
-                    uniq_cells = np.delete(uniq, np.where(uniq == 0))
-                else:
-                    uniq_cells = uniq
+                uniq_cells = uniq[uniq != 0]  
+                
                 notperf_cell_indices = uniq_cells[np.isin(uniq_cells, matched_cell_indices, invert=True)]
                 
                 ## use hungarian to match -- minimize far distances
                 used_cells, used_rois = match_cells_to_rois_hungarian(
                     cell_seg, notperf_cell_indices, notperf_roi_pairs, min_pos_dis
                 )
-        
 
                 ## our actual not matches
                 nomatch_cell_indices = [cell for cell in notperf_cell_indices if cell not in used_cells]
@@ -630,13 +726,19 @@ def compute_annot_agreement_hungarian(roi_dir,
 
                 ## calculate summary stats
                 count_first_annotator = len(np.unique(cell_seg)) - 1 ##-1 for no 0
-                count_second_annotator = len(roi_pairs_np)
+                count_second_annotator = len(np_roi_pairs)
                 tp = len(matched_cell_indices) + len(used_cells)
-                fp = len(nomatch_roi_pairs)
-                fn = len(nomatch_cell_indices)  ## no such thing as tn
+    
+                if ground_truth == "root_dir":
+                    fp = len(nomatch_roi_pairs)
+                    fn = len(nomatch_cell_indices)  ## no such thing as tn
+                elif ground_truth == "roi_dir":
+                    fp = len(nomatch_cell_indices)
+                    fn = len(nomatch_roi_pairs)  ## no such thing as tn
+
                 precision = tp / (tp + fp) if (tp+fp) > 0 else 0
                 recall = tp / (tp + fn) if (tp + fn) > 0 else 0
-                f1 = (2 * precision * recall) / (precision * recall) if (precision * recall) > 0 else 0
+                f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0
                 iou = (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else 0
                 results[root_name] = {
                         'count_first_annotator': count_first_annotator,
@@ -651,68 +753,109 @@ def compute_annot_agreement_hungarian(roi_dir,
                         'f1': f1, 
                         'iou': iou
                     }
-                if print_overlap_img and random.random() > 0.9:
+                    
+                if print_overlap_img:
+                    out_png = os.path.join(int_hum_dir, f"{root_name}_oly.png")
+                    # Save ONCE per root_name (or skip if file already exists)
+                    if (root_name in saved_imgs) or os.path.exists(out_png):
+                        continue
+                
                     from PIL import Image
                     import matplotlib
-                    matplotlib.use('Agg')   
-                    import matplotlib.pyplot as plt 
+                    matplotlib.use('Agg')
+                    import matplotlib.pyplot as plt
                     from matplotlib.colors import ListedColormap
-
-                    if os.path.exists(os.path.join(root_dir, seg_npy_base+'.tif')):
-                        load_img = Image.open(os.path.join(root_dir, seg_npy_base+'.tif'))
-                        np_img = np.array(load_img)
-                    elif os.path.exists(os.path.join(root_dir, seg_npy_base+'.png')):
-                        load_img = Image.open(os.path.join(root_dir, seg_npy_base+'.png'))
-                        np_img = np.array(load_img)
-                    else: ## will only show overlap if no image 
-                        np_img = np.zeros_like(cell_seg)
-                        
-                    ## BOUNDING FROM CELLS
+                    import numpy as np
+                
+                    img_png = os.path.join(root_dir, f"{basename}.png")
+                    img_tif = os.path.join(root_dir, f"{basename}.tif")
+                
+                    # Load image; ensure we close PIL handles
+                    np_img = None
+                    if os.path.exists(img_tif):
+                        with Image.open(img_tif) as load_img:
+                            np_img = np.asarray(load_img)
+                    elif os.path.exists(img_png):
+                        with Image.open(img_png) as load_img:
+                            np_img = np.asarray(load_img)
+                    else:
+                        # fallback: make a 3-channel black background matching label HxW
+                        H, W = cell_seg.shape[:2]
+                        np_img = np.zeros((H, W, 3), dtype=np.uint8)
+                
+                    # Compute bbox from labels
                     ys, xs = np.where(cell_seg > 0)
-                    minr, maxr = ys.min(), ys.max()
-                    minc, maxc = xs.min(), xs.max()
-                    
+                    if ys.size > 0:
+                        minr, maxr = ys.min(), ys.max()
+                        minc, maxc = xs.min(), xs.max()
+                    else:
+                        minr = minc = 0
+                        maxr, maxc = cell_seg.shape[0] - 1, cell_seg.shape[1] - 1
+                
+                    # Expand bbox to include unmatched ROI points (if any)
+                    crop_ok = (minr is not None) and (maxr is not None) and (minc is not None) and (maxc is not None)
                     if nomatch_roi_pairs:
-                        nomatched_xy = [(x, y) for y, x in nomatch_roi_pairs]
-                        x_u, y_u = zip(*nomatched_xy)
-                        if minr and maxr and minc and maxr:
-                            minr = min(minr, np.min(y_u))
-                            minc = min(minc, np.min(x_u))
-                            maxr = max(maxr, np.max(y_u))
-                            maxc = max(maxc, np.max(x_u))
-                            x_u = x_u - minc
-                            y_u = y_u - minr
-
-                    overlay = np.zeros_like(cell_seg)
-                    
+                        # nomatch pairs are (y,x); convert for convenience
+                        y_u = np.fromiter((y for y, _ in nomatch_roi_pairs), dtype=int)
+                        x_u = np.fromiter((x for _, x in nomatch_roi_pairs), dtype=int)
+                        if crop_ok:
+                            minr = min(minr, int(np.min(y_u)))
+                            minc = min(minc, int(np.min(x_u)))
+                            maxr = max(maxr, int(np.max(y_u)))
+                            maxc = max(maxc, int(np.max(x_u)))
+                
+                    # Clamp bbox to image bounds (slicing uses max exclusive, so +1)
+                    H, W = cell_seg.shape[:2]
+                    minr = int(np.clip(minr, 0, H - 1))
+                    maxr = int(np.clip(maxr, 0, H - 1))
+                    minc = int(np.clip(minc, 0, W - 1))
+                    maxc = int(np.clip(maxc, 0, W - 1))
+                
+                    # Build overlay: 0=transparent, 1=matched (green), 2=unmatched cells (cyan)
+                    overlay = np.zeros((H, W), dtype=np.uint8)
                     for i in matched_cell_indices:
-                        overlay[cell_seg == i] = 1  
+                        overlay[cell_seg == i] = 1
                     for j in nomatch_cell_indices:
                         overlay[cell_seg == j] = 2
-                    
+                
                     transparent_cmap = ListedColormap([
-                        [0, 0, 0, 0], # transparent background 
-                        [0.05769, 0.98076, 0.30769, 1.0], # neon green for matched cells
-                        [0.0, 1.0, 1.0, 1.0], # cyan for unmatched cells
-                    ])    
-
+                        [0, 0, 0, 0],                 # 0: transparent
+                        [0.05769, 0.98076, 0.30769, 1],  # 1: neon green
+                        [0.0, 1.0, 1.0, 1.0],         # 2: cyan
+                    ])
+                
+                    # Slice images to bbox (add +1 to include max index)
+                    rr1, rr2 = minr, maxr + 1
+                    cc1, cc2 = minc, maxc + 1
+                    img_to_show = np_img[rr1:rr2, cc1:cc2] if np_img.ndim == 3 else np_img[rr1:rr2, cc1:cc2]
+                    ovl_to_show = overlay[rr1:rr2, cc1:cc2]
+                
                     fig, ax = plt.subplots(figsize=(10, 10))
-                    if minr and maxr and minc and maxr:
-                        ax.imshow(np_img[minr:maxr, minc:maxc])
-                    else:
-                        ax.imshow(np_img)
-                    if minr and maxr and minc and maxr:
-                        ax.imshow(overlay[minr:maxr, minc:maxc], cmap=transparent_cmap, alpha = 0.7)
-                    else:
-                        ax.imshow(overlay, cmap=transparent_cmap, alpha = 0.7)
+                
+                    # Show base image
+                    ax.imshow(img_to_show)
+                
+                    # Overlay labels with transparency
+                    ax.imshow(ovl_to_show, cmap=transparent_cmap, alpha=0.7)
+                
+                    # Plot unmatched ROI points (shift to crop coords)
+                    handles = []
                     if nomatch_roi_pairs:
-                        ax.scatter(x_u, y_u, c='magenta', s=1)
-                        
-                    ax.legend()
+                        x_u_crop = x_u - cc1
+                        y_u_crop = y_u - rr1
+                        scat = ax.scatter(x_u_crop, y_u_crop, c='magenta', s=3, label='Unmatched ROIs')
+                        handles.append(scat)
+                
+                    # Only add legend if something is labeled
+                    if handles:
+                        ax.legend(handles=handles, loc='upper right', frameon=True, fontsize=8)
+                
                     ax.axis('off')
                     plt.tight_layout()
-                    plt.show()
-                    
+                    fig.savefig(out_png, dpi=300, bbox_inches="tight", pad_inches=0.0)
+                    plt.close(fig)
+                    saved_imgs.add(root_name)
+
     rows = []
     ## initial counts 
     total_tp = total_fp = total_fn = total_count_one = total_count_two = 0
@@ -998,7 +1141,7 @@ def compare_instance_seg(y_pred,
                     mask_np = sigmask.cpu().numpy()
                 elif isinstance(sigmask, np.ndarray):
                     mask_np = sigmask
-                mask_np, n_labels = label(mask_np, return_num = True)
+                mask_np, n_labels = sk_label(mask_np, return_num = True)
                 np_seg_props = regionprops(mask_np)
                 for n in np_seg_props:
                       cell_areas.append(n.area)
@@ -1165,7 +1308,7 @@ def compare_instance_seg(y_pred,
                     yb = yb * cht_binary_np.astype(np.uint8)
     
                 ## baseline connected components 
-                cc_label = label(yb, return_num = True)
+                cc_label = sk_label(yb, return_num = True)
                 cc_label_mask, n_cells = cc_label
                 ## do not want cc_label_mask with many 1-pixel peaks
                 if np.max(cc_label_mask) > 1:
@@ -1183,7 +1326,7 @@ def compare_instance_seg(y_pred,
                 # coords to marker image
                 local_max = np.zeros_like(img_np, dtype=bool)
                 local_max[tuple(coords.T)] = True
-                markers = ndi.label(local_max)[0]
+                markers = ndi_label(local_max)[0]
                 
                 # apply watershed (only inside mask)
                 watershed_mask = watershed(-img_np, markers=markers, mask=yb)
@@ -1451,10 +1594,6 @@ def gen_original_dimension_mask_batchwise(
               Image.fromarray(mask).save(path.replace(".png", "_mask.png"))
           if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
               print(f"Successfully saved mask for {os.path.basename(path)}")
-
-import shutil
-from pathlib import Path
-
 
 def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable"):
     dst = Path(new_dir).expanduser()

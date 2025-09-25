@@ -216,15 +216,22 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
         thresholds = [float(t) for t in thresholds]
 
     imgs, seg_masks, cht_masks, img_paths, preds = [], [], [], [], []
-    assert checkpoint_path.exists(), f"Cannot find finetuned checkpoint: {checkpoint_path}"
+    assert Path(checkpoint_path).exists(), f"Cannot find finetuned checkpoint: {checkpoint_path}"
 
     dir_path = Path(dir_path).expanduser().resolve()
     stems = sorted({p.stem for p in img_dir.rglob("*.png") if not p.stem.endswith(("_mask", "_seg"))})
     for stem in stems:
+        print(stem)
         img_path = img_dir / f"{stem}.png"
-        seg_path = seg_dir / f"{stem}_mask.png"
-        cht_path = cht_dir / f"{stem}_seg.npy"
+        seg_path = seg_dir / f"{stem}_seg.png"
+        cht_path = cht_dir / f"{stem}_mask.png"
         if not (img_path.exists() and seg_path.exists() and cht_path.exists()):
+            if not img_path.exists():
+                print("IMAGE {img_path} does not exist")
+            if not seg_path.exists():
+                print(f"SEGPATH {seg_path} does not exist")
+            if not cht_path.exists():
+                print(f"CHTPATH {cht_path} does not exist")
             continue 
           
         img = io.imread(img_path)
@@ -265,6 +272,14 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
                                                        )
     return inst_df
 ## -----------------------------------------------------------------------------
+## delete later -- test to make sure inst_seg_dir_wise is functioning
+# dest_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_micro_sam_comb/test").expanduser().resolve()
+# inst_seg_dir_wise(dir_path = str(dest_dir),
+#                   epoch =10, 
+#                   checkpoint_path = "/workspace/ai_imaging_models/models/micro_sam/checkpoints/micro_sam_vit_\
+# b_lm_09182025/latest.pt",
+#                   device = "cuda",
+#                   thresholds = [0.25, 0.50, 0.75])
 ##---------------------------micro-sam epoch loop ------------------------------
 def microsam_epoch_loop(model_dir: str,
                         output_dir: str,
@@ -321,7 +336,7 @@ def microsam_epoch_loop(model_dir: str,
         if ep == epoch_interval:
             chpt_pth = None
         else:
-            chpt_pth = str(model_dir / checkpoint_name / "latest.pt")
+            chpt_pth = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt")
 
         ## run training
         sam_training.train_sam(
@@ -338,7 +353,7 @@ def microsam_epoch_loop(model_dir: str,
         )
         inst_df = inst_seg_dir_wise(dir_path = test_dir, 
                                     epoch = ep, 
-                                    checkpoint_path = str(model_dir / "models"/ "checkpoints" / checkpoint_name / "latest.pt"), 
+                                    checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
                                     model_type = model_type,
                                     device = device,
                                     thresholds = [0.25, 0.50, 0.75])  
@@ -370,7 +385,7 @@ def microsam_epoch_loop(model_dir: str,
                     test_df.to_csv(test_path)
                     val_df =inst_seg_dir_wise(dir_path = val_dir, 
                                               epoch = ep, 
-                                              checkpoint_path = str(model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"), 
+                                              checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "best.pt"), 
                                               model_type = model_type,
                                               device = device,
                                               thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
@@ -383,7 +398,7 @@ def microsam_epoch_loop(model_dir: str,
     if val_dir is not None:
         val_df =inst_seg_dir_wise(dir_path = val_dir, 
                                   epoch = ep, 
-                                  checkpoint_path = str(model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"), 
+                                  checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "best.pt"), 
                                   model_type = model_type,
                                   device = device,
                                   thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
@@ -426,33 +441,29 @@ model_dir = "/workspace/ai_imaging_models/models/micro_sam"
 if not os.path.exists(model_dir):
     os.makedirs(model_dir)
 
-dest_dir_name = "micro_sam_comb_training"
+dest_dir_name = "testing_micro_sam_comb"
 ## what are the splits for the data 
 partition = ["train", "test", "validation"]
-# dest_dir = create_micro_sam_dir(original_dir = os.path.join(combined_dir, "patches"),
-#                                                dest_dir_name = dest_dir_name,
-#                                                partition = partition,
-#                                                scale_factor =  int(4),
-#                                                as_gray = True)
-dest_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/micro_sam_comb_training").expanduser().resolve()
-
+dest_dir = create_micro_sam_dir(original_dir = os.path.join(combined_dir, "patches"),
+                                               dest_dir_name = dest_dir_name,
+                                               partition = partition,
+                                               scale_factor =  int(4),
+                                               as_gray = True)
 ### ------------------------ loader variables ---------------------------------- 
 raw_key, label_key = "*.png", "*_seg.png"
-batch_size = 2  # the training batch size
+batch_size = 3  # the training batch size
 patch_shape = (512, 512)  # the size of patches for training
 train_instance_segmentation = True
 print_imgs = False
 ### declaring paths that are generated from create_micro_sam_dir
-data_root = Path(combined_dir).parent / dest_dir_name
-train_raw   = str(data_root / "train" / "image")  
-train_label = str(data_root / "train" / "seg_mask")
-test_raw    = str(data_root / "test"  / "image")
-test_label  = str(data_root / "test"  / "seg_mask")
+train_raw   = str(dest_dir / "train" / "image")  
+train_label = str(dest_dir / "train" / "seg_mask")
+test_raw    = str(dest_dir / "test"  / "image")
+test_label  = str(dest_dir / "test"  / "seg_mask")
 ### ---------------------------------------------------------------------------- 
 ### ------------------------ training variables -------------------------------- 
 n_objects_per_batch = 5  # the number of objects per batch that will be sampled
 device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
-n_epochs = 3  # how long we train (in epochs)
 model_type = "vit_b_lm"
 # The name of the checkpoint. The checkpoints will be stored in './checkpoints/<checkpoint_name>'
 mdy = strftime("%m%d%Y", gmtime()) 
@@ -512,7 +523,7 @@ microsam_epoch_loop(model_dir = model_dir,
                     f_one_nonimprove = int(50),
                     tolerance = float(0.01))
 
-### run training old
+### run training old do not uncomment -- will not run -- keepin in as example of original model 
 # sam_training.train_sam(
 #     name=checkpoint_name,
 #     save_root=model_dir,

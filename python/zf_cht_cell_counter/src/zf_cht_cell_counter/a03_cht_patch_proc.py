@@ -405,20 +405,18 @@ def dir_image_proc_cht(root_dir,
       # we consider "used angle" only if not flipped; if you flipped, you didn’t rotate
       rot_angle_true = 0.0 if flip_lr else float(root_name_spec["rot_angle"])
 
-    roi_meta_rows.append = ({
-    "root_name": root_name,
-    "flip_lr": bool(flip_lr),
-    "rot_angle_deg": rot_angle_true,
-    "cx": float(root_name_spec["x_mask"]),  
-    "cy": float(root_name_spec["y_mask"]),
-    "full_width": int(root_name_spec["full_width"]),
-    "bb_minr": int(bb_minr),
-    "bb_minc": int(bb_minc),
-    "pad_minr": int(pad_minr),
-    "pad_minc": int(pad_minc),
-    "patch_height": int(patch_height if patch_height is not None else cht_final_dim),
-    "cht_final_dim": int(cht_final_dim)
-    })
+      roi_meta_rows.append({
+                  "root_name": root_name,
+                  "flip_lr": bool(flip_lr),
+                  "rot_angle_deg": float(rot_angle_true),
+                  "cx": float(root_name_spec["x_mask"]),
+                  "cy": float(root_name_spec["y_mask"]),
+                  "full_width": int(img_np.shape[1]),  # or store in cht_info and read it
+                  "center_r": int(center_r),
+                  "center_c": int(center_c),
+                  "patch_height": int(patch_height if patch_height is not None else cht_final_dim),
+                  "cht_final_dim": int(cht_final_dim),
+              })
 
       if cell_seg_rot is not None:
           crop_cell_seg =  cell_seg_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]

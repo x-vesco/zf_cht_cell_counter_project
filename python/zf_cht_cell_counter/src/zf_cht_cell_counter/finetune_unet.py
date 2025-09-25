@@ -324,7 +324,7 @@ def cli(args):
             
     print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
     for t in ("train", "test", "validation"):
-        patch_height, cht_final_dim = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
+        patch_height, cht_final_dim< _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
                                                                   cht_train_dir = inf_dir / "crop_and_rotated" / t,
                                                                   patch_dir =  inf_dir / "patches" / t,
                                                                   patch_height = patch_height,

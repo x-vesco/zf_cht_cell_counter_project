@@ -36,6 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
                         help='''Inference directory: All images will be coppied to here, with CHT and HSPC infernence
                               -cell-counts will be found at this directory''')
+    parser.add_argument('--roi_dir', metavar='imagej.roi_dir', type=str, default=None,
+                        help='''Directory with imageJ .roi for points of comparision if running inter-human agreement analysis without segmented cells\
+                                defaults to NoneType''')
+    parser.add_argument('--name_of_annotator', metavar='who_counted_cells', type=str, default="Unknown",
+                        help='Name of annotator of cell-counter that created .rois')                                
     parser.add_argument('--json_path', metavar='metavar_json_path', type=str, default=Path.cwd(),
                         help='''If --img_type == "self_trained" need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json 
                                       note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
@@ -269,42 +274,47 @@ def cli(args: argparse.Namespace) -> int:
               
     if args.mode == "full":
         if args.img_type == "combined":
+            inter_roi_dfs = []
             if (Path(inf_dir) / split_small_dir).is_dir() and any((Path(inf_dir) / split_small_dir).iterdir()):
-                cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_small_dir,
-                                            cht_train_dir=Path(inf_dir) / split_small_dir / "crop_and_rotated",
-                                            patch_dir=Path(inf_dir) / split_small_dir / "patches",
-                                            patch_height=patch_height,
-                                            cht_final_dim=cht_final_dim["small"],
-                                            print_img=False,
-                                            create_weight_maps=True,
-                                            rotation_marigin=None)
+                _, _, small_roi_df = cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_small_dir,
+                                                          cht_train_dir=Path(inf_dir) / split_small_dir / "crop_and_rotated",
+                                                          patch_dir=Path(inf_dir) / split_small_dir / "patches",
+                                                          patch_height=patch_height,
+                                                          cht_final_dim=cht_final_dim["small"],
+                                                          print_img=False,
+                                                          create_weight_maps=True,
+                                                          rotation_marigin=None)
+                inter_roi_dfs.append(small_roi_df)                                            
             if (Path(inf_dir) / split_large_dir).is_dir() and any((Path(inf_dir) / split_large_dir).iterdir()):
-                cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_large_dir,
-                                            cht_train_dir=Path(inf_dir) / split_large_dir / "crop_and_rotated",
-                                            patch_dir=Path(inf_dir) / split_large_dir / "patches",
-                                            patch_height=patch_height,
-                                            cht_final_dim=cht_final_dim["large"],
-                                            print_img=False,
-                                            create_weight_maps=True,
-                                            rotation_marigin=None)  
+                _, _, large_roi_df = cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_large_dir,
+                                                          cht_train_dir=Path(inf_dir) / split_large_dir / "crop_and_rotated",
+                                                          patch_dir=Path(inf_dir) / split_large_dir / "patches",
+                                                          patch_height=patch_height,
+                                                          cht_final_dim=cht_final_dim["large"],
+                                                          print_img=False,
+                                                          create_weight_maps=True,
+                                                          rotation_marigin=None)  
+                inter_roi_dfs.append(large_roi_df)                                            
             if (Path(inf_dir) / split_between_dir).is_dir() and any((Path(inf_dir) / split_between_dir).iterdir()):
-                cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_between_dir,
-                                            cht_train_dir=Path(inf_dir) / split_between_dir / "crop_and_rotated",
-                                            patch_dir=Path(inf_dir) / split_between_dir / "patches",
-                                            patch_height=patch_height,
-                                            cht_final_dim=cht_final_dim["large"],
-                                            print_img=False,
-                                            create_weight_maps=True,
-                                            rotation_marigin=None)                                              
+                _, _, btw_roi_df = cht_proc.dir_image_proc_cht(root_dir=inf_dir / split_between_dir,
+                                                            cht_train_dir=Path(inf_dir) / split_between_dir / "crop_and_rotated",
+                                                            patch_dir=Path(inf_dir) / split_between_dir / "patches",
+                                                            patch_height=patch_height,
+                                                            cht_final_dim=cht_final_dim["large"],
+                                                            print_img=False,
+                                                            create_weight_maps=True,
+                                                            rotation_marigin=None) 
+                inter_roi_dfs.append(btw_roi_df)
+            roi_df = pd.concat(inter_roi_dfs, ignore_index=True)
         else:  
-            cht_proc.dir_image_proc_cht(root_dir=inf_dir,
-                                        cht_train_dir=Path(inf_dir) / "crop_and_rotated",
-                                        patch_dir=Path(inf_dir) / "patches",
-                                        patch_height=patch_height,
-                                        cht_final_dim=cht_final_dim,
-                                        print_img=False,
-                                        create_weight_maps=True,
-                                        rotation_marigin=None)      
+            _, _, roi_df = cht_proc.dir_image_proc_cht(root_dir=inf_dir,
+                                                      cht_train_dir=Path(inf_dir) / "crop_and_rotated",
+                                                      patch_dir=Path(inf_dir) / "patches",
+                                                      patch_height=patch_height,
+                                                      cht_final_dim=cht_final_dim,
+                                                      print_img=False,
+                                                      create_weight_maps=True,
+                                                      rotation_marigin=None)      
         if args.img_type == "combined":
             (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
             import pandas as pd
@@ -446,8 +456,23 @@ def cli(args: argparse.Namespace) -> int:
             combined_df = pd.merge(combined_df, config_df, how='left', on='stem')
             combined_df = combined_df.drop_duplicates()
             combined_df.to_csv(Path(inf_dir) / f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv", index=False)
+            
+            
+        ## optional run of comparing inter-human agreement if have ImageJ annotated .roi files
+        if args.roi_dir is not None:
+            print("Running Interhuman Agreement Comparision")
+            roi_dir = Path(args.roi_dir).expanduser().resolve()
+            assert roi_dir.exists(), f".roi dir provided but directory path not found: {roi_dir}"
+            utils.compute_annot_agreement_hungarian(roi_dir = str(roi_dir), 
+                                  root_dir = str(inf_dir / "stitched"), 
+                                  simp_npy = False, 
+                                  name_of_annotator = args.name_of_annotator,
+                                  print_overlap_img = True, 
+                                  min_pos_dis = 3,
+                                  cht_rot_df = roi_df,
+                                  ground_truth = "roi_dir")
     
-    return 0               
+    return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()

@@ -34,7 +34,7 @@ chem_screen_hspcs_patches = os.path.expanduser('~/network/X/Labs/Blaser/share/sh
 
 
 #  ## creating overlapping CHT patches in patch_dir
-csph = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+csph, _, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
                                                cht_train_dir = chem_screen_cht_dir,
                                                patch_dir = chem_screen_hspcs_patches,
                                                patch_height = None,

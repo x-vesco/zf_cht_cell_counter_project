@@ -32,7 +32,7 @@ unf.run_unet(model_path = cht_model_path,
               save_prob_maps = False,
               cellprob_threshold = 0.80)
 
-ph, cfd = cht_proc.dir_image_proc_cht(root_dir =  root_dir,
+ph, cfd< _ = cht_proc.dir_image_proc_cht(root_dir =  root_dir,
                                       cht_train_dir = os.path.join(root_dir, "crop_and_rotated"),
                                       patch_dir =  os.path.join(root_dir, "patches"),
                                       patch_height = 128,

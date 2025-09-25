@@ -19,7 +19,7 @@ hspc_model_path = "/workspace/ai_imaging_models/models/stdgreyconv_original_08_0
 root_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_cht_tram_screen_training_imgs/full_img_split/val_test/test/test"
 test_dir =  "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cs_val_DELETE"
 
-ph, cfd = cht_proc.dir_image_proc_cht(root_dir =  root_dir,
+ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir =  root_dir,
                                       cht_train_dir = os.path.join(test_dir, "crop_and_rotated"),
                                       patch_dir =  os.path.join(test_dir, "patches"),
                                       patch_height = 128,

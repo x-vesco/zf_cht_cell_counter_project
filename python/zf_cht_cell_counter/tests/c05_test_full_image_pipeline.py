@@ -44,7 +44,7 @@ cfd = None
 for n in names:
     print(f"Processing: {n}")
     print(f"Input patch_height={ph}, cht_final_dim={cfd}")
-    ph, cfd = cht_proc.dir_image_proc_cht(root_dir=os.path.join(base_path, "full_img_split", n),
+    ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(base_path, "full_img_split", n),
                                                    cht_train_dir = os.path.join(base_path, "crop_and_rotated", n),
                                                    patch_dir =  os.path.join(base_path, "patches", n),
                                                    patch_height = ph,

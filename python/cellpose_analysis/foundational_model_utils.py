@@ -72,7 +72,7 @@ def create_crop_image_folders(
         for n in names:
             print(f"Processing: {n}")
             print(f"Input patch_height={init_ph}, cht_final_dim={cfd}")
-            init_ph, cfd = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_large_dir), "full_img_split", n),
+            init_ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_large_dir), "full_img_split", n),
                                                        cht_train_dir = os.path.join(str(new_large_dir), "crop_and_rotated", n),
                                                        patch_dir =  os.path.join(str(new_large_dir), "patches", n),
                                                        patch_height = init_ph,
@@ -96,7 +96,7 @@ def create_crop_image_folders(
         for n in names:
             print(f"Processing: {n}")
             print(f"Input patch_height={init_ph}, cht_final_dim={small_cfd}")
-            _, small_cfd = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_small_dir), "full_img_split", n),
+            _, small_cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_small_dir), "full_img_split", n),
                                                        cht_train_dir = os.path.join(str(new_small_dir), "crop_and_rotated", n),
                                                        patch_dir =  os.path.join(str(new_small_dir), "patches", n),
                                                        patch_height = init_ph,
