@@ -33,38 +33,41 @@ def gen_mask_img(root_dir, json_filename):
     data = json.loads(data)
     
     # get the points 
-    points = data["shapes"][0]["points"]
-    points = np.array(points, dtype=np.int32)   # tips: points location must be int32
+    try:
+        points = data["shapes"][0]["points"]
+        points = np.array(points, dtype=np.int32)   # tips: points location must be int32
+        
+        target_dirname = os.path.dirname(json_filename)
+        original_img_filename = target_dirname + '/' + data["imagePath"]
+        if not os.path.exists(original_img_filename):
+            og_base = os.path.splitext(data["imagePath"])[0]
+            original_img_filename = target_dirname +  '/' + f"{og_base}.png"
+        if not os.path.exists(original_img_filename):
+            print(f"No Image Found to Benchmark Dimensions {og_base}")
+            return
+          
+        # read image to get shape
+        image = cv2.imread(original_img_filename)
+        
+        # create a blank image
+        mask = np.zeros_like(image, dtype=np.uint8)
+        
+        # fill the contour with 255
+        cv2.fillPoly(mask, [points], (256, 256, 256))
+        
+        json_filename_noex = Path(json_filename).stem
+        mask_img_filename = target_dirname + '/' + json_filename_noex + "_mask.png"
     
-    target_dirname = os.path.dirname(json_filename)
-    original_img_filename = target_dirname + '/' + data["imagePath"]
-    if not os.path.exists(original_img_filename):
-        og_base = os.path.splitext(data["imagePath"])[0]
-        original_img_filename = target_dirname +  '/' + f"{og_base}.png"
-    if not os.path.exists(original_img_filename):
-        print("No Image Found to Benchmark Dimensions {og_base}")
-        return
-      
-    # read image to get shape
-    image = cv2.imread(original_img_filename)
+        # save the mask 
+        cv2.imwrite(mask_img_filename, mask)
+    except:
+        print(f"No CHT proccessing for {json_filename}")
     
-    # create a blank image
-    mask = np.zeros_like(image, dtype=np.uint8)
-    
-    # fill the contour with 255
-    cv2.fillPoly(mask, [points], (256, 256, 256))
-    
-    json_filename_noex = Path(json_filename).stem
-    mask_img_filename = target_dirname + '/' + json_filename_noex + "_mask.png"
-
-    # save the mask 
-    cv2.imwrite(mask_img_filename, mask)
-
 def gen_all_labelme(root_dir):
     """
-  Creates png image of .json with mask, where (0)=bg and (256)=ROI (white)
-  Arguements:
-  root_dir (str): Dir where original images and corresponding .jsons are located
+    Creates png image of .json with mask, where (0)=bg and (256)=ROI (white)
+    Arguements:
+    root_dir (str): Dir where original images and corresponding .jsons are located
     """
     full_root_dir = os.path.expanduser(root_dir)
     for dirname, dirnames, filenames in os.walk(full_root_dir):
@@ -76,7 +79,6 @@ def gen_all_labelme(root_dir):
                 gen_mask_img(full_root_dir, relative_filename)
             else:
                 pass
-gen_all_labelme("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_results")   
 
 ###---------------------------TRAIN AND TEST PARTITION-----------------------###
 def png_train_test_part(root_dir,

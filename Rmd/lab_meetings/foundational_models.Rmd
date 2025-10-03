@@ -1,0 +1,64 @@
+---
+title: "Foudational Models Comparision for HSPC Segmentation"
+author: "Xavier Vesco"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, 
+                      message = FALSE,
+                      warning = FALSE,
+                      fig.align = "center", 
+                      dev = "cairo_pdf", 
+                      dpi = 300,
+                      fig.width = 6,   # Width of the plot in inches
+                      fig.height = 4   # Height of the plot in inches
+                      )
+options(dplyr.summarise.inform = FALSE)
+source(here::here("R/low_res_initial_analysis.R"))
+source(here::here("R/high_res_initial_analysis.R"))
+
+```
+
+## Introduction
+
+For each of these methods, steps were taken to ensure that our training
+images, which were originally 128x128 pixel patches of the HSPC region
+reflected the training images provided to Cellpose-SAM, Stardist, and
+micro-SAM. For Cellpose, images were resized to 256x256 to reflect the
+parameters used to train these images and underwent the same
+normalization of these images. The Stardist images were also sized to
+256x256 and converted to greyscale to reflect Stardist's training images
+and average size of cell. Lastly, micro-SAM images were resized to
+512x512 pixels, which allowed for a more comparable size of average ROI.
+
+Each of the scripts that allowed for this analysis can be found at:\
+-`~/xavier_workspace/cellpose_r_modeling/python/comparision_analysis`
+
+**Images:**
+
+-   location:
+    `network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_rename_keyence_dir_rename_chemscreen_dir`
+
+-   train images:
+
+    -   full size: 17
+
+    -   results in patches:
+
+-   test images:
+
+    -   full size: 143
+
+    -   patches:
+
+-   validation images:
+
+    -   full size: 17
+
+    -   results in patches

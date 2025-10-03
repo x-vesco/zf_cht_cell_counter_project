@@ -1671,6 +1671,7 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
                         shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
             except Exception as e:
                 print(f"Failed to convert to png {file_path}: {e}")
+    ## now generate _mask.png images from .json for CHT annotations
     prp.gen_all_labelme(str(new_dir))          
 
 # root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")

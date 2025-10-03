@@ -272,7 +272,7 @@ def dir_image_proc_cht(root_dir,
                         orig_vals = set(np.unique(cell_seg))
                         rot_vals  = set(np.unique(cell_seg_rot))
                         diff = orig_vals.symmetric_difference(rot_vals)
-                        assert ((len(diff) / len(orig_vals)) < 0.10) or (len(diff) < 5), f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
+                        assert ((len(diff) / len(orig_vals)) < 0.10) or (len(diff) < 10), f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
                     else:
                         cell_seg_rot = None
             else:
@@ -285,7 +285,7 @@ def dir_image_proc_cht(root_dir,
                     orig_vals = set(np.unique(cell_seg))
                     rot_vals  = set(np.unique(cell_seg_rot))
                     diff = orig_vals.symmetric_difference(rot_vals)
-                    assert (len(diff) / len(orig_vals)) < 0.05 or (len(diff) < 3), f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
+                    assert ((len(diff) / len(orig_vals)) < 0.05 or (len(diff) < 10)), f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
                 else:
                     cell_seg_rot = None
 

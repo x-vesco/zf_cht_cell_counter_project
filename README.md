@@ -6,11 +6,11 @@ The goal of `cellpose_r_modeling` is to train a computer vision model that can a
 
 ## Running Cell Counter Inference On Your Own Files: Available commands:
 
-For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds directory
+For all commands please access: this conda env `zf_cht_cell_counter_test`
 
-`cd network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds`
+In **terminal**, run `conda activate zf_cht_cell_counter_test`  
 
-### run_zf_counter.sh
+### run_unet
 
 -   This documentation is currently geared towards the Blaser laboratory and will be updated once I make this tool more usable by all by adding in a correct dependency system so I am not reliant on Conda envs.
 
@@ -37,7 +37,7 @@ For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/z
 #### **Options**
 
 ```         
-./run_zf_counter.sh \
+run_unet \
   --img_dir "/path/to/images" \
   --img_type [chem_screen|keyence|combined] \
   --mode [tail|full] \
@@ -48,18 +48,16 @@ For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/z
 
 #### Examples
 
+For **all examples**: 1st run in terminal: `conda activate zf_cht_cell_counter_test`  
+
+(zf_cht_cell_counter_test) should now be to the left of your user ID on the command line
+
 ##### **Keyence**
-
-1st, navigate to:
-
-```         
-cd network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds
-```
 
 2nd, copy below into the command line:
 
 ```         
-./run_zf_counter.sh \
+run_unet \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_keyence_dir" \
   --img_type keyence \
   --mode full \
@@ -69,16 +67,8 @@ cd network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds
 
 ##### **Chem Screen**
 
-1st, navigate to:
-
 ```         
-cd network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds
-```
-
-2nd, copy below into the command line:
-
-```         
-./run_zf_counter.sh \
+run_unet \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_chemscreen_dir" \
   --img_type chem_screen \
   --mode full \
@@ -88,16 +78,8 @@ cd network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds
 
 ##### **Combined Approach**
 
-1st, navigate to:
-
 ```         
-cd network/X/Labs/Blaser/share/shared_projects/zf_counter_cmds
-```
-
-2nd, copy below into the command line:
-
-```         
-./run_zf_counter.sh   
+run_unet \  
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_combined_dir" \  
   --img_type combined \  
   --mode full \  
@@ -132,7 +114,9 @@ inf_dir/                                # Main inference output directory
 └── inf_dir_cellcounts_MM_DD_YYYY.csv # CSV: filename, cell counts, cell sizes
 ```
 
-### finetune_zf_counter.sh
+### finetune_unet
+
+Please make sure that `zf_cht_cell_counter_test` is the Conda enviroment!
 
 #### **Paths, Models, + Modes**
 
@@ -252,7 +236,7 @@ inf_dir/                      # inference output root
 ##### **Keyence**
 
 ```         
-./finetune_zf_counter.sh \
+finetune_unet \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_keyence_dir" \
   --inf_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_keyence" \
   --model_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_keyence" \
@@ -264,7 +248,7 @@ inf_dir/                      # inference output root
 ##### **Chem Screen**
 
 ```         
-./finetune_zf_counter.sh \
+finetune_unet \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_chemscreen_dir" \
   --inf_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_chemscreen" \
   --model_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_chemscreen" \
@@ -276,7 +260,7 @@ inf_dir/                      # inference output root
 ##### **No Pre-Trained**
 
 ```         
-./finetune_zf_counter.sh \
+finetune_unet \
   --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_combined_dir" \
   --inf_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_combined" \
   --mode full \
@@ -297,8 +281,8 @@ inf_dir/                      # inference output root
   --perc_test 0.10 \
   --perc_val 0.10
   
-./finetune_zf_counter.sh \
-  --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_ex" \
+finetune_unet \
+  --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_imgs" \
   --inf_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_results" \
   --mode full \
   --model_dir "/workspace/ai_imaging_models/models" \
