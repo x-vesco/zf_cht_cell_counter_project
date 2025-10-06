@@ -1,0 +1,72 @@
+---
+title: "Cellpose SAM - Results and Documentation"
+author: "Xavier Vesco"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: null
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r, echo = FALSE, message = FALSE}
+library(reticulate)
+library(tidyverse)
+library(knitr)
+reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
+source('~/xavier_workspace/cellpose_r_modeling/R/cellpose/cellpose_sam_analysis.R')
+```
+
+*TLDR: Finding/standardizing image data sets found in foundational
+models for image embedding comparison with ground truth labels*
+
+## Cellpose - SAM
+
+### Nuclei
+
+Leaving until last due to difficulties of sourcing from many different studies.
+
+### TissueNet
+
+### Livecell
+
+### YeaZ
+
+### Omnipose phase-contrast
+
+### Omnipose fluorescent
+
+### DeepBacs
+
+## Micro - SAM (Only those for Light Microscopy Dataset)
+
+-   More information can be found here
+    (<https://github.com/computational-cell-analytics/micro-sam/blob/master/doc/datasets/lm_v2.md>)
+
+-   LIVECell: containing cell segmentation annotations for
+    phase-contrast microscopy.
+
+-   DeepBacs:
+
+-   TissueNet: containing cell segmentation annotations in tissues
+    imaged with fluorescence light microscopy
+
+-   PlantSeg (Root): containing cell segmentation annotations in plant
+    roots imaged with fluorescence lightsheet microscopy.
+
+-   NeurIPS CellSeg: containg cell segmentation annotations in
+    phase-contrast, brightfield, DIC and fluorescence microscopy.
+
+-   CTC (Cell Tracking Challenge): containing cell segmentation
+    annotations in different label-free and fluorescence microscopy
+    settings. We make use of the following CTC datasets: BF-C2DL-HSC,
+    BF-C2DL-MuSC, DIC-C2DH-HeLa, Fluo-C2DL-Huh7, Fluo-C2DL-MSC,
+    Fluo-N2DH-SIM+, PhC-C2DH-U373, PhC-C2DL-PSC"]
+
+### Stardist
+
+-   DSB Nucleus Segmentation: containing nucleus segmentation
+    annotations in fluorescence microscopy.\
+    We make use of this subset of the data.
