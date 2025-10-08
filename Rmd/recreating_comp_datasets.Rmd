@@ -24,21 +24,181 @@ models for image embedding comparison with ground truth labels*
 
 ## Cellpose - SAM
 
+### Cyto2
+
+Source: <https://www.cellpose.org/dataset> 
+Name: cyto2\
+folder: None \ 
+ext: ".tif" \ 
+exclude_file : ["mask"] \ 
+exclude_folder: None \ 
 ### Nuclei
 
-Leaving until last due to difficulties of sourcing from many different studies.
+Source: <https://doi.org/10.1038/s41592-020-01018-x> 
+Name: nuclei \
+folder: None \  
+ext: [".tif", ".png"] \ 
+exclude_file: "mask" \ 
+exclude_folder: ["Annotations", "monuseg_preproc", "stage1_test", "masks", "bbc038v1"] \ 
+
+[BBBC038v1](https://bbbc.broadinstitute.org/BBBC038), available from the Broad Bioimage Benchmark Collection\  
+Downloaded: stage_1_train.zip \
+Downloaded: stage_1_train.zip \
+named: "bbc038v1" \ 
+**Note** - Excluding from analysis due to overlap with DSB database from Stardist
+
+
+[BBBC039v1](https://bbbc.broadinstitute.org/BBBC039), which consists of 200 fluorescent images of U2OS osteosarcoma cells with the Hoechst stain \  
+Downloaded images.zip \ 
+named: "bbc039v1" \
+
+[MoNuSeg](https://monuseg.grand-challenge.org/Data/), which consists of 30 H&E stained histological images of various human organs51 \ 
+We divided each of these images into nine separate images. We inverted the polarity of these images so that foreground nuclear pixels had higher intensity values than the background, which is more similar to fluorescence images
+Downloaded:  MoNuSeg 2018 Training data
+named: "monuseg"
+
+ this code was created with ChatGPT -- and then reviewed / revised by student \ 
+```{r}
+tile_invert_3x3_dir <- function(src_dir,
+                                dst_dir,
+                                exts = c("tif","tiff","png","jpg","jpeg","bmp","webp"),
+                                recursive = TRUE) {
+  src_dir <- normalizePath(src_dir, mustWork = TRUE)
+  dir.create(dst_dir, showWarnings = FALSE, recursive = TRUE)
+  files <- list.files(src_dir, pattern = paste0("\\.(", paste(exts, collapse="|"), ")$"),
+                      full.names = TRUE, recursive = recursive, ignore.case = TRUE)
+  if (length(files) == 0) {
+    message("No images found. Check extensions or path.")
+    return(invisible(NULL))
+  }
+
+  dir.create(dst_dir, recursive = TRUE, showWarnings = FALSE)
+
+  for (f in files) {
+    # read image; 
+    img_all <- tryCatch(image_read(f), error = function(e) NULL)
+    if (is.null(img_all)) { message("[skip] can't read: ", f); next }
+    img <- img_all[1]
+
+    info <- image_info(img)
+    W <- info$width; H <- info$height; depth <- info$depth
+    # compute 3x3 tiles 
+    ws <- c(floor(W/3), floor(W/3), W - 2*floor(W/3))
+    hs <- c(floor(H/3), floor(H/3), H - 2*floor(H/3))
+
+    # invert (per channel), preserves bit depth internally
+    img_inv <- image_negate(img)
+
+    # build output dir: keep one parent folder + filename stem to avoid collisions
+    parent_name <- basename(dirname(f))
+    stem <- tools::file_path_sans_ext(basename(f))
+    dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+
+    # crop + save
+    x_off <- 0
+    for (c in 1:3) {
+      w <- ws[c]
+      y_off <- 0
+      for (r in 1:3) {
+        h <- hs[r]
+        # geometry string: "<width>x<height>+<x>+<y>"
+        geom <- sprintf("%dx%d+%d+%d", w, h, x_off, y_off)
+        tile <- image_crop(img_inv, geom)
+
+        # choose extension (keep original)
+        ext <- tolower(tools::file_ext(f))
+        out_path <- file.path(dst_dir, sprintf("%s_r%dc%d.%s", stem, r-1, c-1, ext))
+
+        # write, asking magick to keep 16-bit if present
+        # (depth argument is a hint; formats like TIFF/PNG will honor 16-bit)
+        image_write(tile, path = out_path, depth = ifelse(depth >= 16, 16, 8))
+
+        y_off <- y_off + h
+      }
+      x_off <- x_off + w
+    }
+
+    message(sprintf("[ok] %s → %s", basename(f), out_dir))
+  }
+  invisible(NULL)
+}
+
+shared_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/nuclei"
+in_dir = "monuseg_preproc/MoNuSeg 2018 Training Data/Tissue Images"
+out_dir = "monuseg"
+
+tile_invert_3x3_dir(file.path(shared_dir, in_dir), file.path(shared_dir, out_dir))
+```
+
+[ISBI 2009](https://murphylab.web.cmu.edu/data/2009_ISBI_Nuclei.html), which consists of 97 fluorescent images of U2OS cells and NIH3T3 cells52 \ 
 
 ### TissueNet
 
+I am going to download using their API package
+
+```{python}
+from deepcell.datasets import TissueNet
+
+tissuenet = TissueNet(version='1.1')
+xtrain, ytrain, metatrain = tissuenet.load_data(split='train')
+```
+
 ### Livecell
+
+Source: <https://sartorius-research.github.io/LIVECell/>
+Name: livecell \
+folder: None \  
+ext: [".tif"] \ 
+exclude_file: None \ 
+exclude_folder: ["livecell_test_images"] \ 
 
 ### YeaZ
 
+Source: <https://www.epfl.ch/labs/lpbs/data-and-software/>\
+Name: yeaz \
+folder: None \  
+ext: [".tif"] \ 
+exclude_file: ["mask"] \ 
+exclude_folder: None \ 
+
+
 ### Omnipose phase-contrast
+
+Source: <https://github.com/stardist/stardist?tab=readme-ov-file> \
+Name: omni_bact_phase \
+folder: "train_sorted" \  
+ext: [".tif"] \ 
+exclude_file: ["_masks"] \ 
+exclude_folder: ["test_sorted"] \ 
 
 ### Omnipose fluorescent
 
+Source: <https://github.com/stardist/stardist?tab=readme-ov-file> \
+Name: omni_bact_fluor \
+folder: "train_sorted" \  
+ext: [".tif"] \ 
+exclude_file: ["_masks"] \ 
+exclude_folder: ["test_sorted"] \ 
+
 ### DeepBacs
+
+Source: <https://zenodo.org/records/5551009> \
+Name: deepbacs \
+folder: "source" \  
+ext: [".tif"] \ 
+exclude_file: None \ 
+exclude_folder: ["target"] \ 
+
+## Stardist
+
+### DSB Nucleus Segmentation
+
+Source: <https://github.com/stardist/stardist?tab=readme-ov-file> \
+Name: dsb2018 \
+folder: "train" \  
+ext: [".tif"] \ 
+exclude_file: None \ 
+exclude_folder: ["test", "masks"] \ 
 
 ## Micro - SAM (Only those for Light Microscopy Dataset)
 
@@ -56,17 +216,278 @@ Leaving until last due to difficulties of sourcing from many different studies.
 -   PlantSeg (Root): containing cell segmentation annotations in plant
     roots imaged with fluorescence lightsheet microscopy.
 
+-       Will not use due to the 3D dimensionality of the data not being a clear           point of comparision with our data. 
+
 -   NeurIPS CellSeg: containg cell segmentation annotations in
-    phase-contrast, brightfield, DIC and fluorescence microscopy.
+    phase-contrast, brightfield, DIC and fluorescence microscopy. -
+    <https://zenodo.org/records/10719375> - Training-labeled.zip
+
+Source: <https://zenodo.org/records/10719375> \
+Name: neur_ips \
+folder: "Training-labeled/train" \  
+ext: [".bmp"] \ 
+exclude_file: ["_masks"] \ 
+exclude_folder: ["labels"] \ 
 
 -   CTC (Cell Tracking Challenge): containing cell segmentation
     annotations in different label-free and fluorescence microscopy
     settings. We make use of the following CTC datasets: BF-C2DL-HSC,
     BF-C2DL-MuSC, DIC-C2DH-HeLa, Fluo-C2DL-Huh7, Fluo-C2DL-MSC,
-    Fluo-N2DH-SIM+, PhC-C2DH-U373, PhC-C2DL-PSC"]
+    Fluo-N2DH-SIM+, PhC-C2DH-U373, PhC-C2DL-PSC"] -
+    <https://celltrackingchallenge.net/2d-datasets/>
 
-### Stardist
+Source: <https://celltrackingchallenge.net/2d-datasets/> \
+Name: ctc \
+folder: None \  
+ext: [".tif"] \ 
+exclude_file: ["track", "seg", "mask"]\ 
+exclude_folder: ["01_ERR_SEG", "02_ERR_SEG", "01_GT", "02_GT"] \ 
 
 -   DSB Nucleus Segmentation: containing nucleus segmentation
     annotations in fluorescence microscopy.\
     We make use of this subset of the data.
+
+Now making this all into a dictionary --> .json so we can load in next scripts 
+```{python}
+import json, pathlib
+import os
+
+dir_interest = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision")
+json_path = os.path.join(dir_interest, "dataset_index.json")
+
+
+DATASETS_DICT = {
+    # --- Cellpose - SAM ---
+    "cyto2": {
+        "source": "https://www.cellpose.org/dataset",
+        "folder": None,
+        "ext": [".png"],
+        "exclude_file": ["mask"],
+        "exclude_folder": [],
+    },
+    "nuclei": {
+        "source": "https://doi.org/10.1038/s41592-020-01018-x",
+        "folder": None,
+        "ext": [".tif", ".png"],
+        "exclude_file": ["mask"],
+        "exclude_folder": ["Annotations", "monuseg_preproc", "stage1_test", "masks", "bbc038v1"]
+    },
+    # --- LiveCELL / YeaZ ---
+    "livecell": {
+        "source": "https://sartorius-research.github.io/LIVECell/",
+        "folder": None,
+        "ext": [".tif"],
+        "exclude_file": [],
+        "exclude_folder": ["livecell_test_images"],
+    },
+    "yeaz": {
+        "source": "https://www.epfl.ch/labs/lpbs/data-and-software/",
+        "folder": None,
+        "ext": [".tif"],
+        "exclude_file": ["mask"],
+        "exclude_folder": [],
+    },
+    # --- Omnipose (bacteria) ---
+    "omni_bact_phase": {
+        "source": "https://github.com/stardist/stardist?tab=readme-ov-file",
+        "folder": "train_sorted",
+        "ext": [".tif"],
+        "exclude_file": ["_masks"],
+        "exclude_folder": ["test_sorted"],
+    },
+    "omni_bact_fluor": {
+        "source": "https://github.com/stardist/stardist?tab=readme-ov-file",
+        "folder": "train_sorted",
+        "ext": [".tif"],
+        "exclude_file": ["_masks"],
+        "exclude_folder": ["test_sorted"],
+    },
+
+    # --- DeepBacs ---
+    "deepbacs": {
+        "source": "https://zenodo.org/records/5551009",
+        "folder": "source",
+        "ext": [".tif"],
+        "exclude_file": [],
+        "exclude_folder": ["target"],
+    },
+
+    # --- StarDist: DSB 2018 nuclei ---
+    "dsb2018": {
+        "source": "https://github.com/stardist/stardist?tab=readme-ov-file",
+        "folder": "train",
+        "ext": [".tif"],
+        "exclude_file": [],
+        "exclude_folder": ["test", "masks"],
+    },
+
+    # --- Micro-SAM: NeurIPS CellSeg ---
+    "neur_ips": {
+        "source": "https://zenodo.org/records/10719375",
+        "folder": None,
+        "ext": [".bmp"],
+        "exclude_file": ["_masks"],
+        "exclude_folder": ["labels"],
+    },
+
+    # --- Micro-SAM: CTC subsets ---
+    "ctc": {
+        "source": "https://celltrackingchallenge.net/2d-datasets/",
+        "folder": None,
+        "ext": [".tif"],
+        "exclude_file": ["track", "seg", "mask"],
+        "exclude_folder": ["01_ERR_SEG", "02_ERR_SEG", "01_GT", "02_GT"],
+    },
+}
+with open(json_path, mode="w", encoding="utf-8") as w:
+    json.dump(DATASETS_DICT, w)
+```
+
+
+ now building file index for all possible images
+```{python}
+import os
+from pathlib import Path
+import json
+from typing import Dict, List, Optional
+
+def collect_images_for_key(
+    root: Path,
+    folder: Optional[str],
+    exts: List[str],
+    exclude_file: List[str],
+    exclude_folder: List[str],
+) -> List[str]:
+    """
+    Walk 'root/folder' (or 'root' if folder is None) and return matching image paths.
+    - exts: list like [".tif", ".png"] (case-insensitive)
+    - exclude_file: substrings that must NOT appear in the filename (case-insensitive)
+    - exclude_folder: names of directories to skip entirely (match by directory name, case-insensitive)
+    """
+    search_root = root / folder if folder else root
+    if not search_root.exists():
+        return []
+
+    exts_lc = {e.lower() for e in exts}
+    excl_file_lc = [s.lower() for s in exclude_file]
+    excl_folder_lc = {s.lower() for s in exclude_folder}
+
+    results: List[str] = []
+    for dirpath, dirnames, filenames in os.walk(search_root):
+        # remove excluded dirs from traversal in-place (case-insensitive match on name only)
+        dirnames[:] = [d for d in dirnames if d.lower() not in excl_folder_lc]
+
+        for fn in filenames:
+            p = Path(dirpath) / fn
+            # extension check
+            if p.suffix.lower() not in exts_lc:
+                continue
+            # filename substring exclusions
+            fn_lc = fn.lower()
+            if any(sub in fn_lc for sub in excl_file_lc):
+                continue
+            results.append(str(p))
+    return sorted(results)
+
+
+def build_dataset_index(
+    datasets_dict: Dict[str, dict],
+    base_dir: str,
+    save_json: Optional[str] = None,
+) -> Dict[str, List[str]]:
+    """
+    For each key in datasets_dict, assume the on-disk location is:
+        base_dir / <key> / <folder or .>
+    Collect matching images according to each entry's rules.
+    If save_json is given, write the index to that file.
+    """
+    base = Path(os.path.expanduser(base_dir)).resolve()
+    out: Dict[str, List[str]] = {}
+
+    for key, meta in datasets_dict.items():
+        # Required fields with fallbacks
+        source = meta.get("source")
+        folder = meta.get("folder")
+        exts = meta.get("ext") or []
+        exclude_file = meta.get("exclude_file") or []
+        exclude_folder = meta.get("exclude_folder") or []
+
+        root_for_key = base / key
+        files = collect_images_for_key(
+            root=root_for_key,
+            folder=folder,
+            exts=exts,
+            exclude_file=exclude_file,
+            exclude_folder=exclude_folder,
+        )
+        out[key] = files
+        print(f"[{key}] {len(files)} files (root={root_for_key}, folder={folder})")
+
+    if save_json:
+        Path(save_json).parent.mkdir(parents=True, exist_ok=True)
+        with open(save_json, "w", encoding="utf-8") as f:
+            json.dump(out, f, indent=2, ensure_ascii=False)
+        print(f"Saved index to: {save_json}")
+
+    return out
+  
+BASE_DIR = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision"
+INDEX_JSON = os.path.join(os.path.expanduser(BASE_DIR), "dataset_files_index.json")
+
+files_index = build_dataset_index(DATASETS_DICT, base_dir=BASE_DIR, save_json=INDEX_JSON)
+
+# Example: peek at one key
+print(len(files_index.get("ctc", [])))
+print(files_index["ctc"][:5])
+```
+
+Now going to create a dictionary for our own images -- creating 3 groups \ 
+Batch 1 - ChemScreen \ 
+Batch 2 - ChemScreen \ 
+Batch 3 - RunxMcherry \
+
+```{python}
+import os
+from pathlib import Path
+import json
+from typing import Dict, List, Optional
+
+BASE_DIR = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision"
+OUR_JSON = os.path.join(os.path.expanduser(BASE_DIR), "blaser_lab_files_index.json")
+
+runx_d = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/patches/train")
+sc_d = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/patches/train")
+runx_files = os.listdir(our_train_dir)
+chem_files = os.listdir(sc_train_dir)
+
+rmc = []
+fc = []
+sc = []
+bad_suffix = (".npy", "_mask.png")
+
+for f in runx_files:
+    if f.startswith("runx_mcherry") and not f.endswith(bad_suffix):
+        rmc.append(os.path.join(runx_d, f))
+for l in chem_files:        
+    if ("11082024" in l or "10122024" in l) and not (l.startswith("runx_mcherry") or l.endswith(bad_suffix)):
+        fc.append(os.path.join(sc_d, l))
+    if "08292025" in l and not (l.startswith("runx_mcherry") or l.endswith(bad_suffix)):
+        sc.append(os.path.join(sc_d, l))
+
+our_files_dict = {
+  "keyence": rmc,
+  "chem_screen_original": fc,
+  "chem_screen_noisy": sc,
+}
+
+with open(OUR_JSON, "w", encoding="utf-8") as f:
+    json.dump(our_files_dict, f, indent=2, ensure_ascii=False)
+print(f"Saved index to: {OUR_JSON}")
+```
+
+This is simple, ugly code but it creates the correct directory:
+
+
+Now we are going to here -- 
+https://medium.com/@jeremy-k/unlocking-openai-clip-part-2-image-similarity-bf0224ab5bb0
+
