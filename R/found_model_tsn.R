@@ -135,3 +135,59 @@ tsne_plots <- plot_by_grouping(all_embed_df = all_embed, groupings = found_group
 ## saving for a second to show dr. blaser
 save(tsne_plots, file = file.path(basedir, "tsne_comp_plots.Rda"))
 save(tsne_labelled, file = file.path(basedir, "tsne_all_plot.Rda"))
+
+
+
+## now creating heat-maps
+library(ComplexHeatmap)
+
+## convert to matrix
+cos_arr <- as.data.frame(cos_arr)
+rownames(cos_arr) <- cos_arr$path
+cos_mat <- as.matrix(cos_arr[, -1])
+keys <- sort(unique(all_embed$key))
+pairs_mat <- combinations(n = length(keys), r = 2, v = keys, repeats.allowed = TRUE)
+out <- vector("list", ncol(key_combs))
+for (r in seq_len(nrow(pairs_mat))) {
+  pair  <- pairs_mat[r, ]
+  first <- pair[1]
+  sec   <- pair[2]
+
+  f_vec <- all_embed %>% filter(key == first) %>% pull(path)
+  s_vec <- all_embed %>% filter(key == sec)   %>% pull(path)
+
+  subset <- cos_mat[rownames(cos_mat) %in% f_vec, colnames(cos_mat) %in% s_vec]
+
+  n_cells <- length(subset)
+  out[[r]] <- tibble(
+    key1   = first,
+    key2   = sec,
+    n      = n_cells,
+    mean   = if (n_cells) mean(subset,   na.rm = TRUE) else NA_real_,
+    median = if (n_cells) median(subset, na.rm = TRUE) else NA_real_
+  )
+}
+
+pair_stats <- bind_rows(out)
+
+# ensure all keys appear on both axes, even if some pairs are missing
+keys <- sort(unique(c(pair_stats$key1, pair_stats$key2)))
+plot_df <- pair_stats %>%
+  complete(key1 = keys, key2 = keys) %>%
+  mutate(
+    key1 = factor(key1, levels = keys),
+    key2 = factor(key2, levels = keys)
+  )
+
+# Option A: show MEAN; mask lower triangle if you only want upper
+plot_df_mean <- plot_df %>%
+  mutate(mean_mask = ifelse(as.integer(key1) <= as.integer(key2), mean, NA_real_))
+
+ggplot(plot_df_mean, aes(key1, key2, fill = mean_mask)) +
+  geom_tile() +
+  coord_fixed() +
+  scale_fill_viridis_c(option = "C", na.value = "grey95", name = "Mean") +
+  labs(x = NULL, y = NULL, title = "Group–Group Mean (upper triangle)") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1))
+
