@@ -8,9 +8,12 @@ The goal of `cellpose_r_modeling` is to train a computer vision model that can a
 
 For all commands please access: this conda env `zf_cht_cell_counter_test`
 
-In **terminal**, run `conda activate zf_cht_cell_counter_test`  
+In **terminal**, run `conda activate zf_cht_cell_counter_test`
 
-### run_unet
+**Note:** If you are experiencing errors related to cuda, please run `unset LD_LIBRARY_PATH` in the terminal, and then run `echo "$LD_LIBRARY_PATH` to confirm there is no conflicting shared library.
+\ If there are no set paths, there should be no output printed.
+
+### run_count
 
 -   This documentation is currently geared towards the Blaser laboratory and will be updated once I make this tool more usable by all by adding in a correct dependency system so I am not reliant on Conda envs.
 
@@ -37,7 +40,7 @@ In **terminal**, run `conda activate zf_cht_cell_counter_test`
 #### **Options**
 
 ```         
-run_unet \
+run_count \
   --img_dir "/path/to/images" \
   --img_type [chem_screen|keyence|combined] \
   --mode [tail|full] \
@@ -48,7 +51,7 @@ run_unet \
 
 #### Examples
 
-For **all examples**: 1st run in terminal: `conda activate zf_cht_cell_counter_test`  
+For **all examples**: 1st run in terminal: `conda activate zf_cht_cell_counter_test`
 
 (zf_cht_cell_counter_test) should now be to the left of your user ID on the command line
 
@@ -57,7 +60,7 @@ For **all examples**: 1st run in terminal: `conda activate zf_cht_cell_counter_t
 2nd, copy below into the command line:
 
 ```         
-run_unet \
+run_count \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_keyence_dir" \
   --img_type keyence \
   --mode full \
@@ -68,7 +71,7 @@ run_unet \
 ##### **Chem Screen**
 
 ```         
-run_unet \
+run_count \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_chemscreen_dir" \
   --img_type chem_screen \
   --mode full \
@@ -79,7 +82,7 @@ run_unet \
 ##### **Combined Approach**
 
 ```         
-run_unet \  
+run_count \  
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/testing_combined_dir" \  
   --img_type combined \  
   --mode full \  
@@ -114,7 +117,7 @@ inf_dir/                                # Main inference output directory
 └── inf_dir_cellcounts_MM_DD_YYYY.csv # CSV: filename, cell counts, cell sizes
 ```
 
-### finetune_unet
+### train_count
 
 Please make sure that `zf_cht_cell_counter_test` is the Conda enviroment!
 
@@ -236,7 +239,7 @@ inf_dir/                      # inference output root
 ##### **Keyence**
 
 ```         
-finetune_unet \
+train_count \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_keyence_dir" \
   --inf_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_keyence" \
   --model_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_keyence" \
@@ -248,7 +251,7 @@ finetune_unet \
 ##### **Chem Screen**
 
 ```         
-finetune_unet \
+train_count \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_chemscreen_dir" \
   --inf_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_chemscreen" \
   --model_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_chemscreen" \
@@ -260,7 +263,7 @@ finetune_unet \
 ##### **No Pre-Trained**
 
 ```         
-finetune_unet \
+train_count \
   --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/rename_combined_dir" \
   --inf_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_combined" \
   --mode full \
@@ -281,7 +284,7 @@ finetune_unet \
   --perc_test 0.10 \
   --perc_val 0.10
   
-finetune_unet \
+train_count \
   --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_imgs" \
   --inf_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_results" \
   --mode full \

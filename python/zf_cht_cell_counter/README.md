@@ -37,7 +37,7 @@ For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/z
 #### **Options**
 
 ```         
-./run_zf_counter.sh \
+run_count \
   --img_dir "/path/to/images" \
   --img_type [chem_screen|keyence|combined] \
   --mode [tail|full] \

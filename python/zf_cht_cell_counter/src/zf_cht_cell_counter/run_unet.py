@@ -201,7 +201,7 @@ def cli(args: argparse.Namespace) -> int:
     inf_dir.mkdir(parents=True, exist_ok=True)
     
     ## loading in correct directories from hugging face
-    if args.specify_images != "self_trained":
+    if args.img_type != "self_trained":
         hf_id = "x-vesco"  ## my hugging_face id 
         hf_repo = "zf_cell_counter" ## the repos name 
 
