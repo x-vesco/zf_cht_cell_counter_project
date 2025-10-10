@@ -1,6 +1,7 @@
 library(tidyverse)
 library(Rtsne)
 library(colorspace)
+library(gtools)
 ## NEED TO ADD TISSUE NET
 ## documentation for Rtsne function ->
 ## https://www.rdocumentation.org/packages/Rtsne/versions/0.17/topics/Rtsne
@@ -147,7 +148,7 @@ rownames(cos_arr) <- cos_arr$path
 cos_mat <- as.matrix(cos_arr[, -1])
 keys <- sort(unique(all_embed$key))
 pairs_mat <- combinations(n = length(keys), r = 2, v = keys, repeats.allowed = TRUE)
-out <- vector("list", ncol(key_combs))
+out <- vector("list", ncol(pairs_mat))
 for (r in seq_len(nrow(pairs_mat))) {
   pair  <- pairs_mat[r, ]
   first <- pair[1]
@@ -190,4 +191,43 @@ ggplot(plot_df_mean, aes(key1, key2, fill = mean_mask)) +
   labs(x = NULL, y = NULL, title = "Group–Group Mean (upper triangle)") +
   theme_minimal(base_size = 12) +
   theme(panel.grid = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1))
+
+library(jsonlite)
+library(magick)
+## reading in random images
+blaser_img_idx <- fromJSON("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/blaser_lab_files_index.json")
+img_idx <- fromJSON("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/dataset_files_index.json")
+
+library(magick)
+
+save_random_panel_per_index <- function(index_list,
+                                        size = "512x512!",
+                                        out_dir = "panels_random",
+                                        seed = NULL,
+                                        dpi = 300) {
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  if (!is.null(seed)) set.seed(seed)
+
+  for (nm in names(index_list)) {
+    paths <- index_list[[nm]]
+    if (length(paths) < 4L) {
+      message(sprintf("[%s] Skipped: needs ≥ 4 images, has %d.", nm, length(paths)))
+      next
+    }
+    samp <- sample(paths, 4L)
+    imgs <- lapply(samp, image_read) |>
+      lapply(image_resize, geometry = size)
+
+    top    <- image_append(c(imgs[[1]], imgs[[2]]))
+    bottom <- image_append(c(imgs[[3]], imgs[[4]]))
+    panel  <- image_append(c(top, bottom), stack = TRUE)
+    panel <- image_annotate(panel, nm, size = 70, gravity = "south", color = "white")
+    out_path <- file.path(out_dir, sprintf("%s_panel.png", nm))
+    image_write(panel, path = out_path, format = "png", density = paste0(dpi, "x", dpi))
+    message(sprintf("[%s] Saved: %s", nm, out_path))
+  }
+}
+save_random_panel_per_index(blaser_img_idx, size = "512x512!", out_dir = "~/Downloads", seed = 212)
+save_random_panel_per_index(img_idx, size = "512x512!", out_dir = "~/Downloads", seed = 123)
+
 

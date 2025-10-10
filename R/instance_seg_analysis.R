@@ -1030,7 +1030,7 @@ score_labels <- c(
 )
 
 plot_foundational_scores <- foundational_comparision |>
-  filter(epoch <= 200) |>
+  filter(epoch <= 100) |>
   mutate(inst_seg_type = factor(
     inst_seg_type,
     levels = c("own_method", "cellpose-sam", "stardist", "micro_sam")
@@ -1062,10 +1062,40 @@ plot_foundational_scores <- foundational_comparision |>
   theme_cowplot() +
   background_grid() +
   labs(
-    title = "Foundational Model Comparision: Test Data over Epochs",
+    title = "Foundational Model Comparision", subtitle = "Test Data over Epochs",
     x = "Epoch",
     y = "Score (0–1)",
     color = "Method"
   )
 
 plot_foundational_scores
+
+
+## 10/10
+all_chem_noisy_tail_loss <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/stdgreyconv_normalize_original_10_01_2025_full_img_split_weight_tail_met.csv")
+all_chem_noisy_loss_plot <- create_loss_plot(all_chem_noisy_tail_loss, metric_hash = metric_hash, subtitle = "All Chem Screen Tails")
+
+all_chem_noisy_hspc_met <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/stdgreyconv_original_10_01_2025_patches_all_chemscreen_split_weight_hspc_ap_metrics.csv")
+all_chem_noisy_hspc_plot <- create_metrics_plot(df = all_chem_noisy_hspc_met, metric_hash = metric_hash, subtitle = "All Chem Screen Images (Including Noisy) HSPC")
+all_chem_noisy_hspc_val <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/crop_and_rotated_cellcounts_10_01_2025.csv")
+all_chem_noisy_hspc_val_plot <- all_chem_noisy_hspc_val |>
+  group_by(threshold) |>
+  summarise(
+    sum_tp = sum(tp, na.rm = T),
+    sum_fp = sum(fp, na.rm = T),
+    sum_fn = sum(fn, na.rm = T),
+    .groups = "drop"
+  ) |>
+  mutate(
+    avg_prec = sum_tp / (sum_tp + sum_fp),
+    avg_recall = sum_tp / (sum_tp + sum_fn),
+    avg_f1 = 2*avg_prec*avg_recall/(avg_prec + avg_recall)) |>
+  pivot_longer(cols = c("avg_prec", "avg_recall", "avg_f1"),
+               names_to = "Metric",
+               values_to = "Value") |>
+  ggplot(aes(x = threshold, y = Value, col = Metric)) +
+  theme_cowplot() +
+  geom_line() +
+  labs(subtitle = "Validation Images of Full Chem Screen Images (Noisy Included",
+       y = "Metric",
+       x = "IOU Threshold")
