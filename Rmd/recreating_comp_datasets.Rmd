@@ -139,8 +139,20 @@ I am going to download using their API package
 ```{python}
 from deepcell.datasets import TissueNet
 
+### Ran this using deepcell key -- and then now just going to add images into files
 tissuenet = TissueNet(version='1.1')
-xtrain, ytrain, metatrain = tissuenet.load_data(split='train')
+```
+then I ran:
+`mv /home/OSUMC.EDU/vesc06/.deepcell/datasets/tissuenet_v1-1.zip ~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision`
+```{python}
+import os
+import matplotlib.pyplot as plt
+import numpy as np
+
+data_dir = "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/tissuenet"
+with np.load(os.path.join(data_dir, 'train.npz')) as data:
+     X_train = data['X']
+
 ```
 
 ### Livecell
@@ -302,7 +314,13 @@ DATASETS_DICT = {
         "exclude_file": ["_masks"],
         "exclude_folder": ["test_sorted"],
     },
-
+    "tissuenet": {
+        "source": "https://github.com/stardist/stardist?tab=readme-ov-file",
+        "folder": "train.npz",
+        "ext": [".tif"],
+        "exclude_file": ["test.npz", "val.npz"],
+        "exclude_folder": [],
+    },
     # --- DeepBacs ---
     "deepbacs": {
         "source": "https://zenodo.org/records/5551009",
@@ -405,6 +423,9 @@ def build_dataset_index(
     out: Dict[str, List[str]] = {}
 
     for key, meta in datasets_dict.items():
+        if key == "tissuenet":
+            out[key] = []
+            continue
         # Required fields with fallbacks
         source = meta.get("source")
         folder = meta.get("folder")

@@ -2,6 +2,10 @@ library(tidyverse)
 library(Rtsne)
 library(colorspace)
 library(gtools)
+library(jsonlite)
+library(magick)
+library(ComplexHeatmap)
+
 ## NEED TO ADD TISSUE NET
 ## documentation for Rtsne function ->
 ## https://www.rdocumentation.org/packages/Rtsne/versions/0.17/topics/Rtsne
@@ -14,8 +18,8 @@ found_embed <- read_csv(file.path(basedir, "embeddings.csv"))
 cos_arr <- read_csv(file.path(basedir, "embedding_cosine_matrix.csv"))
 
 ## SETS
-all_sets <- c("keyence",  "chem_screen_original", "chem_screen_noisy", "cyto2", "nuclei", "livecell", "yeaz",                 "omni_bact_phase",
-              "omni_bact_fluor", "deepbacs", "dsb2018", "neur_ips", "ctc")
+all_sets <- c("keyence", "tissuenet", "chem_screen_original", "chem_screen_noisy", "cyto2", "nuclei", "livecell", "yeaz",
+              "omni_bact_phase", "omni_bact_fluor", "deepbacs", "dsb2018", "neur_ips", "ctc")
 
 blaser <- c("keyence",  "chem_screen_original", "chem_screen_noisy")
 ## stardist set -- just dsb2018
@@ -66,15 +70,9 @@ tsne_labelled <- tsne_points |>
   geom_point() + labs("All Image Sets (Micro-SAM, Cellpose-SAM, Lab-Data)")
 
 plot_by_grouping <- function(all_embed_df, groupings, comp_grouping, seed = 43210) {
-    # 1) Build a named qualitative palette for all sets
-    make_palette <- function(all_sets, comp_grouping, comp_color = "#444444", pal = "Dark 3") {
-      p <- setNames(qualitative_hcl(length(all_sets), palette = pal), all_sets)
-      if (comp_grouping %in% names(p)) p[comp_grouping] <- comp_color
-      p
-    }
     all_sets <- c("keyence","chem_screen_original","chem_screen_noisy","cyto2","nuclei",
                   "livecell","yeaz","omni_bact_phase","omni_bact_fluor","deepbacs",
-                  "dsb2018","neur_ips","ctc")
+                  "tissuenet", "dsb2018","neur_ips","ctc")
     pal <- setNames(scales::hue_pal()(length(all_sets)), all_sets)
 
     set.seed(seed)
@@ -140,7 +138,6 @@ save(tsne_labelled, file = file.path(basedir, "tsne_all_plot.Rda"))
 
 
 ## now creating heat-maps
-library(ComplexHeatmap)
 
 ## convert to matrix
 cos_arr <- as.data.frame(cos_arr)
@@ -192,13 +189,9 @@ ggplot(plot_df_mean, aes(key1, key2, fill = mean_mask)) +
   theme_minimal(base_size = 12) +
   theme(panel.grid = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1))
 
-library(jsonlite)
-library(magick)
 ## reading in random images
 blaser_img_idx <- fromJSON("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/blaser_lab_files_index.json")
 img_idx <- fromJSON("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/dataset_files_index.json")
-
-library(magick)
 
 save_random_panel_per_index <- function(index_list,
                                         size = "512x512!",
