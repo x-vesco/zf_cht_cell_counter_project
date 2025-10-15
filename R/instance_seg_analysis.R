@@ -881,10 +881,11 @@ create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBT
 # full_img_stch_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
 # full_img_stch_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
 
-cmb_wgt_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ap_metrics.csv")
+cmb_wgt_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/_original_10_14_2025_comb_cs_stch_weight_hspc_ap_metrics.csv")
 cmb_wgt_ap_plot <- create_metrics_plot(df = cmb_wgt_metrics, metric_hash = metric_hash, subtitle = "Precision Across Training for All-Purpose Patch Segmentation")
-cmb_wgt_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
-cmb_wgt_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
+cmb_wgt_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/_original_10_14_2025_comb_cs_stch_weight_hspc_met.csv")
+cmb_wgt_loss_plot <- create_loss_plot(cmb_wgt_losses, metric_hash = metric_hash, subtitle = "FUll VAL TRAINING")
+
 
 
 test_sdst_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist/test_stardist_vers_fluo_finetune_start_2D_versatile_fluo_09172025_ap_metrics.csv")

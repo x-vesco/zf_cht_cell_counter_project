@@ -12,9 +12,11 @@ sys.path.insert(0, src_path)
 from zf_cht_cell_counter import a01_img_mask_preproc as prp
 from zf_cht_cell_counter import a02_dataset_transformations as tfm
 from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
+from zf_cht_cell_counter import a04_utils as utils
 from zf_cht_cell_counter import a06_deployed_loops as unf
 
-comb_dir_new = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch')
+base_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images")
+comb_dir_new = os.path.join(base_dir, 'comb_cs_stch')
 comb_dir_new_train = os.path.join(comb_dir_new, 'train')
 comb_dir_new_test = os.path.join(comb_dir_new, 'test')
 
@@ -24,20 +26,23 @@ if not os.path.exists(comb_dir_new_test):
     os.makedirs(comb_dir_new_test)
 
   ## model directory
-model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+model_dir = os.path.join(base_dir, "output")
   ## where csv -- metrics will be saved
-output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
+output_path = os.path.join(base_dir, "ouput")
 
   ## directories for ground truth labels
-stitched_10x_gt_masks = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations')
-chem_screen_gt_masks = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root')
+stitched_10x_gt_masks = os.path.join(base_dir, 'tail_image_annotations')
+chem_screen_gt_masks = os.path.join(base_dir, 'all_chemscreen_imgs')
 
   ## directories for intermediate rotated/cropped full fish images
-stitched_10x_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/stch_10x_temp')
-chem_screen_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp')
-  
+stitched_10x_dir = os.path.join(base_dir, 'keyence_comb_temp')
+chem_screen_dir = os.path.join(base_dir, 'chem_screen_comb_temp')
+
+utils.copy_new_dir(chem_screen_gt_masks, chem_screen_dir, needed_exts = ("_seg.npy", ".json"))
+utils.copy_new_dir(stitched_10x_gt_masks, stitched_10x_dir, needed_exts = ("_seg.npy", ".json"))
+
   ## creating overlapping CHT patches in patch_dir
-ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_dir,
                                                 cht_train_dir = os.path.join(chem_screen_dir, "crop_and_rotated"),
                                                 patch_dir = os.path.join(chem_screen_dir, "patches"),
                                                 cht_final_dim = None,
@@ -46,7 +51,7 @@ ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_mas
                                                 create_weight_maps = True,
                                                 rotation_marigin = None)
    ## using that found patch height to create patches on stitched images
-ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_gt_masks,
+ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = stitched_10x_dir,
                                                 cht_train_dir = os.path.join(stitched_10x_dir, "crop_and_rotated"),
                                                 patch_dir = os.path.join(stitched_10x_dir, "patches"),
                                                 cht_final_dim = None,
