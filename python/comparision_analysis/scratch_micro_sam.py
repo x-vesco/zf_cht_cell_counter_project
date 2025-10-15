@@ -2,6 +2,7 @@
 ## CONDA ENV -- micro-sam_env --- just ran -- conda install -c conda-forge micro_sam
 ## source:: https://github.com/computational-cell-analytics/micro-sam/blob/master/notebooks/sam_finetuning.ipynb
 
+
 ## scatch for stardist training -- uses tensorflow and conda-env stardist_env
 import warnings
 warnings.filterwarnings("ignore")
@@ -404,134 +405,158 @@ def microsam_epoch_loop(model_dir: str,
                                   thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
         val_df.to_csv(val_path)
 
-## ----------------------------------------------------------------------------
-  ## keyence directory
-keyence_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
-  ## chem screen directory
-chemscreen_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root"
-#   ## creating directories for each group
-# training_groups = found_utils.create_crop_image_folders(smaller_dir = keyence_dir,
-#                                                         larger_dir =  chemscreen_dir,
-#                                                         desired_ph = patch_height,
-#                                                         folder_name_prefix = "fitting",
-#                                                         combined_name = "combined",
-#                                                         perc_test = 0.1,
-#                                                         perc_val = 0.1)
-  ## b/c above operation has already been done once
-training_groups = ["/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root",
-"/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations",
-"/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_chem_screen_temp_root"
-]
+## -----------------------------------------------------------------------------
 
-if len(training_groups) == 2:
-    small_dir, large_dir = training_groups
-elif len(training_groups) == 3:
-    combined_dir, small_dir, large_dir = training_groups
-else:
-    raise ValueError(f"length of output ({len(training_groups)}) of create_crop_image_folders must be 2 or 3")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
+    parser.add_argument('--original_dir', metavar='image_directory', type=str, default=Path.cwd(),
+                        help='Image directory: All images in this directory will be evaluated')
+    parser.add_argument('--model_dir', metavar='mdir', type=str, default=Path.cwd() / "models",
+                        help='''Model directory: has two important checkpoint paths:
+                                  - model_dir / "checkpoints" / checkpoint_name / "latest.pt"
+                                  - model_dir / "checkpoints" / checkpoint_name / "best.pt"
+                            ''')
+    parser.add_argument('--output_dir', metavar='odir', type=str, default=Path.cwd() / "output",
+                        help='Output directory: Where metrics .csv will be saved')
+    parser.add_argument('--dest_dir_name', metavar='name_new_directory', type=str, default=(Path.cwd() / "microsam_imgs"),
+                        help='''New directory where new images will be copied and follow format:
+                                train/image/img_1.png
+                                test/cht_mask/img_1_mask.png
+                                validation/seg_mask/img_1_seg.npy
+                                ''')
+    parser.add_argument('--model_type', metavar='starting micro-sam model', type=str, default="vit_b_lm",
+                        help='''
+                        LM Generalist Models (for Light Microscopy)
+                            vit_l_lm             Large Vision Transformer (ViT-L) LM generalist
+                            vit_b_lm             Base Vision Transformer (ViT-B) LM generalist
+                            vit_t_lm             Tiny Vision Transformer (ViT-T) LM generalist (MobileSAM-based)
+                        
+                        EM Organelle Models (for Electron Microscopy / Organelle Segmentation)
+                            vit_l_em_organelles  Large ViT, EM organelle specialist
+                            vit_b_em_organelles  Base ViT, EM organelle specialist
+                            vit_t_em_organelles  Tiny ViT, EM organelle specialist (MobileSAM-based)
+                        
+                        Histopathology Models
+                            vit_b_histopathology Base ViT, histopathology specialist
+                            vit_l_histopathology Large ViT, histopathology specialist
+                            vit_h_histopathology Huge ViT, histopathology specialist
+                            ''')
+    parser.add_argument('--patch_shape', metavar='ps', type=tuple, default=(512, 512),
+                        help='Resized patches for micro-sam: default (512, 512) to match micro-sam image size + cell size')
+    parser.add_argument('--batch_size', type=int, default=3,
+                        help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument('--scale_factor', metavar='scale', type=int, default=4,
+                        help='Scale factor: Size of image increase i.e. (128,128) x scale_factor(4) = (512,512)')
+    parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
+                        help='Number of epochs that training loop will run with no improvement in test image loss value')
+    parser.add_argument('--n_objects_per_batch', metavar='# of augmentations per training image', type=int, default=5,
+                        help='Number of augmented images generated per training full fish image -- default 5')
+    parser.add_argument('--max_epochs', type=int, default=500,
+                        help='max # of epochs allowed in training')
+    parser.add_argument('--epoch_interval', type=int, default=10,
+                        help='# of epochs between instance segmentation metrics analysis')
+    parser.add_argument('--print_imgs', type=bool, default=False,
+                        help='only interactive -- print example of train/test loaders')
+    parser.add_argument('--train_instance_segmentation', type=bool, default=True,
+                        help='True if looking to complete instance segmentation')
+                        
+    return parser
 
-## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
-### ------------------------ directory variables ------------------------------- 
-## where output csv is saved
-output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam')
-if not os.path.exists(output_dir):
-    os.makedirs(output_dir)
-## where models with save
-model_dir = "/workspace/ai_imaging_models/models/micro_sam"
-if not os.path.exists(model_dir):
-    os.makedirs(model_dir)
+### ------------------------ command-line tool ------------------------------- 
+def cli(args: argparse.Namespace):
+    # normalize paths
+    args.output_dir  = Path(args.output_dir).expanduser().resolve()
+    args.model_dir   = Path(args.model_dir).expanduser().resolve()
+    args.original_dir = Path(args.original_dir).expanduser().resolve()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    args.model_dir.mkdir(parents=True, exist_ok=True)
 
-dest_dir_name = "testing_micro_sam_comb"
-## what are the splits for the data 
-partition = ["train", "test", "validation"]
-dest_dir = create_micro_sam_dir(original_dir = os.path.join(combined_dir, "patches"),
-                                               dest_dir_name = dest_dir_name,
-                                               partition = partition,
-                                               scale_factor =  int(4),
-                                               as_gray = True)
-### ------------------------ loader variables ---------------------------------- 
-raw_key, label_key = "*.png", "*_seg.png"
-batch_size = 3  # the training batch size
-patch_shape = (512, 512)  # the size of patches for training
-train_instance_segmentation = True
-print_imgs = False
-### declaring paths that are generated from create_micro_sam_dir
-train_raw   = str(dest_dir / "train" / "image")  
-train_label = str(dest_dir / "train" / "seg_mask")
-test_raw    = str(dest_dir / "test"  / "image")
-test_label  = str(dest_dir / "test"  / "seg_mask")
-### ---------------------------------------------------------------------------- 
-### ------------------------ training variables -------------------------------- 
-n_objects_per_batch = 5  # the number of objects per batch that will be sampled
-device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
-model_type = "vit_b_lm"
-# The name of the checkpoint. The checkpoints will be stored in './checkpoints/<checkpoint_name>'
-mdy = strftime("%m%d%Y", gmtime()) 
-checkpoint_name = f"micro_sam_{model_type}_{mdy}"
-### ---------------------------------------------------------------------------- 
+    # require original_dir to exist
+    assert args.original_dir.exists(), f"[ERROR] {args.original_dir} does not exist."
+        
+    ## what are the splits for the data 
+    partition = ["train", "test", "validation"]
+    dest_dir = create_micro_sam_dir(original_dir = args.output_dir,
+                                   dest_dir_name = args.dest_dir_name,
+                                   partition = partition,
+                                   scale_factor =  args.scale_factor, 
+                                   as_gray = True)
+    ### ------------------------ loader variables ---------------------------------- 
+    raw_key, label_key = "*.png", "*_seg.png"
+    ### declaring paths that are generated from create_micro_sam_dir
+    train_raw   = str(dest_dir / "train" / "image")  
+    train_label = str(dest_dir / "train" / "seg_mask")
+    test_raw    = str(dest_dir / "test"  / "image")
+    test_label  = str(dest_dir / "test"  / "seg_mask")
+    ### ------------------------ training variables -------------------------------- 
+    device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
+    # The name of the checkpoint. The checkpoints will be stored in './checkpoints/<checkpoint_name>'
+    mdy = strftime("%m%d%Y", gmtime()) 
+    checkpoint_name = f"micro_sam_{args.model_type}_{mdy}"
 
-train_loader = sam_training.default_sam_loader(
-    raw_paths= train_raw,
-    raw_key=raw_key,
-    label_paths= train_label,
-    label_key=label_key,
-    with_segmentation_decoder=train_instance_segmentation,
-    patch_shape=patch_shape,
-    batch_size=batch_size,
-    is_seg_dataset=True,
-    rois=None,
-    shuffle=True,
-    raw_transform=sam_training.identity,
-    sampler=None,
-)
+    train_loader = sam_training.default_sam_loader(
+        raw_paths= train_raw,
+        raw_key=raw_key,
+        label_paths= train_label,
+        label_key=label_key,
+        with_segmentation_decoder=args.train_instance_segmentation,
+        patch_shape=args.patch_shape,
+        batch_size=args.batch_size,
+        is_seg_dataset=True,
+        rois=None,
+        shuffle=True,
+        raw_transform=sam_training.identity,
+        sampler=None,
+    )
+    
+    test_loader = sam_training.default_sam_loader(
+        raw_paths= test_raw,
+        raw_key=raw_key,
+        label_paths= test_label,
+        label_key=label_key,
+        with_segmentation_decoder=args.train_instance_segmentation,
+        patch_shape=args.patch_shape,
+        batch_size=args.batch_size,
+        is_seg_dataset=True,
+        rois=None,
+        shuffle=True,
+        raw_transform=sam_training.identity,
+        sampler=None,
+    )
+    
+    if args.print_imgs:
+        check_loader(train_loader, 4, plt=True)
+        # Save the current matplotlib figure
+        plt.savefig(os.path.join(args.output_dir, "train_loader.png"), dpi=300, bbox_inches='tight')
+        plt.close()
+        check_loader(test_loader, 4, plt=True)
+        plt.savefig(os.path.join(args.output_dir, "test_loader.png"), dpi=300, bbox_inches='tight')
+        plt.close()
+    
+    microsam_epoch_loop(model_dir = args.model_dir,
+                        output_dir = args.output_dir,
+                        train_loader = train_loader,
+                        test_loader = test_loader,
+                        test_dir = str(dest_dir / "test"),
+                        val_dir = str(dest_dir / "validation"),
+                        checkpoint_name = checkpoint_name,
+                        model_type =  args.model_type,
+                        n_objects_per_batch = args.n_objects_per_batch,
+                        max_epochs = args.max_epochs,
+                        epoch_interval = args.epoch_interval,
+                        f_one_nonimprove = args.f_one_nonimprove,
+                        tolerance = float(0.01))
+                        
+    return 0 ## ensures ran               
 
-test_loader = sam_training.default_sam_loader(
-    raw_paths= test_raw,
-    raw_key=raw_key,
-    label_paths= test_label,
-    label_key=label_key,
-    with_segmentation_decoder=train_instance_segmentation,
-    patch_shape=patch_shape,
-    batch_size=batch_size,
-    is_seg_dataset=True,
-    rois=None,
-    shuffle=True,
-    raw_transform=sam_training.identity,
-    sampler=None,
-)
+  
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return cli(args)
 
-if print_imgs:
-    check_loader(train_loader, 4, plt=True)
-    # Save the current matplotlib figure
-    plt.savefig(os.path.join(output_dir, "train_loader.png"), dpi=300, bbox_inches='tight')
-    plt.close()
-    check_loader(test_loader, 4, plt=True)
-    plt.savefig(os.path.join(output_dir, "test_loader.png"), dpi=300, bbox_inches='tight')
-    plt.close()
-
-microsam_epoch_loop(model_dir = model_dir,
-                    output_dir = output_dir,
-                    train_loader = train_loader,
-                    test_loader = test_loader,
-                    test_dir = str(dest_dir / "test"),
-                    val_dir = str(dest_dir / "validation"),
-                    checkpoint_name = checkpoint_name,
-                    model_type =  model_type,
-                    n_objects_per_batch = n_objects_per_batch,
-                    max_epochs = int(500),
-                    epoch_interval = int(10),
-                    f_one_nonimprove = int(50),
-                    tolerance = float(0.01))
-
-### run training old do not uncomment -- will not run -- keepin in as example of original model 
-# sam_training.train_sam(
-#     name=checkpoint_name,
-#     save_root=model_dir,
-#     model_type=model_type,
-#     train_loader=train_loader,
-#     val_loader=test_loader,
-#     n_epochs=n_epochs,
-#     n_objects_per_batch=n_objects_per_batch,
-#     with_segmentation_decoder=train_instance_segmentation,
-#     device=device,
-# )
+### supports both main function and and python - .py running 
+if __name__ == "__main__":
+    raise SystemExit(main())
+  
+"/workspace/ai_imaging_models/models/micro_sam"

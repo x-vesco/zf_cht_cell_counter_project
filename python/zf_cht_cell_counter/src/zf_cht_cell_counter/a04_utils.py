@@ -40,9 +40,24 @@ from . import a01_img_mask_preproc as prp
 ## Michael Rariden and Marius Pachitariu.
 
 def _label_overlap(masks_true, masks_pred):
-    return csr_matrix((np.ones((masks_true.size,), "int"),
-                       (masks_true.flatten(), masks_pred.flatten())),
-                      shape=(masks_true.max() + 1, masks_pred.max() + 1))
+    # ensure integer label images
+    masks_true = np.asarray(masks_true)
+    masks_pred = np.asarray(masks_pred)
+    if not np.issubdtype(masks_true.dtype, np.integer):
+        masks_true = masks_true.astype(np.int32, copy=False)
+    if not np.issubdtype(masks_pred.dtype, np.integer):
+        masks_pred = masks_pred.astype(np.int32, copy=False)
+
+    n_true = int(masks_true.max()) + 1   # cast to Python int
+    n_pred = int(masks_pred.max()) + 1
+
+    return csr_matrix(
+        (np.ones(masks_true.size, dtype=np.int32),
+         (masks_true.ravel(), masks_pred.ravel())),
+        shape=(n_true, n_pred),
+        dtype=np.int32,
+    )
+    
                       
 def average_precision(masks_true, masks_pred, threshold=[0.5, 0.75, 0.9]):
     """

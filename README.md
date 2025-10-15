@@ -11,7 +11,7 @@ For all commands please access: this conda env `zf_cht_cell_counter_test`
 In **terminal**, run `conda activate zf_cht_cell_counter_test`
 
 **Note:** If you are experiencing errors related to cuda, please run `unset LD_LIBRARY_PATH` in the terminal, and then run `echo "$LD_LIBRARY_PATH` to confirm there is no conflicting shared library.
-\ If there are no set paths, there should be no output printed.
+\ If there are no set paths, there should be no output printed.s
 
 ### run_count
 

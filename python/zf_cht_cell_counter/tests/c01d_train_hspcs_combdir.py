@@ -2,6 +2,7 @@ import sys
 import os
 import copy 
 import shutil
+from pathlib import Path
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
@@ -17,68 +18,64 @@ from zf_cht_cell_counter import a06_deployed_loops as unf
 
 base_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images")
 comb_dir_new = os.path.join(base_dir, 'comb_cs_stch')
-comb_dir_new_train = os.path.join(comb_dir_new, 'train')
-comb_dir_new_test = os.path.join(comb_dir_new, 'test')
 
-if not os.path.exists(comb_dir_new_train):
-    os.makedirs(comb_dir_new_train)
-if not os.path.exists(comb_dir_new_test):
-    os.makedirs(comb_dir_new_test)
+  ## TRAINING VARIABLES
+aug_type = "original"
+rgb_to_grey = "stdgreyconv"
 
   ## model directory
 model_dir = os.path.join(base_dir, "output")
   ## where csv -- metrics will be saved
-output_path = os.path.join(base_dir, "ouput")
+output_path = os.path.join(comb_dir_new, "output")
 
-  ## directories for ground truth labels
-stitched_10x_gt_masks = os.path.join(base_dir, 'tail_image_annotations')
-chem_screen_gt_masks = os.path.join(base_dir, 'all_chemscreen_imgs')
-
-  ## directories for intermediate rotated/cropped full fish images
+#   ## directories for ground truth labels
+# stitched_10x_gt_masks = os.path.join(base_dir, 'tail_image_annotations')
+# chem_screen_gt_masks = os.path.join(base_dir, 'all_chemscreen_imgs')
+# 
+#   ## directories for intermediate rotated/cropped full fish images
 stitched_10x_dir = os.path.join(base_dir, 'keyence_comb_temp')
 chem_screen_dir = os.path.join(base_dir, 'chem_screen_comb_temp')
+# 
+# utils.copy_new_dir(chem_screen_gt_masks, chem_screen_dir, needed_exts = ("_seg.npy", ".json"))
+# utils.copy_new_dir(stitched_10x_gt_masks, stitched_10x_dir, needed_exts = ("_seg.npy", ".json"))
+# 
+# prp.png_train_test_part(chem_screen_dir, os.path.join(chem_screen_dir, "full_img_split"), perc_test = 0.1, perc_val = 0.1)
+# prp.png_train_test_part(stitched_10x_dir, os.path.join(stitched_10x_dir, "full_img_split"), perc_test = 0.1, perc_val = 0.1)
 
-utils.copy_new_dir(chem_screen_gt_masks, chem_screen_dir, needed_exts = ("_seg.npy", ".json"))
-utils.copy_new_dir(stitched_10x_gt_masks, stitched_10x_dir, needed_exts = ("_seg.npy", ".json"))
 
-  ## creating overlapping CHT patches in patch_dir
-ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = chem_screen_dir,
-                                                cht_train_dir = os.path.join(chem_screen_dir, "crop_and_rotated"),
-                                                patch_dir = os.path.join(chem_screen_dir, "patches"),
-                                                cht_final_dim = None,
-                                                patch_height = None,
-                                                print_img = False,
-                                                create_weight_maps = True,
-                                                rotation_marigin = None)
-   ## using that found patch height to create patches on stitched images
-ph, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir = stitched_10x_dir,
-                                                cht_train_dir = os.path.join(stitched_10x_dir, "crop_and_rotated"),
-                                                patch_dir = os.path.join(stitched_10x_dir, "patches"),
-                                                cht_final_dim = None,
-                                                patch_height = ph,
-                                                print_img = False,
-                                                create_weight_maps = True,
-                                                rotation_marigin = None)
-print(f"cht final dim for keyence directory is  {cht_final_dim}")
+cfd_by_dir = {}
+ph = None
+dirs = [chem_screen_dir, stitched_10x_dir]
+names = ["train", "test", "validation"]
+for base_path in dirs:
+    cfd = None
+    for n in names:
+        dir_label = Path(base_path).name
+        print(f"Processing: {n}")
+        print(f"Input patch_height={ph}, cht_final_dim={cfd}")
+        ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(base_path, "full_img_split", n),
+                                                       cht_train_dir = os.path.join(base_path, "crop_and_rotated", n),
+                                                       patch_dir =  os.path.join(base_path, "patches", n),
+                                                       patch_height = ph,
+                                                       cht_final_dim = cfd,
+                                                       print_img = True,
+                                                       rotation_marigin = None)
+        if dir_label not in cfd_by_dir and cfd is not None:
+            cfd_by_dir[dir_label] = cfd
+            print(f"[{dir_label}] established cfd = {cfd}")
 
-prp.png_train_test_part(os.path.join(stitched_10x_dir, "patches"), os.path.join(stitched_10x_dir, "patches_split"), perc_test = 0.2)
-prp.png_train_test_part(os.path.join(chem_screen_dir, "patches"), os.path.join(chem_screen_dir, "patches_split"), perc_test = 0.2)
+## iterate through subfiles
+subfiles = ["full_img_split", "crop_and_rotated", "patches"]
+for base_path in dirs:
+    for n in names:
+        for sub in subfiles:
+            shutil.copytree(os.path.join(base_path, sub, n), os.path.join(comb_dir_new, sub, n), dirs_exist_ok=True)
 
- ## model directory
-model_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
- ## where csv -- metrics will be saved
-output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
- 
-shutil.copytree(os.path.join(stitched_10x_dir, "patches_split", 'train'), comb_dir_new_train, dirs_exist_ok=True)
-shutil.copytree(os.path.join(stitched_10x_dir, "patches_split", 'test'), comb_dir_new_test, dirs_exist_ok=True)
-shutil.copytree(os.path.join(chem_screen_dir, "patches_split", 'train'), comb_dir_new_train, dirs_exist_ok=True)
-shutil.copytree(os.path.join(chem_screen_dir, "patches_split", 'test'), comb_dir_new_test, dirs_exist_ok=True)
-
-tenx_model_path = unf.train_unet(root_dir = comb_dir_new,
+new_model_path = unf.train_unet(root_dir = comb_dir_new,
                    model_path = model_dir,
                    output_path = output_path,
-                   aug_type='original',
-                   rgb_to_grey='',
+                   aug_type=aug_type,
+                   rgb_to_grey=rgb_to_grey,
                    train_aug_multiply = 5,
                    batch_size = 32,
                    learning_rate = 3e-4,
@@ -90,3 +87,32 @@ tenx_model_path = unf.train_unet(root_dir = comb_dir_new,
                    starting_model = None,
                    number_non_improve = 20)
 
+print(f"Model saved at {new_model_path}")
+
+if not os.path.exists(new_model_path):
+  new_model_path = os.path.expanduser(new_model_path)
+
+for base_path in dirs:
+    dir_label = Path(base_path).name  
+    unf.run_unet(model_path = new_model_path,
+                  root_dir = os.path.join(base_path, "patches", "validation"),
+                  output_path = output_path,
+                  aug_type = aug_type,
+                  rgb_to_grey=rgb_to_grey,
+                  batch_size = 16,
+                  fract_cell_threshold = 0.7,
+                  needs_interpol = False,
+                  mask_type = "hspc",
+                  implementation = "Unet",
+                  save_prob_maps = True)  
+
+    cfd = cfd_by_dir[dir_label]
+    cht_proc.assemble_probs_per_dir(image_dir =  os.path.join(base_path, "crop_and_rotated", "validation"), 
+                                    patch_dir =  os.path.join(base_path, "patches", "validation"), 
+                                    cht_final_dim = cfd,
+                                    validation = True)
+    shutil.copytree(
+        os.path.join(base_path, "stitched"),
+        os.path.join(comb_dir_new, "stitched", dir_label),
+        dirs_exist_ok=True
+        )
