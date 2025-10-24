@@ -16,7 +16,7 @@ def build_parser():
                         help='''Model directory: Where state-path of fine-tuned model will be saved alongside the associated .json for each model
                                 - If you are looking to reuse this model, the paths of these models will need to reflect this .json
                                 - Please use a model directory where models can stay permenantly if planning to reuse''')
-    parser.add_argument('--cht_starting_model', metavar='cht_image_type', type=str, default="keyence",  # nargs='+',
+    parser.add_argument('--cht_starting_model', metavar='cht_image_type', type=str, de.efault="keyence",  # nargs='+',
                         help="""Currently supported CHT foundational models by training images:
                                 "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                                   - denser HSPCs in CHT region / consistent orientation

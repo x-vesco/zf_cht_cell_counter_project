@@ -1,5 +1,9 @@
 ## purpose: comparing the different forms of instance segmenation on ground truth data + in training loop
 library(tidyverse)
+library(patchwork)
+library(cowplot)
+library(patchwork)
+library(cowplot)
 
 ## first on ground truth data
 gtruth_inst <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_070225.csv")
@@ -90,100 +94,131 @@ plot_inst_gt <- inst_long_met |>
 
 create_metrics_plot <- function(df,
                                 metric_hash = metric_hash,
-                                subtitle = "ADD SUBTITLE HERE") {
-  if ("implementation" %in% colnames(df)) {
-    df <- df |>
-      filter(inst_seg_type == "watershed_min_4") |>
-      select(-inst_seg_type)
-    df <- rename(df, inst_seg_type = implementation)
+                                subtitle = "ADD SUBTITLE HERE",
+                                xaxis = "epoch") {
+
+  # 0) Normalize implementation column -> inst_seg_type (rename first, THEN filter)
+  if ("implementation" %in% names(df)) {
+    df <- dplyr::rename(df, inst_seg_type = implementation)
+    df <- dplyr::filter(df, inst_seg_type == "watershed_min_4")
   }
 
-  distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test")
+  # 1) Find columns that exist AND have >1 unique non-NA values
+  poss_distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test", "cellprob_threshold")
+  real_dist_terms <- Filter(
+    function(p) p %in% names(df) && dplyr::n_distinct(df[[p]], na.rm = TRUE) > 1,
+    poss_distinct_terms
+  )
+  message("Varying columns: ", paste(real_dist_terms, collapse = ", "))
 
-  if ("cellprob_threshold" %in% colnames(df)) {
-    if ( length(unique(df$cellprob_threshold)) > 1 ) {
-      distinct_terms <- c(distinct_terms, "cellprob_threshold")
-    }
-  }
-
+  # 2) Summarize and pivot
   df_long <- df |>
-    group_by(!!!syms(distinct_terms)) |>
-    summarise(
+    dplyr::group_by(dplyr::across(dplyr::all_of(real_dist_terms))) |>
+    dplyr::summarise(
       total_tp = sum(tp, na.rm = TRUE),
       total_fp = sum(fp, na.rm = TRUE),
       total_fn = sum(fn, na.rm = TRUE),
-
-      summary_ap = total_tp / (total_tp + total_fp),
-      summary_recall = total_tp / (total_tp + total_fn),
-
+      summary_ap     = total_tp / pmax(total_tp + total_fp, 1e-9),
+      summary_recall = total_tp / pmax(total_tp + total_fn, 1e-9),
       summary_tp = mean(tp, na.rm = TRUE),
       summary_fp = mean(fp, na.rm = TRUE),
       summary_fn = mean(fn, na.rm = TRUE),
-
-      summary_f1 = 2 * (summary_ap * summary_recall) / (summary_ap + summary_recall)
+      summary_f1 = 2 * (summary_ap * summary_recall) / pmax(summary_ap + summary_recall, 1e-9),
+      .groups = "drop"
     ) |>
-    pivot_longer(
-      cols = starts_with("summary"),
+    tidyr::pivot_longer(
+      cols = dplyr::starts_with("summary_"),
       names_to = "metric",
       values_to = "value"
     ) |>
-    mutate(metric = sub("^summary_", "", metric))
+    dplyr::mutate(
+      metric = sub("^summary_", "", metric),
+      facet_row = dplyr::case_when(
+        metric %in% c("ap", "recall", "f1") ~ "Score",
+        metric %in% c("tp", "fp", "fn")     ~ "Count",
+        TRUE ~ "Other"
+      )
+    )
 
-
-  df_long_05 <- df_long |> filter(threshold == 0.5)
-  if ("cellprob_threshold" %in% colnames(df_long)) {
-    xvar = "cellprob_threshold"
-    xname = "Cell Probability Threshold"
+  # 3) Choose xvar/xname
+  pickable <- intersect(c("epoch","cellprob_threshold","threshold"), real_dist_terms)
+  if (xaxis %in% pickable) {
+    xvar <- xaxis
+  } else if (length(pickable)) {
+    xvar <- pickable[[1]]
+  } else {
+    stop("No suitable x variable found (need one of epoch, cellprob_threshold, threshold with >1 unique values).")
   }
-  else {
-    xvar = "epoch"
-    xname = "Epoch"
-  }
-  df_long_05 <- df_long_05 |>
-    mutate(facet_row = case_when(
-      metric %in% c("ap", "recall", "f1") ~ "Score",
-      metric %in% c("tp", "fp", "fn") ~ "Count"
-    ))
+  xname <- switch(xvar,
+                  epoch              = "Epoch",
+                  cellprob_threshold = "Cell Probability Threshold",
+                  threshold          = "I.O.U Threshold")
 
-  library(patchwork)
-  library(cowplot)
-  p_score <- ggplot(df_long_05 |> filter(facet_row == "Score"),
-                    aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
-    geom_line(show.legend = FALSE) +
-    facet_wrap(~factor(metric, c("ap", "recall", "f1")), labeller = as_labeller(metric_hash), scales = "fixed") +
-    theme_cowplot() +
-    background_grid() +
-    theme(legend.position = "none",
-          axis.title.x = element_blank()) +
+  # 4) Fix threshold / cellprob_threshold to 0.5 when not on x-axis
+  if (xvar != "threshold" && "threshold" %in% names(df_long)) {
+    df_long <- dplyr::filter(df_long, threshold == 0.5)
+  }
+  if (xvar != "cellprob_threshold" && "cellprob_threshold" %in% names(df_long)) {
+    df_long <- dplyr::filter(df_long, cellprob_threshold == 0.5)
+  }
+
+  # 5) Optional aesthetics (only if they vary)
+  color_var    <- if ("inst_seg_type" %in% real_dist_terms) "inst_seg_type" else NULL
+  linetype_var <- if ("train_test"     %in% real_dist_terms) "train_test"     else NULL
+
+  # Build mapping lists and turn them into aes()
+  aes_args <- list(x = as.name(xvar), y = quote(value))
+  if (!is.null(color_var))    aes_args$colour  <- as.name(color_var)
+  if (!is.null(linetype_var)) aes_args$linetype <- as.name(linetype_var)
+  mapping <- do.call(ggplot2::aes, aes_args)
+
+  # 6) Plots
+  p_score <- ggplot2::ggplot(dplyr::filter(df_long, facet_row == "Score"), mapping) +
+    ggplot2::geom_line(show.legend = TRUE) +
+    ggplot2::facet_wrap(~factor(metric, c("ap", "recall", "f1")),
+                        labeller = ggplot2::as_labeller(metric_hash),
+                        scales = "fixed") +
+    cowplot::theme_cowplot() +
+    cowplot::background_grid() +
+    ggplot2::theme(axis.title.x = ggplot2::element_blank()) +
     labs(y = "Average across Files") +
-    scale_color_manual(
+    ggplot2::scale_color_manual(
       values = c("connected_comp" = "#1b9e77",
                  "watershed_no_rmv" = "#7570b3",
                  "watershed_min_4" = "chocolate4",
                  "fps" = "#201B7D",
                  "r2unet" = "#004949",
                  "small_Unet" = "violet",
-                 "att_unet" = "lightblue2"),
+                 "att_unet" = "lightblue2",
+                 "own_method" = "darkblue",
+                 "own_method_chem_screen" = "#1b9e77",
+                 "own_method_keyence" = "#7570b3",
+                 "stardist" = "green3",
+                 "micro_sam" = "red3",
+                 "cellpose_sam" = "chocolate4"),
       labels = c("connected_comp" = "Connected\nComponents",
                  "watershed_no_rmv" = "Watershed",
-                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
+                 "watershed_min_4" = "Watershed\n(n ≥ 4 px)",
                  "fps" = "Farthest Point\nSampling + Watershed",
                  "small_Unet" = "small UNet",
                  "att_unet" = "Attention UNet",
-                 "r2unet"= "R2UNet"))
+                 "r2unet"= "R2UNet",
+                 "own_method" = "Own Method (U-Net)",
+                 "own_method_chem_screen" = "Own(Chem-Screen Only)",
+                 "own_method_keyence" = "Own(Keyence Only)",
+                 "stardist" = "Stardist",
+                 "micro_sam" = "Micro-SAM",
+                 "cellpose_sam" = "Cellpose-SAM")
+    )
 
-  p_count <- ggplot(df_long_05 |> filter(facet_row == "Count"),
-                    aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
-    geom_line() +
-    facet_wrap(~factor(metric, c("tp", "fp", "fn")),
-               labeller = as_labeller(metric_hash), scales = "fixed") +
-    theme_cowplot() +
-    background_grid() +
-    labs(x = xname,
-         y = "Average across Files",
-         linetype = "Train/Test Split",
-         color = "Instance Type") +
-    scale_color_manual(
+  p_count <- ggplot2::ggplot(dplyr::filter(df_long, facet_row == "Count"), mapping) +
+    ggplot2::geom_line() +
+    ggplot2::facet_wrap(~factor(metric, c("tp", "fp", "fn")),
+                        labeller = ggplot2::as_labeller(metric_hash),
+                        scales = "fixed") +
+    cowplot::theme_cowplot() +
+    cowplot::background_grid() +
+    ggplot2::scale_color_manual(
       values = c("connected_comp" = "#1b9e77",
                  "watershed_no_rmv" = "#7570b3",
                  "watershed_min_4" = "chocolate4",
@@ -192,31 +227,43 @@ create_metrics_plot <- function(df,
                  "small_Unet" = "violet",
                  "own_method" = "darkblue",
                  "stardist" = "green3",
-                "micro_sam" = "red3",
-                "cellpose_sam" = "chocolate4"),
+                 "micro_sam" = "red3",
+                 "cellpose_sam" = "chocolate4",
+                 "own_method" = "darkblue",
+                 "own_method_chem_screen" = "#1b9e77",
+                 "own_method_keyence" = "#7570b3"
+                 ),
       labels = c("connected_comp" = "Connected\nComponents",
                  "watershed_no_rmv" = "Watershed",
-                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
+                 "watershed_min_4" = "Watershed\n(n ≥ 4 px)",
                  "fps" = "Farthest Point\nSampling + Watershed",
                  "small_Unet" = "small UNet",
-                 "att_unet" = "Attention UNet",
                  "r2unet"= "R2UNet",
                  "own_method" = "Own Method (U-Net)",
                  "stardist" = "Stardist",
                  "micro_sam" = "Micro-SAM",
-                 "cellpose_sam" = "Cellpose-SAM"))
+                 "cellpose_sam" = "Cellpose-SAM",
+                 "own_method" = "Own Method (U-Net)",
+                 "own_method_chem_screen" = "Own(Chem-Screen Only)",
+                 "own_method_keyence" = "Own(Keyence Only)"
+                 )
+    ) +
+    labs(x = xname,
+         y = "Average across Files",
+         linetype = "Train/Test Split",
+         color = "Instance Type")
 
   final_plot <- (p_score / p_count) +
     plot_layout(guides = "collect") +
     plot_annotation(
-      title = "Metrics: HSPCs Instance Segmentation (I.U.O >= 0.5)",
+      title = "Metrics: HSPCs Instance Segmentation",
       subtitle = subtitle
     ) &
     theme(legend.position = "right")
 
-
   return(final_plot)
 }
+
 
 create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBTITLE HERE")  {
   loss_dice_long <- df |>
@@ -365,10 +412,10 @@ create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBT
 # full_img_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
 # full_img_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
 #
-# full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_10x_no_resize/crop_and_rotated/stitched/crop_and_rotated_stitched_ap_metrics.csv")
-# full_img_stch_ap_plot <- create_metrics_plot(df = full_img_stch_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Validation Full Keyence Images")
-# full_img_stch_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
-# full_img_stch_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
+full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_10x_no_resize/crop_and_rotated/stitched/crop_and_rotated_stitched_ap_metrics.csv")
+full_img_stch_ap_plot <- create_metrics_plot(df = full_img_stch_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Validation Full Keyence Images")
+full_img_stch_losses <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/validation_stdgreyconv_original_tested_07_30_2025.csv")
+full_img_stch_loss_plot <- create_loss_plot(full_img_losses, metric_hash = metrics_hash, subtitle = "FUll VAL TRAINING")
 
 cmb_wgt_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ap_metrics.csv")
 cmb_wgt_ap_plot <- create_metrics_plot(df = cmb_wgt_metrics, metric_hash = metric_hash, subtitle = "Precision Across Training for All-Purpose Patch Segmentation")
@@ -599,162 +646,7 @@ plot_inst_gt <- inst_long_met |>
 #                mask_type = "hspc",
 #                weighted_BCEWithLogitsLoss = True)
 
-create_metrics_plot <- function(df,
-                                metric_hash = metric_hash,
-                                subtitle = "ADD SUBTITLE HERE") {
-  if ("implementation" %in% colnames(df)) {
-    df <- df |>
-      filter(inst_seg_type == "watershed_min_4") |>
-      select(-inst_seg_type)
-    df <- rename(df, inst_seg_type = implementation)
-  }
 
-  distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test")
-
-  if ("cellprob_threshold" %in% colnames(df)) {
-    if ( length(unique(df$cellprob_threshold)) > 1 ) {
-      distinct_terms <- c(distinct_terms, "cellprob_threshold")
-    }
-  }
-
-  df_long <- df |>
-    group_by(!!!syms(distinct_terms)) |>
-    summarise(
-      total_tp = sum(tp, na.rm = TRUE),
-      total_fp = sum(fp, na.rm = TRUE),
-      total_fn = sum(fn, na.rm = TRUE),
-
-      summary_ap = total_tp / (total_tp + total_fp),
-      summary_recall = total_tp / (total_tp + total_fn),
-
-      summary_tp = mean(tp, na.rm = TRUE),
-      summary_fp = mean(fp, na.rm = TRUE),
-      summary_fn = mean(fn, na.rm = TRUE),
-
-      summary_f1 = 2 * (summary_ap * summary_recall) / (summary_ap + summary_recall)
-    ) |>
-    pivot_longer(
-      cols = starts_with("summary"),
-      names_to = "metric",
-      values_to = "value"
-    ) |>
-    mutate(metric = sub("^summary_", "", metric))
-
-
-  df_long_05 <- df_long |> filter(threshold == 0.5)
-  if ("cellprob_threshold" %in% colnames(df_long)) {
-    xvar = "cellprob_threshold"
-    xname = "Cell Probability Threshold"
-  }
-  else {
-    xvar = "epoch"
-    xname = "Epoch"
-  }
-  df_long_05 <- df_long_05 |>
-    mutate(facet_row = case_when(
-      metric %in% c("ap", "recall", "f1") ~ "Score",
-      metric %in% c("tp", "fp", "fn") ~ "Count"
-    ))
-
-  library(patchwork)
-  library(cowplot)
-  p_score <- ggplot(df_long_05 |> filter(facet_row == "Score"),
-                    aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
-    geom_line(show.legend = FALSE) +
-    facet_wrap(~factor(metric, c("ap", "recall", "f1")), labeller = as_labeller(metric_hash), scales = "fixed") +
-    theme_cowplot() +
-    background_grid() +
-    theme(legend.position = "none",
-          axis.title.x = element_blank()) +
-    labs(y = "Average across Files") +
-    scale_color_manual(
-      values = c("connected_comp" = "#1b9e77",
-                 "watershed_no_rmv" = "#7570b3",
-                 "watershed_min_4" = "chocolate4",
-                 "fps" = "#201B7D",
-                 "r2unet" = "#004949",
-                 "small_Unet" = "violet",
-                 "att_unet" = "lightblue2"),
-      labels = c("connected_comp" = "Connected\nComponents",
-                 "watershed_no_rmv" = "Watershed",
-                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
-                 "fps" = "Farthest Point\nSampling + Watershed",
-                 "small_Unet" = "small UNet",
-                 "att_unet" = "Attention UNet",
-                 "r2unet"= "R2UNet"))
-
-  p_count <- ggplot(df_long_05 |> filter(facet_row == "Count"),
-                    aes(x = .data[[xvar]], y = value, color = inst_seg_type, linetype = train_test)) +
-    geom_line() +
-    facet_wrap(~factor(metric, c("tp", "fp", "fn")),
-               labeller = as_labeller(metric_hash), scales = "fixed") +
-    theme_cowplot() +
-    background_grid() +
-    labs(x = xname,
-         y = "Average across Files",
-         linetype = "Train/Test Split",
-         color = "Instance Type") +
-    scale_color_manual(
-      values = c("connected_comp" = "#1b9e77",
-                 "watershed_no_rmv" = "#7570b3",
-                 "watershed_min_4" = "chocolate4",
-                 "fps" = "#201B7D",
-                 "r2unet" = "#004949",
-                 "small_Unet" = "violet",
-                 "own_method" = "darkblue",
-                 "stardist" = "green3",
-                "micro_sam" = "red3",
-                "cellpose_sam" = "chocolate4"),
-      labels = c("connected_comp" = "Connected\nComponents",
-                 "watershed_no_rmv" = "Watershed",
-                 "watershed_min_4" = "Watershed\n(n pixels >= 4)",
-                 "fps" = "Farthest Point\nSampling + Watershed",
-                 "small_Unet" = "small UNet",
-                 "att_unet" = "Attention UNet",
-                 "r2unet"= "R2UNet",
-                 "own_method" = "Own Method (U-Net)",
-                 "stardist" = "Stardist",
-                 "micro_sam" = "Micro-SAM",
-                 "cellpose_sam" = "Cellpose-SAM"))
-
-  final_plot <- (p_score / p_count) +
-    plot_layout(guides = "collect") +
-    plot_annotation(
-      title = "Metrics: HSPCs Instance Segmentation (I.U.O >= 0.5)",
-      subtitle = subtitle
-    ) &
-    theme(legend.position = "right")
-
-
-  return(final_plot)
-}
-
-create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBTITLE HERE")  {
-  loss_dice_long <- df |>
-    pivot_longer(cols = ends_with("loss"),
-                 names_to = "group_a",
-                 values_to = "loss") |>
-    pivot_longer(cols = ends_with("dc"),
-                 names_to = "group_b",
-                 values_to = "dc") |>
-    mutate(group_a = str_replace(group_a, "\\_.*", ""),
-           group_b = str_replace(group_b, "\\_.*", "")) |>
-    filter(group_a == group_b) |>
-    pivot_longer(cols = c("loss", "dc"),
-                 names_to = "metric",
-                 values_to = "value") |>
-    distinct(group_a, metric, value, epochs_list) |>
-    ggplot(aes(x = epochs_list, y = value, colour = group_a)) +
-    geom_line(linewidth=1) +
-    facet_wrap(~ metric, labeller = as_labeller(metric_hash), scale = "free_y") +
-    theme_linedraw() +
-    labs(title = "Loss/DICE Over Epochs: HSPCs Semantic Segemenation",
-         subtitle = subtitle,
-         y = "Average",
-         x = "Epoch",
-         color = "Group")
-  return(loss_dice_long)
-}
 
 ## notes for Rmd -- poor training with unweighted loss function
 
@@ -947,10 +839,10 @@ df_long <- full_img_stch_metrics |>
     summary_f1 = 2 * (summary_ap * summary_recall) / (summary_ap + summary_recall)
   )
 
-full_img_patches <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_training_imgs/output/stdgreyconv_original_08_05_2025_patches_weight_ap_metrics.csv")
+full_img_patches <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_training_imgs/output/_original_10_14_2025_comb_cs_stch_weight_hspc_met.csv")
 
 ### for comparing foundational models
-cmb_wgt_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ap_metrics.csv")  |>
+cmb_wgt_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/")  |>
   filter(inst_seg_type == "fps" & train_test == "test" & threshold == 0.50) |>
   mutate(inst_seg_type = "own_method") |>
   group_by(threshold, inst_seg_type, epoch) |>
@@ -1074,11 +966,233 @@ plot_foundational_scores
 
 ## 10/10
 all_chem_noisy_tail_loss <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/stdgreyconv_normalize_original_10_01_2025_full_img_split_weight_tail_met.csv")
-all_chem_noisy_loss_plot <- create_loss_plot(all_chem_noisy_tail_loss, metric_hash = metric_hash, subtitle = "All Chem Screen Tails")
+all_chem_noisy_loss_plot <- create_loss_plot(all_chem_noisy_tail_loss, metric_hash = metric_hash, subtitle = "All Chem Screen Tails", xaxis = "threshold")
 
 all_chem_noisy_hspc_met <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/stdgreyconv_original_10_01_2025_patches_all_chemscreen_split_weight_hspc_ap_metrics.csv")
-all_chem_noisy_hspc_plot <- create_metrics_plot(df = all_chem_noisy_hspc_met, metric_hash = metric_hash, subtitle = "All Chem Screen Images (Including Noisy) HSPC")
+all_chem_noisy_hspc_plot <- create_metrics_plot(df = all_chem_noisy_hspc_met, metric_hash = metric_hash, subtitle = "All Chem Screen Images (Including Noisy) HSPC", xaxis = "cellprob_threshold")
 all_chem_noisy_hspc_val <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/crop_and_rotated_cellcounts_10_01_2025.csv")
+
+## 10/20
+all_hspc_met <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/crop_and_rotated/stardist_cellcounts_10_22_2025.csv") |>
+    mutate(inst_seg_type = "stardist")
+
+all_hspc_plot <- create_metrics_plot(df = all_hspc_met, metric_hash = metric_hash, subtitle = "All Images (Including Noisy) HSPC", xaxis = "threshold")
+all_chem_sep <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_24_2025.csv")
+
+val_chem_sep <- all_chem_sep |>
+  filter(inst_seg_type == "fps") |>
+  mutate(inst_seg_type = "own_method_chem_screen")
+
+all_key_sep <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_24_2025.csv")
+val_key_sep <- all_key_sep |>
+  filter(inst_seg_type == "fps") |>
+  mutate(inst_seg_type = "own_method_keyence")
+
+## 10/21-10/23 micro_sam retrain
+val_hspc_micro_sam <- read_csv("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/crop_and_rotated/microsam_cellcounts_10_24_2025.csv") |>
+  mutate(inst_seg_type = "micro_sam")
+
+val_hspc_cp <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root/crop_and_rotated/cellpose_sam_cellcounts_10_24_2025.csv") |>
+  mutate(inst_seg_type = "cellpose_sam")
+
+### own model validation
+val_hspc_chem_screen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_23_2025.csv")
+val_hspc_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_23_2025.csv")
+val_own_model <- rbind(val_hspc_chem_screen, val_hspc_keyence) |>
+  filter(inst_seg_type == "fps") |>
+  mutate(inst_seg_type = "own_method")
+
+
+val_dfs <- list(all_hspc_met, val_hspc_micro_sam, val_own_model, val_chem_sep, val_key_sep, val_hspc_cp)
+common_cols <- Reduce(intersect, lapply(val_dfs, names))
+val_dfs_clean <- lapply(val_dfs, function(df) {
+  select(df, all_of(common_cols))
+})
+
+# 1) Put YOUR values here
+ref_df <- tibble::tribble(
+  ~inst_seg_type,            ~metric,  ~value,
+  "own_method_chem_screen",  "ap",     0.65,
+  "own_method_chem_screen",  "recall", 0.61,
+  "own_method_chem_screen",  "f1",     0.63,
+  "own_method_keyence",      "ap",     0.70,
+  "own_method_keyence",      "recall", 0.72,
+  "own_method_keyence",      "f1",     0.70
+) |>
+  dplyr::mutate(
+    # must match your facet levels exactly
+    metric = factor(metric, levels = c("ap","recall","f1"))
+  )
+
+## from chatgpt
+create_metrics_plot_chat <- function(df,
+                                metric_hash = metric_hash,
+                                subtitle = "ADD SUBTITLE HERE",
+                                xaxis = "epoch",
+                                p_line = F) {
+
+  # 0) Rename implementation -> inst_seg_type (no filtering!)
+  if ("implementation" %in% names(df) && !"inst_seg_type" %in% names(df)) {
+    df <- dplyr::rename(df, inst_seg_type = implementation)
+  }
+
+  # Color/label maps (only the four you care about)
+  color_map <- c(
+    "stardist"               = "#e41a1c",
+    "micro_sam"              = "#377eb8",
+    "own_method"             = "#4daf4a",
+    "own_method_chem_screen" = "#984ea3",
+    "own_method_keyence" = "#ff7f00",
+    "cellpose_sam" = "#ffff33"
+  )
+  label_map <- c(
+    "stardist"               = "StarDist",
+    "micro_sam"              = "Micro-SAM",
+    "own_method"             = "Own Method (U-Net)",
+    "own_method_chem_screen" = "Own (Chem-Screen Only)",
+    "own_method_keyence" = "Own (Keyence)",
+    "cellpose_sam" = "Cellpose SAM"
+  )
+
+  # 1) Find columns that exist AND vary
+  poss_distinct_terms <- c("threshold", "epoch", "inst_seg_type", "train_test")
+  real_dist_terms <- Filter(
+    function(p) p %in% names(df) && dplyr::n_distinct(df[[p]], na.rm = TRUE) > 1,
+    poss_distinct_terms
+  )
+  message("Varying columns: ", paste(real_dist_terms, collapse = ", "))
+
+  # 2) Summarize and pivot
+  df_long <- df |>
+    dplyr::group_by(dplyr::across(dplyr::all_of(real_dist_terms))) |>
+    dplyr::summarise(
+      total_tp = sum(tp, na.rm = TRUE),
+      total_fp = sum(fp, na.rm = TRUE),
+      total_fn = sum(fn, na.rm = TRUE),
+      summary_ap     = total_tp / pmax(total_tp + total_fp, 1e-9),
+      summary_recall = total_tp / pmax(total_tp + total_fn, 1e-9),
+      summary_tp = mean(tp, na.rm = TRUE),
+      summary_fp = mean(fp, na.rm = TRUE),
+      summary_fn = mean(fn, na.rm = TRUE),
+      summary_f1 = 2 * (summary_ap * summary_recall) / pmax(summary_ap + summary_recall, 1e-9),
+      .groups = "drop"
+    ) |>
+    tidyr::pivot_longer(
+      cols = dplyr::starts_with("summary_"),
+      names_to = "metric",
+      values_to = "value"
+    ) |>
+    dplyr::mutate(
+      metric = sub("^summary_", "", metric),
+      facet_row = dplyr::case_when(
+        metric %in% c("ap", "recall", "f1") ~ "Score",
+        metric %in% c("tp", "fp", "fn")     ~ "Count",
+        TRUE ~ "Other"
+      )
+    )
+
+  # 3) Choose xvar/xname
+  pickable <- intersect(c("epoch","cellprob_threshold","threshold"), real_dist_terms)
+  if (xaxis %in% pickable) {
+    xvar <- xaxis
+  } else if (length(pickable)) {
+    xvar <- pickable[[1]]
+  } else {
+    stop("No suitable x variable found (need one of epoch, cellprob_threshold, threshold with >1 unique values).")
+  }
+  xname <- switch(xvar,
+                  epoch              = "Epoch",
+                  cellprob_threshold = "Cell Probability Threshold",
+                  threshold          = "I.O.U Threshold")
+
+  # 4) Fix threshold / cellprob_threshold to 0.5 when not on x-axis
+  if (xvar != "threshold" && "threshold" %in% names(df_long)) {
+    df_long <- dplyr::filter(df_long, threshold == 0.5)
+  }
+  if (xvar != "cellprob_threshold" && "cellprob_threshold" %in% names(df_long)) {
+    df_long <- dplyr::filter(df_long, cellprob_threshold == 0.5)
+  }
+
+  # 5) Optional aesthetics (only if they vary)
+  color_var    <- if ("inst_seg_type" %in% real_dist_terms) "inst_seg_type" else NULL
+  linetype_var <- if ("train_test"     %in% real_dist_terms) "train_test"     else NULL
+  print(color_var)
+  aes_args <- list(x = as.name(xvar), y = quote(value))
+  if (!is.null(color_var))    aes_args$colour   <- as.name(color_var)
+  if (!is.null(linetype_var)) aes_args$linetype <- as.name(linetype_var)
+  mapping <- do.call(ggplot2::aes, aes_args)
+
+  # Build a dynamic color scale only for present levels
+  scale_color_dynamic <- NULL
+  if (!is.null(color_var) && "inst_seg_type" %in% names(df_long)) {
+    present <- intersect(names(color_map), unique(df_long$inst_seg_type))
+    if (length(present)) {
+      scale_color_dynamic <- ggplot2::scale_color_manual(
+        values = color_map[present],
+        labels = label_map[present],
+        drop   = TRUE
+      )
+    }
+  }
+
+  # 6) Plots
+  p_score <- ggplot2::ggplot(dplyr::filter(df_long, facet_row == "Score"), mapping) +
+    ggplot2::geom_line(show.legend = TRUE) +
+    ggplot2::facet_wrap(~factor(metric, c("ap", "recall", "f1")),
+                        labeller = ggplot2::as_labeller(metric_hash),
+                        scales = "fixed") +
+    cowplot::theme_cowplot() +
+    cowplot::background_grid() +
+    ggplot2::theme(axis.title.x = ggplot2::element_blank()) +
+    ggplot2::labs(y = "Average across Files")
+
+  if (!is.null(scale_color_dynamic)) p_score <- p_score + scale_color_dynamic
+
+  if (p_line == T) {
+    p_score <- p_score +
+      ggplot2::geom_hline(
+        data = ref_df,
+        ggplot2::aes(yintercept = value, colour = inst_seg_type),
+        linetype = "dashed",
+        linewidth = 0.6,
+        inherit.aes = FALSE,
+        show.legend = FALSE
+      )
+  }
+
+  p_count <- ggplot2::ggplot(dplyr::filter(df_long, facet_row == "Count"), mapping) +
+    ggplot2::geom_line() +
+    ggplot2::facet_wrap(~factor(metric, c("tp", "fp", "fn")),
+                        labeller = ggplot2::as_labeller(metric_hash),
+                        scales = "fixed") +
+    cowplot::theme_cowplot() +
+    cowplot::background_grid() +
+    ggplot2::labs(x = xname,
+                  y = "Average across Files",
+                  linetype = "Train/Test Split",
+                  color = "Instance Type")
+
+  if (!is.null(scale_color_dynamic)) p_count <- p_count + scale_color_dynamic
+
+  final_plot <- (p_score / p_count) +
+    patchwork::plot_layout(guides = "collect") +
+    patchwork::plot_annotation(
+      title = "Metrics: HSPCs Instance Segmentation",
+      subtitle = subtitle
+    ) &
+    ggplot2::theme(legend.position = "right")
+
+  return(final_plot)
+}
+
+
+
+val_df_comb <- do.call(rbind, val_dfs_clean)
+val_comb_plot <- create_metrics_plot_chat(df = val_df_comb, metric_hash = metric_hash, subtitle = "Validation Across Foundation Methods", xaxis = "threshold", p_line = T)
+
+all_chem_noisy_hspc_val <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/crop_and_rotated_cellcounts_10_01_2025.csv")
+
+
 all_chem_noisy_hspc_val_plot <- all_chem_noisy_hspc_val |>
   group_by(threshold) |>
   summarise(

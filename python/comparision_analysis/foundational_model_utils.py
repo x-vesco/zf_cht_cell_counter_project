@@ -150,47 +150,52 @@ def to_grayscale(arr: np.ndarray) -> np.ndarray:
 
 def label_data_extract_patch(patch_dir: str, 
                              scale_factor = int(1), 
-                             as_gray = False):
+                             as_gray = False,
+                             labelled: bool = True):
     """
     Converts PNG images to PNG format, moves them to a new directory, and handles associated mask files.
     Args:
         patch_dir (str): Directory where the images are located
-        scale_factor (int): Scaling factor to multipl
+        scale_factor (int): Scaling factor to multiply
+        labelled (bool): Has labels and mask_data - default True
     """
     ## create directory if does not exist
     if not os.path.exists(patch_dir):
         patch_dir = os.path.expanduser(patch_dir)
     
     data = []
-    labels = []
     clean_roots = []
-    mask_data = []
+    if labelled:
+        labels = []
+        mask_data = []
+        
     for i in os.listdir(patch_dir):
-        if i.endswith(".png") and not i.endswith("_mask.png"):
+        if i.endswith(".png") and not i.endswith("_mask.png") and not i.endswith("cellseg.png"):
             png_path = os.path.join(patch_dir, i)
             mask_image = png_path.replace(".png", "_mask.png")
             seg_npy_mask = png_path.replace(".png", "_seg.npy")
     
             if os.path.exists(seg_npy_mask) and os.path.exists(png_path) and os.path.exists(mask_image):
                 img = io.imread(png_path) # Convert PNG to numpy array
-                seg_nump = np.load(seg_npy_mask, allow_pickle=True)
-                cht_mask = io.imread(mask_image)
-                cht_mask = (cht_mask / 255.0).astype(int)
+                if labelled:
+                    seg_nump = np.load(seg_npy_mask, allow_pickle=True)
+                    cht_mask = io.imread(mask_image)
+                    cht_mask = (cht_mask / 255.0).astype(int)
                 if float(scale_factor) != 1.0:
                     # To NCHW
                     img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0)  # 1xCxHxW, float32
-                    seg_t = torch.from_numpy(seg_nump).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
-                    msk_t = torch.from_numpy(cht_mask).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
-        
                     # interpolation
                     img_up = F.interpolate(img_t, scale_factor=scale_factor, mode='bilinear', align_corners=False)
-                    seg_up = F.interpolate(seg_t.float(), scale_factor=scale_factor, mode='nearest')
-                    msk_up = F.interpolate(msk_t.float(), scale_factor=scale_factor, mode='nearest')
-        
                     # back to numpy
                     img_tp = img_up.squeeze(0).numpy()         
-                    seg_nump = seg_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
-                    cht_mask = msk_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
+
+                    if labelled:
+                        seg_t = torch.from_numpy(seg_nump).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
+                        msk_t = torch.from_numpy(cht_mask).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
+                        seg_up = F.interpolate(seg_t.float(), scale_factor=scale_factor, mode='nearest')
+                        msk_up = F.interpolate(msk_t.float(), scale_factor=scale_factor, mode='nearest')
+                        seg_nump = seg_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
+                        cht_mask = msk_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
                 else:
                     # just transpose to CHW now
                     img_tp = np.transpose(img, (2, 0, 1))  # CxHxW
@@ -204,11 +209,14 @@ def label_data_extract_patch(patch_dir: str,
                 print(f"Max pix of image {i}: {np.max(img_tp_rescale)}")
                 ## creating np from mask
                 data.append(img_tp_rescale)
-                labels.append(seg_nump)
                 clean_roots.append(i)
-                mask_data.append(cht_mask)
-                
-    return clean_roots, data, labels, mask_data
+                if labelled:
+                    labels.append(seg_nump)
+                    mask_data.append(cht_mask)
+    if labelled:            
+        return clean_roots, data, labels, mask_data
+    else:  
+        return clean_roots, data
 
 def label_data_extract_fn(roots, 
                           root_dir, 

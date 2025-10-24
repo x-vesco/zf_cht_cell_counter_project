@@ -33,6 +33,19 @@ For all commands please access: \~/network/X/Labs/Blaser/share/shared_projects/z
     5.  ***json_path*** - if using *self_trained* need to provide full path to `train_zebrafish_counter_mm_dd_yyyy.json`
         1.  note: please make sure .json and model paths (\_ckpt.pth) in this file are updated these files if have been moved
     6.  ***batch_size*** - \# of images inference is ran on at once, higher values (16 or 32) allow for faster running but smaller values (can be ran with batch_size = 1) allow for inference when there is less GPU availability
+    7.  **specify_images** – how to specify which images are used during inference
+        -   Valid values:
+            -   `interactive` – launches an interactive CLI tool that allows for file exclusion and variable parsing
+            -   `config` – requires a `zf_counter_config.csv` in `img_dir` with columns **(file, run)**, where:
+                -   `file` is the filename
+                -   `run` is a boolean (`TRUE`/`FALSE`) indicating whether the image should be processed
+                -   this config file can be created by first running `gen_config` with the `--img_dir` argument
+                -   *note: no figure creation currently supported in this mode*
+            -   `none` – runs inference on all images
+        -   default: `"none"`
+    8.  **roi_dir** – directory containing ImageJ `.roi` files used for comparison points
+        -   used if running **inter-human agreement analysis** without segmented cells
+        -   defaults to `None`
 
 #### **Options**
 
@@ -44,6 +57,8 @@ run_count \
   --inf_dir "/path/to/output" \
   --json_path 'path/to/train_zebrafish_counter_mm_dd_yyyy.json'
   --batch_size 16
+  --specify_images [interactive|config|none]
+  --roi_dir  "/path/to/images.roi"
 ```
 
 #### Examples
@@ -137,7 +152,7 @@ inf_dir/                                # Main inference output directory
 #### **Paths, Models, + Modes**
 
 | Argument | Type / Default | Description / Choices |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--img_dir` | `str`, default = `Path.cwd()` | **Image directory**: All images in this directory will be evaluated. |
 | `--inf_dir` | `str`, default = `Path.cwd() / "inference"` | **Inference directory**: Images with HSPC (`_seg.npy`) and CHT (`_mask.png`) annotations are copied here; cell counts are written here. |
 | `--model_dir` | `str`, default = `Path.cwd() / "models"` | **Model directory**: Where the fine-tuned model state-dict and its `.json` live. If you want to reuse the model later, keep this directory stable. |
@@ -158,7 +173,7 @@ inf_dir/                                # Main inference output directory
 #### Training Hyperparameters:
 
 | Argument | Type / Default | Description |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--cht_lr` | `float`, default = `5e-5` | Learning rate for **CHT** model finetuning. |
 | `--hspc_lr` | `float`, default = `5e-5` | Learning rate for **HSPC** model finetuning. |
 | `--cht_number_non_improve` | `int`, default = `10` | Early-stopping patience for CHT: number of epochs allowed without improvement on test loss. |
@@ -193,7 +208,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Choices / Default | Meaning |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--rgb_to_grey` | `rgb`, `stdgreyconv`, `learn_grey` (default = `stdgreyconv`) | Global color handling: `rgb`=3-channel; `stdgreyconv`=fixed 0.299/0.587/0.114; `learn_grey`=1×1 conv. |
 | `--cht_rgb_to_grey` | same choices | **Override** for CHT only; falls back to `--rgb_to_grey` if not provided. |
 | `--hspc_rgb_to_grey` | same choices | **Override** for HSPC only; falls back to `--rgb_to_grey`. |
@@ -203,7 +218,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Default | Options & Notes |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--cht_model_architecture` | `Unet` | `'Unet'`: classic U-Net (strong default) • `'attention'`: Attention U-Net (focus skip connections on CHT areas) • `'r2unet'`: Recurrent Residual U-Net (reportedly better for low contrast; may underperform here) • `'small_unet'`: lightweight U-Net for limited VRAM / large tiles. |
 | `--hspc_model_architecture` | `Unet` | Same choices/notes as above. |
 
@@ -212,7 +227,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Type / Default | Description |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | `--cutoff` | `int`, default = `2048` | Pixel-size cutoff (max dimension) for routing images to **small vs large** CHT model. |
 
 #### ***inf_dir*** Structure Explanation (when `--mode full`):

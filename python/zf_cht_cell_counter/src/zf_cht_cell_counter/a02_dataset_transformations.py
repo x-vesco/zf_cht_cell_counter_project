@@ -13,57 +13,92 @@ import cv2
 import matplotlib.pyplot as plt
 from torchvision.transforms import InterpolationMode, GaussianBlur
 
-import numpy as np
-
 def normalize9999(
-    Y,
+    X,
     lower=0.01,
     upper=99.99,
-    bg_eps=1,  # in DN; for 0–1 images interpreted as bg_eps/255
+    bg_eps=1,          # in DN; for 0–1 images interpreted as bg_eps/255
+    channel_axis=-1,   # -1 for HWC, 0 for CHW
 ):
-    X = Y.astype(np.float32, copy=False)
+    """
+    Percentile normalization on foreground to [0,1].
+    Supports numpy arrays (H,W) or (H,W,C)/(C,H,W) and torch tensors (same shapes).
+    Returns the same type and shape as input, float32 for numeric values.
+    """
+    # Bookkeeping
+    is_torch = torch.is_tensor(X)
+    device = X.device if is_torch else None
+    arr = X.detach().cpu().numpy() if is_torch else np.asarray(X)
 
-    # find scaling 
-    xmin = float(np.nanmin(X))
-    xmax = float(np.nanmax(X))
+    if arr.ndim not in (2, 3):
+        raise ValueError(f"Expected 2D/3D array, got ndim={arr.ndim}")
+
+    # Move channels to last if needed
+    need_move = (arr.ndim == 3 and channel_axis != -1)
+    if need_move:
+        arr = np.moveaxis(arr, channel_axis, -1)  # -> HWC
+
+    # Determine scale regime
+    xmin = float(np.nanmin(arr))
+    xmax = float(np.nanmax(arr))
     is_unit = (xmax <= 1.1) and (xmin >= -0.1)
-
-    # find threshold based on scaling 
     bg_thr = float(bg_eps) / 255.0 if is_unit else float(bg_eps)
 
-    # creating foreground mask
-    if X.ndim == 2:
-        fg_mask = X > bg_thr
-    elif X.ndim == 3:
-        fg_mask = np.max(X, axis=-1) > bg_thr ## max channel thresholding
-    else:
-        raise ValueError("Provided Image Must be 2D or 3D (H,W[,C]).")
-
-    # guard empty foreground
-    if not np.any(fg_mask):
-        #  relax threshold as a fallback 
-        fg_mask = X > (xmin + 1e-6) ## looser mask
-        if not np.any(fg_mask):  
-            return np.zeros_like(X, dtype=np.float32)
-
-    # percentiles
-    vals = X[fg_mask] if X.ndim == 2 else X[fg_mask, :]  # (N) or (N,C)
-    if not (0.0 <= lower < upper <= 100.0):
-        raise ValueError("`lower` and `upper` must satisfy 0 <= lower < upper <= 100.")
-    lo = np.nanpercentile(vals, lower)
-    hi = np.nanpercentile(vals, upper)
-
-    out_arr = np.zeros_like(X, dtype=np.float32)
-    denom = hi - lo
-    if denom > 1e-8:
-        if X.ndim == 2:
-            v = (X[fg_mask] - lo) / denom
-            out_arr[fg_mask] = np.clip(v, 0.0, 1.0)
+    # Foreground mask over spatial dims
+    if arr.ndim == 2:
+        fg_mask = arr > bg_thr                      # (H,W)
+    else:  # HWC
+        if arr.shape[-1] == 1:
+            fg_mask = arr[..., 0] > bg_thr          # (H,W)
         else:
-            v = (X[fg_mask, :] - lo) / denom
-            out_arr[fg_mask, :] = np.clip(v, 0.0, 1.0)
-            
-    return out_arr
+            fg_mask = np.any(arr > bg_thr, axis=-1) # (H,W)
+
+    # Fallback if empty foreground
+    if not np.any(fg_mask):
+        loose = arr > (xmin + 1e-6)
+        if not np.any(loose):
+            out = np.zeros_like(arr, dtype=np.float32)
+        else:
+            fg_mask = loose
+            out = np.zeros_like(arr, dtype=np.float32)
+    else:
+        out = np.zeros_like(arr, dtype=np.float32)
+
+    # Compute percentiles on foreground
+    if arr.ndim == 2:
+        vals = arr[fg_mask]  # (N,)
+        if vals.size:
+            if not (0.0 <= lower < upper <= 100.0):
+                raise ValueError("0 <= lower < upper <= 100 required")
+            lo = np.nanpercentile(vals, lower)   # scalars
+            hi = np.nanpercentile(vals, upper)
+            denom = hi - lo
+            denom_safe = denom if denom > 1e-8 else 1.0
+            v = (arr[fg_mask] - lo) / denom_safe
+            out[fg_mask] = np.clip(v, 0.0, 1.0)
+
+    else:  # HWC multi-channel
+        vals = arr[fg_mask]  # (N, C)
+        if vals.size:
+            if not (0.0 <= lower < upper <= 100.0):
+                raise ValueError("0 <= lower < upper <= 100 required")
+            lo = np.nanpercentile(vals, lower, axis=0)  # (C,)
+            hi = np.nanpercentile(vals, upper, axis=0)  # (C,)
+            denom = hi - lo
+            # SAFE for scalar or vector:
+            denom_safe = np.where(denom <= 1e-8, 1.0, denom)
+            v = (arr[fg_mask] - lo) / denom_safe        # (N, C)
+            out[fg_mask] = np.clip(v, 0.0, 1.0)
+
+    # Move channels back if we moved them
+    if need_move:
+        out = np.moveaxis(out, -1, channel_axis)
+
+    # Return same type/shape
+    if is_torch:
+        return torch.from_numpy(out).to(device=device, dtype=torch.float32)
+    else:
+        return out.astype(np.float32, copy=False)
 
 
 
@@ -194,9 +229,7 @@ class InferenceDataset(Dataset):
             # if image_patch is already a Tensor (C,H,W) in [0..1]:
             image_patch = resize_img(image_patch)
         if self.aug_type in ("normalize_rotation", "normalize_original"):
-            image_patch_np = image_patch.cpu().numpy()
-            image_patch_np = normalize9999(image_patch_np)
-            image_patch = torch.from_numpy(image_patch_np)
+            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
         return image_patch, padding, hw_og_dim
 
     def _collect_image_paths(self):
@@ -417,9 +450,7 @@ class TailDataset(Dataset):
             if torch.any(cht_binary > 0):
                   cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
             ## apply above rotation function -- taken from cellpose normalize99
-            image_patch_np = image_patch.cpu().numpy()
-            image_patch_np = normalize9999(image_patch_np)
-            image_patch = torch.from_numpy(image_patch_np)
+            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
         elif aug_type == "normalize_original":
             # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
             if random.random() > 0.50:
@@ -435,9 +466,7 @@ class TailDataset(Dataset):
                 if torch.any(cht_binary > 0):
                     cht_binary = TF.vflip(cht_binary)                
             ## apply above rotation function -- taken from cellpose normalize99
-            image_patch_np = image_patch.cpu().numpy()
-            image_patch_np = normalize9999(image_patch_np)
-            image_patch = torch.from_numpy(image_patch_np)
+            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
         elif aug_type == "original":
             # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
             if random.random() > 0.50:
@@ -546,9 +575,7 @@ class TailDataset(Dataset):
             #       "  mask:", mask_patch.shape)
 
         if aug_type in ("normalize_rotation", "normalize_original"):
-            image_patch_np = image_patch.cpu().numpy()
-            image_patch_np = normalize9999(image_patch_np)
-            image_patch = torch.from_numpy(image_patch_np)
+            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
         return image_patch, mask_patch, padding, hw_og_dim, cht_binary, wgt_patch
 
     def __getitem__(self, idx):

@@ -109,15 +109,6 @@ starting_model = "cpsam"
 scale_factor = int(2)
 patch_height = 256 // scale_factor
 
-#   ## creating directories for each group
-# list_dirs = found_utilscreate_crop_image_folders(smaller_dir = keyence_dir,
-#                                             larger_dir =  chemscreen_dir,
-#                                             desired_ph = patch_height,
-#                                             folder_name_prefix = "fitting",
-#                                             combined_name = "combined", 
-#                                             perc_test = 0.1,
-#                                             perc_val = 0.1)
-# training_groups = list_dirs
 
 training_groups = ["/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root", 
 "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations",

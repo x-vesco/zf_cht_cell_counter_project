@@ -1,0 +1,47 @@
+---
+title: "meet_10_23"
+output: html_document
+---
+
+these are from annikas running of images -- just simply showing correlation between counts
+
+```{r}
+library(tidyverse)
+
+library(tidyverse)
+two_annotators_cor_plot <- function(df, image_description, first_annot_name, second_annot_name) {
+  
+    interhum_agree_no_sum <- df[-nrow(df), ]
+    
+    cor_bw <- cor(interhum_agree_no_sum$count_first_annotator, interhum_agree_no_sum$count_second_annotator)
+    
+    x_lab <- cat(first_annot_name, "# of Cells (Single Image)")
+    y_lab <- cat(second_annot_name, "# of Cells (Single Image)")
+
+    ggplot(interhum_agree_no_sum, aes(x = count_first_annotator, y = count_second_annotator)) +
+      geom_point() +
+      geom_smooth(method = "lm", se = FALSE, color = "lightblue3") +
+      annotate("text", x = Inf, y = -Inf, hjust = 1.1, vjust = -1,
+               label = paste0("R=", round(cor_bw, 3)),
+               size = 5) +
+      labs(title = "Correlation between Two Annotators",
+           subtitle = image_description,
+           x = x_lab,
+           y = y_lab
+      ) +
+      coord_fixed(ratio = 1)
+}
+
+## THESE ARE THE SAME IMAGES LOLLLLLO
+# annika_dir <- "~/network/X/Labs/Blaser/staff/keyence imaging data/Annika"
+# annika_count_df <- read_csv(file.path(annika_dir, "counts_20251009_0922.csv")) |>
+#     rename(count_first_annotator = cell_count)
+# computer_df <- read_csv(file.path(annika_dir, "20251009_all_quant", "20251009_all_quant_cellcounts_10_10_2025.csv")) |>
+#     rename(count_second_annotator = cell_count)
+# all_counts <- left_join(annika_count_df, computer_df, by = "file")
+# two_annotators_cor_plot(df = all_counts, 
+#                         image_description = "Out-of-Training Keyence Images", 
+#                         first_annot_name = "Annika", 
+#                         second_annot_name = "ML Model")
+```
+

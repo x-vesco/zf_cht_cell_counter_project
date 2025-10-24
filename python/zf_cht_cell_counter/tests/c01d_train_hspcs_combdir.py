@@ -3,7 +3,7 @@ import os
 import copy 
 import shutil
 from pathlib import Path
-
+import numpy as np
 # preprend src path first
 current_dir = os.path.dirname(__file__)
 src_path = os.path.abspath(os.path.join(current_dir, '..', 'src'))
@@ -20,18 +20,21 @@ base_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_
 comb_dir_new = os.path.join(base_dir, 'comb_cs_stch')
 
   ## TRAINING VARIABLES
-aug_type = "original"
+aug_type = "normalize_original"
 rgb_to_grey = "stdgreyconv"
 
   ## model directory
 model_dir = os.path.join(base_dir, "output")
   ## where csv -- metrics will be saved
 output_path = os.path.join(comb_dir_new, "output")
+if not os.path.exists(output_path):
+    os.makedirs(output_path)
+    print(f"output_dir produced at: {output_path}")
 
 #   ## directories for ground truth labels
 # stitched_10x_gt_masks = os.path.join(base_dir, 'tail_image_annotations')
 # chem_screen_gt_masks = os.path.join(base_dir, 'all_chemscreen_imgs')
-# 
+
 #   ## directories for intermediate rotated/cropped full fish images
 stitched_10x_dir = os.path.join(base_dir, 'keyence_comb_temp')
 chem_screen_dir = os.path.join(base_dir, 'chem_screen_comb_temp')
@@ -47,38 +50,42 @@ cfd_by_dir = {}
 ph = None
 dirs = [chem_screen_dir, stitched_10x_dir]
 names = ["train", "test", "validation"]
-for base_path in dirs:
-    cfd = None
-    for n in names:
-        dir_label = Path(base_path).name
-        print(f"Processing: {n}")
-        print(f"Input patch_height={ph}, cht_final_dim={cfd}")
-        ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(base_path, "full_img_split", n),
-                                                       cht_train_dir = os.path.join(base_path, "crop_and_rotated", n),
-                                                       patch_dir =  os.path.join(base_path, "patches", n),
-                                                       patch_height = ph,
-                                                       cht_final_dim = cfd,
-                                                       print_img = True,
-                                                       rotation_marigin = None)
-        if dir_label not in cfd_by_dir and cfd is not None:
-            cfd_by_dir[dir_label] = cfd
-            print(f"[{dir_label}] established cfd = {cfd}")
 
-## iterate through subfiles
-subfiles = ["full_img_split", "crop_and_rotated", "patches"]
-for base_path in dirs:
-    for n in names:
-        for sub in subfiles:
-            shutil.copytree(os.path.join(base_path, sub, n), os.path.join(comb_dir_new, sub, n), dirs_exist_ok=True)
+# for base_path in dirs:
+#     cfd = None
+#     for n in names:
+#         dir_label = Path(base_path).name
+#         print(f"Processing: {n}")
+#         print(f"Input patch_height={ph}, cht_final_dim={cfd}")
+#         ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(base_path, "full_img_split", n),
+#                                                        cht_train_dir = os.path.join(base_path, "crop_and_rotated", n),
+#                                                        patch_dir =  os.path.join(base_path, "patches", n),
+#                                                        patch_height = ph,
+#                                                        cht_final_dim = cfd,
+#                                                        print_img = True,
+#                                                        rotation_marigin = None)
+#         if dir_label not in cfd_by_dir and cfd is not None:
+#             cfd_by_dir[dir_label] = cfd
+#             print(f"[{dir_label}] established cfd = {cfd}")
+# 
+# ## iterate through subfiles
+# subfiles = ["full_img_split", "crop_and_rotated", "patches"]
+# for base_path in dirs:
+#     for n in names:
+#         for sub in subfiles:
+#             shutil.copytree(os.path.join(base_path, sub, n), os.path.join(comb_dir_new, sub, n), dirs_exist_ok=True)
 
-new_model_path = unf.train_unet(root_dir = comb_dir_new,
+cfd_by_dir["keyence_comb_temp"] = 640
+cfd_by_dir["chem_screen_comb_temp"] = 1286
+
+new_model_path = unf.train_unet(root_dir = os.path.join(comb_dir_new, "patches"),
                    model_path = model_dir,
                    output_path = output_path,
                    aug_type=aug_type,
                    rgb_to_grey=rgb_to_grey,
-                   train_aug_multiply = 5,
+                   train_aug_multiply = 3,
                    batch_size = 32,
-                   learning_rate = 3e-4,
+                   learning_rate = 5e-5,
                    epochs = 100,
                    fract_cell_threshold=0.7,
                    needs_interpol = False,
@@ -94,6 +101,7 @@ if not os.path.exists(new_model_path):
 
 for base_path in dirs:
     dir_label = Path(base_path).name  
+
     unf.run_unet(model_path = new_model_path,
                   root_dir = os.path.join(base_path, "patches", "validation"),
                   output_path = output_path,
@@ -101,18 +109,20 @@ for base_path in dirs:
                   rgb_to_grey=rgb_to_grey,
                   batch_size = 16,
                   fract_cell_threshold = 0.7,
-                  needs_interpol = False,
-                  mask_type = "hspc",
-                  implementation = "Unet",
-                  save_prob_maps = True)  
+                  mask_type="hspc",
+                  implementation="Unet",
+                  save_prob_maps=True)  
 
     cfd = cfd_by_dir[dir_label]
     cht_proc.assemble_probs_per_dir(image_dir =  os.path.join(base_path, "crop_and_rotated", "validation"), 
                                     patch_dir =  os.path.join(base_path, "patches", "validation"), 
                                     cht_final_dim = cfd,
-                                    validation = True)
+                                    validation = True,
+                                    cellprob_thresholds = [0.80],
+                                    thesholds = np.arange(0.20, 0.95, 0.05).tolist()
+                                    )
     shutil.copytree(
-        os.path.join(base_path, "stitched"),
+        os.path.join(base_path, "crop_and_rotated", "stitched"),
         os.path.join(comb_dir_new, "stitched", dir_label),
         dirs_exist_ok=True
         )

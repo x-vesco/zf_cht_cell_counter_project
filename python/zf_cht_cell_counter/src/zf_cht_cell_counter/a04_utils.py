@@ -32,7 +32,7 @@ from skimage.color import rgb2gray
 from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
-from . import a01_img_mask_preproc as prp
+# from . import a01_img_mask_preproc as prp
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -549,7 +549,8 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                       print_overlap_img = True, 
                                       min_pos_dis:int = 3,
                                       cht_rot_df: Optional[pd.DataFrame] = None,
-                                      ground_truth = "roi_dir"):
+                                      ground_truth: str = "roi_dir",
+                                      comp_ext: str = "_probs.npy"):
     '''
     arg:
     roi_dir (str): path to file directory with .roi for images of interest 
@@ -610,10 +611,9 @@ def compute_annot_agreement_hungarian(roi_dir: str,
             if well in fls_list and date in fls_list and fls.endswith("_seg.npy"):
                 return os.path.join(alt_dir, fls)
 
+    ## over-write if no dataframe to compare to _seg.npy g-t labelled 
     if cht_rot_df is None:
         comp_ext = "_seg.npy"
-    else:
-        comp_ext = "_probs.npy"
         
     saved_imgs = set() 
 
@@ -1038,15 +1038,7 @@ def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
         return True  
     # float arrays that might hold integer-like labels
     if np.issubdtype(arr.dtype, np.floating):
-        flat = arr.ravel()
-        flat = flat[np.isfinite(flat)]
-        if flat.size == 0:
-            return True  # empty float array → accept
-        if flat.size > sample_cap:
-            flat = flat[:sample_cap]
-        if np.allclose(flat, np.round(flat)): ## checks if all are close to rounded eq
-            return True
-    return False
+        return False
 
 def check_sigmoid(x, threshold = 0.95):
     """
@@ -1119,7 +1111,7 @@ def compare_instance_seg(y_pred,
                          thresholds, 
                          epoch, 
                          train_test,
-                         cellprob_thresholds,
+                         cellprob_thresholds = None,
                          med_cell_area = 9, 
                          ninety_five_perc_area = 14, 
                          save_prob_maps = False,
@@ -1147,7 +1139,7 @@ def compare_instance_seg(y_pred,
     '''
     
     all_metrics = [] ## where all dictionaries will be appended to
-    if not cellprob_thresholds or mask is None:
+    if not cellprob_thresholds:
         cellprob_thresholds = [0.5]
         
     if mask is not None:
@@ -1204,7 +1196,7 @@ def compare_instance_seg(y_pred,
             if ig.ndim > 2:
                 img_np = rgb2gray(ig)
             else:
-                img_np = img
+                img_np = ig
         else:
             raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
         
@@ -1247,7 +1239,8 @@ def compare_instance_seg(y_pred,
         if save_prob_maps:
             probs_path = im_pth.replace(".png","_probs.npy")
             np.save(probs_path, y_probs)
-        
+            assert os.path.exists(probs_path), f"probs_path {probs_path} did not save"
+
         if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         
@@ -1277,17 +1270,19 @@ def compare_instance_seg(y_pred,
                 splatter_img.close()
 
             if mk is None:
+                print(f"min: {np.min(inst_seg)} max: {np.min(inst_seg)}")
+
                 all_max_feret_diams = []
                 all_min_ax_lens = []
-                for i in inst_seg:
+                for i in regionprops(inst_seg):
                     all_max_feret_diams.append(i.feret_diameter_max) 
                     all_min_ax_lens.append(i.minor_axis_length) ## approx lower minimum
                 sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
                 sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
                 avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
                 avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
-                cell_count = len(np.unique(fps_mask)) - 1 
-                cell_max = np.max(fps_mask)
+                cell_count = len(np.unique(inst_seg)) - 1 
+                cell_max = np.max(inst_seg)
                 metric_dict = {
                   "file": img_name,
                   "method": "connected_comp_fps",

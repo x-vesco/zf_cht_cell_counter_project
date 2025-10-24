@@ -52,6 +52,8 @@ Repository = "https://github.com/blaserlab/needtorename.git"
 [project.scripts]
 run_count = "zf_cht_cell_counter.run_unet:main"
 train_count = "zf_cht_cell_counter.finetune_unet:main"
+gen_config = "zf_cht_cell_counter.generate_config:main"
+
 
 
 

@@ -107,11 +107,15 @@ def read_image_index(index_path, path_col_name, target_dir):
         comb_hash_new = swap_columns(comb_hash.copy(), "file", comb_filename)
         return comb_hash_new  
        
-def gen_simple_csv(img_dir, out_csv="zf_counter_config.csv"):
+def gen_simple_csv(img_dir, 
+                    out_csv="zf_counter_config.csv", 
+                    default: bool = True):
     """
     Generate a CSV listing all valid image files in img_dir.
-    Each file is marked with run=False by default.
+    Each file is marked with run=True/False by default.
     """
+    img_dir = Path(img_dir).expanduser().resolve()
+
     # collect files
     filepaths = []
     used_stems = set()
@@ -122,9 +126,11 @@ def gen_simple_csv(img_dir, out_csv="zf_counter_config.csv"):
         if not f.lower().endswith((".png", ".tif", ".tiff", ".jpeg", ".jpg")):
             continue
         # skip masks
-        if f.endswith("mask.png"):
+        if f.endswith("mask.png",):
             continue
-        
+        if f.endswith("_cellseg.png"):
+            continue
+
         stem = Path(f).stem
         if stem not in used_stems:
             used_stems.add(stem)
@@ -132,7 +138,7 @@ def gen_simple_csv(img_dir, out_csv="zf_counter_config.csv"):
 
     df = pd.DataFrame({
         "file": sorted(filepaths),
-        "useable": False
+        "useable": default
     })
 
     # save to csv
@@ -145,6 +151,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate a CSV of image files with default run=False")
     parser.add_argument("--img_dir", type=str, required=True, help="Directory containing image files")
     parser.add_argument("--out_csv", type=str, default="zf_counter_config.csv", help="Output CSV filename (default: zf_counter_config.csv)")
+    parser.add_argument("--default", type=bool, default="True", help="Default True/False for usable var")
     args = parser.parse_args()
     gen_simple_csv(args.img_dir, args.out_csv)
 

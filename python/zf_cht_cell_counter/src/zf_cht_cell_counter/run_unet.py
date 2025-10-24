@@ -21,7 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--specify_images', metavar='image_variable_specification', type=str, default="none", 
                         choices = ["interactive", "config", "none"], 
                         help="""Running mode. Valid values:
-                                - interactive: interactive tool in CLI that allows for file exclusion, variable parsing, and figure creation                             
+                                - interactive: interactive tool in CLI that allows for file exclusion and variable parsing
                                 - config: in `img_dir`, need a zf_counter_config.csv with columns (file, run) where file is filename and run is T/F
                                   on running image ***note: no figure creation as right now does not support other variables***
                                       - this config file can be created by first running generate_config.py with --img_dir arg 
@@ -65,8 +65,10 @@ def cli(args: argparse.Namespace) -> int:
     from . import generate_config as config
 
     img_dir = Path(args.img_dir).expanduser().resolve()
-  
-    
+
+    from datetime import datetime
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+
     model_root = Path('/workspace/ai_imaging_models/models')
 
     ## defaults 
@@ -318,8 +320,6 @@ def cli(args: argparse.Namespace) -> int:
         if args.img_type == "combined":
             (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
             import pandas as pd
-            from datetime import datetime
-            date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
             dfs = []
              ## creates _probs.npy
             if (Path(inf_dir) / split_small_dir).is_dir() and any((Path(inf_dir) / split_small_dir).iterdir()):
@@ -446,8 +446,6 @@ def cli(args: argparse.Namespace) -> int:
                     config["multi_var_handling"] = "single"
                     break
         elif str(img_dir).endswith("csv") or str(img_dir).endswith(".xlsx"):
-            from datetime import datetime
-            date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
             combined_df['stem'] = combined_df['file'].apply(
                 lambda p: Path(p).stem if pd.notna(p) else pd.NA).astype('string')
             config_df['stem'] = config_df['file'].apply(
@@ -482,5 +480,3 @@ def main(argv: list[str] | None = None) -> int:
 ### supports both main function and and python - .py running 
 if __name__ == "__main__":
     raise SystemExit(main())
-      
-

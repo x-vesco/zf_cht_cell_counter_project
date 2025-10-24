@@ -127,7 +127,7 @@ utils.compute_annot_agreement_hungarian(roi_dir = roi_dir,
                                   simp_npy = False,
                                   name_of_annotator = "annika",
                                   print_overlap_img = True,
-                                  min_pos_dis = 5)
+                                  min_pos_dis = 3)
 ```
 
 ### Chem Screen Directory
@@ -164,7 +164,7 @@ utils.compute_annot_agreement_hungarian(roi_dir = roi_dir,
                                   simp_npy = False,
                                   name_of_annotator = "annika",
                                   print_overlap_img = True,
-                                  min_pos_dis = 5)
+                                  min_pos_dis = 3)
 ```
 
 

@@ -83,6 +83,14 @@ def train_unet(root_dir,
     
     ## counter for no improvement
     n_stagnent = 0
+    ## for best checkpoint
+    comp_score = 0
+    
+    poss_thresh = np.arange(0.20, 0.85, 0.05).tolist()
+    if mask_type == "hspc":
+        best_thresh_per_epoch = []
+        best_f1_per_epoch = []
+  
     
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     root_base = os.path.basename(root_dir)
@@ -98,6 +106,7 @@ def train_unet(root_dir,
     else:
         save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
     save_pth = (f"{save_name}_ckpt.pth")
+    best_save_pth = f"best_{save_name}_ckpt.pth"
     metric_csv = (f"{save_name}_met.csv")
     ap_metrics_csv = (f"{save_name}_ap_metrics.csv")
     hspcs_csv = (f"{save_name}_hspcs_dice.csv")
@@ -111,6 +120,8 @@ def train_unet(root_dir,
         raise NameError(f'mask_type variable must either be "tail" or "hspc" but is {mask_type}')
 
     print(f"Training for mask type {mask_type} which has suffix {mask_suffix}")
+    ## need to save this path during loop
+    best_model_path = os.path.join(output_path, best_save_pth)
 
     # init dataset for training
     train_dataset = TailDataset(
@@ -208,12 +219,17 @@ def train_unet(root_dir,
 
     for epoch in tqdm(range(epochs)):
         model.train()
-        
         train_running_loss = 0
         train_running_dc = 0
         train_running_cell_perc = 0
         epochs_list.append(epoch+1)
-  
+        if mask_type == "tail":
+            ## for batch-sized weighed averages of dice scores
+            dice_sum = {t: 0.0 for t in poss_thresh}
+            dice_n = {t: 0 for t in poss_thresh}
+        elif mask_type == "hspc":
+            epoch_counts = {t: {"tp": 0, "fp": 0, "fn": 0} for t in poss_thresh}
+
         for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
   
@@ -246,7 +262,8 @@ def train_unet(root_dir,
                                       save_prob_maps = False,
                                       save_fps_dir = None)
                 ap_dfs.append(ap_metrics_df)
-            
+                
+
             if mask_type == "hspc":
                 if torch.any(cht_binary > 0):
                     cht_binary = cht_binary.float().to(device)
@@ -344,6 +361,7 @@ def train_unet(root_dir,
         test_running_loss = 0
         test_running_dc = 0
         test_running_cell_perc = 0
+        
         with torch.no_grad():
             for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
                 img = img.float().to(device)
@@ -378,6 +396,13 @@ def train_unet(root_dir,
                     print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
             
                 dc = dice_coefficient(y_pred, mask)
+                if mask_type == "tail":
+                    print(f"\n[Batch {idx}] Average Dice by threshold:")
+                    dice_by_thresh = utils.dice_by_threshold(y_pred, mask, poss_thresh)
+                    for t, score in dice_by_thresh.items():
+                        dice_sum[t] += float(score) * len(dice_by_thresh)
+                        dice_n[t]   += len(dice_by_thresh)
+
                 if mask_type == "hspc":
                     ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
                                           img=img, 
@@ -387,13 +412,30 @@ def train_unet(root_dir,
                                           thresholds = [0.25, 0.50, 0.75], 
                                           epoch=epoch,
                                           train_test = "test", 
-                                          cellprob_thresholds = [0.5],
+                                          cellprob_thresholds = poss_thresh,
                                           med_cell_area=mca, 
                                           ninety_five_perc_area=p95, 
                                           save_prob_maps = False,
                                           save_fps_dir = None)
                     ap_dfs.append(ap_metrics_df)
   
+                      ## for finding best F1
+                    for t in poss_thresh:
+                        rows = ap_metrics_df.loc[
+                            (ap_metrics_df["cellprob_threshold"] == t) &
+                            (np.isclose(ap_metrics_df["threshold"], 0.5)) &
+                            (ap_metrics_df["inst_seg_type"] == "fps"),
+                            :
+                        ]
+                        # be robust to column name casing
+                        tp_col = "tp" if "tp" in rows.columns else ("tp" if "tp" in rows.columns else None)
+                        fp_col = "fp" if "fp" in rows.columns else ("fp" if "fp" in rows.columns else None)
+                        fn_col = "fn" if "fn" in rows.columns else ("fn" if "fn" in rows.columns else None)
+                        assert tp_col and fp_col and fn_col, "ONE OF THE TP FP FN ARE MESSED UP"
+                        epoch_counts[t]["tp"] += int(rows[tp_col].sum())
+                        epoch_counts[t]["fp"] += int(rows[fp_col].sum())
+                        epoch_counts[t]["fn"] += int(rows[fn_col].sum())
+
                 # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
                 lefts = padding[0]
                 tops = padding[1]
@@ -472,7 +514,20 @@ def train_unet(root_dir,
         if needs_interpol:
           print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
           print("-" * 30)
-          
+        
+        ##  FINDING THE BEST CHPT
+        if mask_type == "tail":    
+            avg_dice = {t: (dice_sum[t] / dice_n[t]) if dice_n[t] else float("nan")
+                        for t in poss_thresh}
+            best_t, best_score = max(avg_dice.items(), key=lambda x: x[1])
+        elif mask_type == "hspc":
+            avg_f1 = {}
+            for t, c in epoch_counts.items():
+                denom = 2 * c["tp"] + c["fp"] + c["fn"]
+                avg_f1[t] = 0.0 if denom == 0 else (2.0 * c["tp"]) / denom
+            best_t, best_score = max(avg_f1.items(), key=lambda kv: kv[1])
+        print(f"Best threshold: {best_t:.2f}  (Dice = {best_score:.4f})")
+
         ## NEEDS TO BE LAST -- IF NOT WILL BREAK PREMATRUALY 
         ## counts the number of times -- has not improved
         if epoch == 0:
@@ -480,6 +535,11 @@ def train_unet(root_dir,
         else:
             min_test_loss = min(test_losses[:-1]) # making sure doesnt take current one
   
+        if best_score > comp_score:
+            torch.save(model.state_dict(), best_model_path)
+            comp_score = best_score
+            best_global_t = best_t
+
         if test_loss < min_test_loss:
             n_stagnent = 0
         else:
@@ -487,7 +547,6 @@ def train_unet(root_dir,
         if n_stagnent >= number_non_improve:
             print(f"Epoch {epoch + 1} complete. Best loss: {min_test_loss:.4f}")
             break ## stop the training
-
 
     # creating polar structure 
     df_loss_dc_export = pl.DataFrame({
@@ -587,11 +646,14 @@ def train_unet(root_dir,
         "final_train_dice": train_dcs[-1],
         "final_test_dice": test_dcs[-1],
         "best_test_loss": min(test_losses),
+        "best_score": comp_score,
+        "best_threshold": best_global_t,
         "final_train_cell_perc": train_cell_percs[-1] if train_cell_percs else None,
         "final_test_cell_perc": test_cell_percs[-1] if test_cell_percs else None,
     
         # output paths
         "model_path": model_path,
+        "best_model_path": best_model_path,
         "metric_csv": metric_output_path,
         "hspcs_count_csv": hspcs_count_output_path,
         "ap_metrics_csv": ap_metrics_output_path
@@ -606,8 +668,11 @@ def train_unet(root_dir,
     print(f"Metadata saved to {json_path}")
     
     ## only want path to save if there is a saved model !!!
-    if os.path.exists(model_path):    
-        return model_path     
+    if os.path.exists(best_model_path):    
+        return best_model_path
+    elif  os.path.exists(model_path):
+        return model_path
+      
 
 ##---------------------TRAIN UNET FUNCTION END --------------------------------
 
@@ -927,19 +992,19 @@ def test_unet(model_path,
     print("-" * 30)
 
     if mask_type == "tail":    
-      avg_dice = {t: (dice_sum[t] / dice_n[t]) if dice_n[t] else float("nan")
-                  for t in cellprob_thresholds}
-      print("\nAverage Dice Scores by Threshold:")
-      print("-" * 35)
-      print(f"{'Threshold':<12}{'Dice Score':>12}")
-      print("-" * 35)
-      for t in sorted(avg_dice):
-          print(f"{t:<12.2f}{avg_dice[t]:>12.4f}")
-      print("-" * 35)
-    
-      best_t, best_score = max(avg_dice.items(), key=lambda x: x[1])
-      print(f"Best threshold: {best_t:.2f}  (Dice = {best_score:.4f})") 
-      return best_t 
+        avg_dice = {t: (dice_sum[t] / dice_n[t]) if dice_n[t] else float("nan")
+                    for t in cellprob_thresholds}
+        print("\nAverage Dice Scores by Threshold:")
+        print("-" * 35)
+        print(f"{'Threshold':<12}{'Dice Score':>12}")
+        print("-" * 35)
+        for t in sorted(avg_dice):
+            print(f"{t:<12.2f}{avg_dice[t]:>12.4f}")
+        print("-" * 35)
+      
+        best_t, best_score = max(avg_dice.items(), key=lambda x: x[1])
+        print(f"Best threshold: {best_t:.2f}  (Dice = {best_score:.4f})")
+
     
         # creating polar structure 
     test_export_df = pl.DataFrame({
@@ -969,7 +1034,7 @@ def run_unet(model_path,
              rgb_to_grey='rgb', 
              batch_size = 16,
              fract_cell_threshold = 0.7,
-             mask_type = "hspcs",
+             mask_type = "hspc",
              implementation = "Unet", 
              save_prob_maps = True,
              cellprob_threshold = 0.5):

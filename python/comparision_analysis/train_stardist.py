@@ -19,6 +19,8 @@ from stardist.models import Config2D, StarDist2D, StarDistData2D
 
 import foundational_model_utils as found_utils ## from same directory
 
+import argparse
+
 # preprend src path first
 current_dir = os.path.dirname(__file__)
 src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
@@ -124,7 +126,7 @@ def stardist_epoch_loop(model_dir: str,
                 model.keras_model.set_weights(base_model.keras_model.get_weights())
 
         else:
-            model = StarDist2D(None, name=model_name, basedir=str(model_dir)) ## reload model
+            model = StarDist2D(None, name=local_name, basedir=str(model_dir)) ## reload model
             
         model.train(tr_data,
                     tr_labels,
@@ -195,7 +197,7 @@ def stardist_epoch_loop(model_dir: str,
                                                            save_fps_dir = None)
                 val_df.to_csv(val_path)
                 test_df.to_csv(test_path)
-                return model, comb_df
+                return model, test_df
         else:
             non_improve = 0
             max_f1 = tot_f1
@@ -211,7 +213,7 @@ def stardist_epoch_loop(model_dir: str,
                                                mask = val_labels, 
                                                image_path = val_roots, 
                                                cht_binary = val_cht_binary, 
-                                               thresholds = range(0.20, 0.95, 0.05), 
+                                               thresholds = np.arange(0.2, 0.95, 0.05).tolist(), 
                                                epoch = ep, 
                                                train_test = "test",
                                                cellprob_thresholds = None,
@@ -221,36 +223,15 @@ def stardist_epoch_loop(model_dir: str,
                                                save_fps_dir = None)
     val_df.to_csv(val_path)
     test_df.to_csv(test_path)
-    return model, comb_df
+    return model, test_df
   
 ## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
-  ## this TRUE for a quick_demo
-quick_demo = False
-  ## this is TRUE if want to first train on pretrained database of fluro images
-pretrained = True
-  
-  ## declaring names
-model_name = "stardist_vers_fluo_finetune"  
-starting_stardist_model = "2D_versatile_fluo"
-
-  ## where output csv is saved
-output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist')
-if not os.path.exists(output_dir):
-    os.makedirs(output_dir)
-  ## where models with save
-model_dir = "/workspace/ai_imaging_models/models/stardist"
-
-  ## keyence directory
-keyence_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
-  ## chem screen directory 
-chemscreen_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root"
-
-## images are (128,128) so now training on larger ROI (256, 256) images
-scale_factor = int(2)
-patch_height = int(124)
 
 ##  -----------------------END OF VARIABLE DECLARATION -------------------------
-
+  ## keyence directory
+# keyence_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
+#   ## chem screen directory 
+# chemscreen_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root"
 #   ## creating directories for each group
 # training_groups = found_utils.create_crop_image_folders(smaller_dir = keyence_dir,
 #                                                         larger_dir =  chemscreen_dir,
@@ -259,107 +240,164 @@ patch_height = int(124)
 #                                                         combined_name = "combined", 
 #                                                         perc_test = 0.1,
 #                                                         perc_val = 0.1)
-  ## b/c above operation has already been done once
-training_groups = ["/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root", 
-"/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations",
-"/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_chem_screen_temp_root"
-]
+#   ## b/c above operation has already been done once
+# training_groups = ["/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root", 
+# "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations",
+# "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_chem_screen_temp_root"
+# ]
+# if len(training_groups) == 2:
+#     small_dir, large_dir = training_groups
+# elif len(training_groups) == 3:
+#     combined_dir, small_dir, large_dir = training_groups
+# else:
+#     raise ValueError(f"length of output ({len(training_groups)}) of create_crop_image_folders must be 2 or 3")
 
-if len(training_groups) == 2:
-    small_dir, large_dir = training_groups
-elif len(training_groups) == 3:
-    combined_dir, small_dir, large_dir = training_groups
-else:
-    raise ValueError(f"length of output ({len(training_groups)}) of create_crop_image_folders must be 2 or 3")
 
-  ## to load into python objects
-train_dir = os.path.join(combined_dir, "patches", "train")
-test_dir = os.path.join(combined_dir, "patches", "test")
-val_dir = os.path.join(combined_dir, "patches", "validation")
-tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = scale_factor, as_gray = True)
-test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = scale_factor, as_gray = True)
-val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = scale_factor, as_gray = True)
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description='Finetune a pre-trained model for HSPC segmentation using Stardist')
+    parser.add_argument('--original_dir', metavar='image_directory', type=str, default=str(Path.cwd()),
+                        help='Image directory: All images in this directory will be evaluated')
+    parser.add_argument('--model_dir', metavar='mdir', type=str, default=str(Path.cwd() / "models"),
+                        help='''Model directory: where checkpoints will be saved''')
+    parser.add_argument('--output_dir', metavar='odir', type=str, default=str(Path.cwd() / "output"),
+                        help='Output directory: Where metrics .csv will be saved')
+    parser.add_argument('--local_name', metavar='given_str', type=str, default="stardist_vers_fluo_finetune",
+                        help="model name used in .ph file")
+    parser.add_argument('--starting_stardist_model', metavar='start_mod', type=str, default="vit_b_lm",
+                        help="starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)")
+    parser.add_argument('--batch_size', type=int, default=3,
+                        help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument('--scale_factor', metavar='scale', type=int, default=2,
+                        help='Scale factor: Size of image increase i.e. (128,128) x scale_factor(2) = (256,256)')
+    parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
+                        help='Number of epochs that training loop will run with no improvement in test image loss value')
+    parser.add_argument('--max_epochs', type=int, default=500,
+                        help='max # of epochs allowed in training')
+    parser.add_argument('--epoch_interval', type=int, default=10,
+                        help='# of epochs between instance segmentation metrics analysis')
+    parser.add_argument('--augmenter', type=bool, default=True,
+                        help='True if allowing for augmentation of training data - default = True')
+    parser.add_argument('--quick_demo', type=bool, default=False,
+                        help='True if want to just run quick demo - default = False')
+    parser.add_argument('--pretrained', type=bool, default=True,
+                        help='True if want to run on pretrained model - default = True')
+                    
+    return parser
 
-  ## ensure that we have the right data type and relabelled for seg_npy instance seg
-tr_labels = found_utils.relabel_seg(tr_labels)
-test_labels = found_utils.relabel_seg(test_labels)
-val_labels = found_utils.relabel_seg(val_labels)
+def cli(args: argparse.Namespace):
+    # normalize paths
+    output_dir  = Path(args.output_dir).expanduser().resolve()
+    model_dir   = Path(args.model_dir).expanduser().resolve()
+    original_dir = Path(args.original_dir).expanduser().resolve()
 
-axis_norm = (0,1)   ## normalize channels independently
+    # require original_dir to exists
+    assert original_dir.exists(), f"[ERROR] {original_dir} does not exist."
+    original_dir = str(original_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
 
-  ## normalize like is done in stardist
-tr_data = [normalize(t,1,99.8,axis=axis_norm) for t in tqdm(tr_data)]
-test_data = [normalize(s,1,99.8,axis=axis_norm) for s in tqdm(test_data)]
-val_data = [normalize(v,1,99.8,axis=axis_norm) for v in tqdm(val_data)]
+    pretrained = args.pretrained
+    quick_demo = args.quick_demo
+      ## to load into python objects
+    train_dir = os.path.join(original_dir, "patches", "train")
+    test_dir = os.path.join(original_dir, "patches", "test")
+    val_dir = os.path.join(original_dir, "patches", "validation")
+    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = args.scale_factor, as_gray = True)
+    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = args.scale_factor, as_gray = True)
+    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = args.scale_factor, as_gray = True)
 
-  ## Use OpenCL-based computations for data generator during training (requires 'gputools')
-use_gpu = True and gputools_available()
+      ## ensure that we have the right data type and relabelled for seg_npy instance seg
+    tr_labels = found_utils.relabel_seg(tr_labels)
+    test_labels = found_utils.relabel_seg(test_labels)
+    val_labels = found_utils.relabel_seg(val_labels)
+    
+    axis_norm = (0,1)   ## normalize channels independently
+    
+      ## normalize like is done in stardist
+    tr_data = [normalize(t,1,99.8,axis=axis_norm) for t in tqdm(tr_data)]
+    test_data = [normalize(s,1,99.8,axis=axis_norm) for s in tqdm(test_data)]
+    val_data = [normalize(v,1,99.8,axis=axis_norm) for v in tqdm(val_data)]
+    
+      ## Use OpenCL-based computations for data generator during training (requires 'gputools')
+    use_gpu = True and gputools_available()
+    
+    if use_gpu:
+        from csbdeep.utils.tf import limit_gpu_memory
+        # adjust as necessary: limit GPU memory to be used by TensorFlow to leave some to OpenCL-based computations
+        limit_gpu_memory(0.8, total_memory = 24000)
+    
+    def random_fliprot(img, mask):
+        assert img.ndim >= mask.ndim
+        axes = tuple(range(mask.ndim))
+        perm = tuple(np.random.permutation(axes))
+        img = img.transpose(perm + tuple(range(mask.ndim, img.ndim)))
+        mask = mask.transpose(perm)
+        for ax in axes:
+            if np.random.rand() > 0.5:
+                img = np.flip(img, axis=ax)
+                mask = np.flip(mask, axis=ax)
+        return img, mask
+    
+    def random_intensity_change(img):
+        img = img*np.random.uniform(0.6,2) + np.random.uniform(-0.2,0.2)
+        return img
+    if args.augmenter:
+        def augmenter(x, y):
+            """Augmentation of a single input/label image pair.
+            x is an input image
+            y is the corresponding ground-truth label image
+            """
+            x, y = random_fliprot(x, y)
+            x = random_intensity_change(x)
+            # add some gaussian noise
+            sig = 0.02*np.random.uniform(0,1)
+            x = x + sig*np.random.normal(0,1,x.shape)
+            return x, y
+    else:
+        augmenter = None
+    
+    if quick_demo:
+        print (
+            "NOTE: This is only for a quick demonstration!\n"
+            "      Please set the variable 'quick_demo = False' for proper (long) training.",
+            file=sys.stderr, flush=True
+        )
+        model.train(tr_data, tr_labels, validation_data=(test_data,test_labels), augmenter=augmenter,
+                    epochs=2, steps_per_epoch=10)
+    
+        print("====> Stopping training and loading previously trained demo model from disk.", file=sys.stderr, flush=True)
+        model = StarDist2D.from_pretrained('2D_demo')
+        return 0 
+    else:
+        print("Training own model")
+        model, comb_df = stardist_epoch_loop(starting_model_name = args.starting_stardist_model,
+                                            local_name = args.local_name,
+                                            model_dir = model_dir,
+                                            output_dir = output_dir,
+                                            tr_roots = tr_roots, 
+                                            tr_data = tr_data,
+                                            tr_labels = tr_labels,
+                                            test_roots = test_roots,
+                                            test_data = test_data,
+                                            test_labels = test_labels,
+                                            test_cht_binary =  test_mask_data,
+                                            val_roots = val_roots,
+                                            val_data = val_data,
+                                            val_labels = val_labels,
+                                            val_cht_binary = val_mask_data,
+                                            max_epochs = args.max_epochs,
+                                            epoch_interval = args.epoch_interval,
+                                            f_one_nonimprove = args.f_one_nonimprove,
+                                            tolerance = float(0.001), 
+                                            augmenter = augmenter,
+                                            use_gpu = use_gpu)
+        return 0   
 
-if use_gpu:
-    from csbdeep.utils.tf import limit_gpu_memory
-    # adjust as necessary: limit GPU memory to be used by TensorFlow to leave some to OpenCL-based computations
-    limit_gpu_memory(0.8, total_memory = 24000)
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return cli(args)
 
-def random_fliprot(img, mask):
-    assert img.ndim >= mask.ndim
-    axes = tuple(range(mask.ndim))
-    perm = tuple(np.random.permutation(axes))
-    img = img.transpose(perm + tuple(range(mask.ndim, img.ndim)))
-    mask = mask.transpose(perm)
-    for ax in axes:
-        if np.random.rand() > 0.5:
-            img = np.flip(img, axis=ax)
-            mask = np.flip(mask, axis=ax)
-    return img, mask
-
-def random_intensity_change(img):
-    img = img*np.random.uniform(0.6,2) + np.random.uniform(-0.2,0.2)
-    return img
-
-def augmenter(x, y):
-    """Augmentation of a single input/label image pair.
-    x is an input image
-    y is the corresponding ground-truth label image
-    """
-    x, y = random_fliprot(x, y)
-    x = random_intensity_change(x)
-    # add some gaussian noise
-    sig = 0.02*np.random.uniform(0,1)
-    x = x + sig*np.random.normal(0,1,x.shape)
-    return x, y
-
-if quick_demo:
-    print (
-        "NOTE: This is only for a quick demonstration!\n"
-        "      Please set the variable 'quick_demo = False' for proper (long) training.",
-        file=sys.stderr, flush=True
-    )
-    model.train(tr_data, tr_labels, validation_data=(test_data,test_labels), augmenter=augmenter,
-                epochs=2, steps_per_epoch=10)
-
-    print("====> Stopping training and loading previously trained demo model from disk.", file=sys.stderr, flush=True)
-    model = StarDist2D.from_pretrained('2D_demo')
-else:
-    print("Training own model")
-    model, comb_df = stardist_epoch_loop(starting_model_name = starting_stardist_model,
-                                        local_name = model_name,
-                                        model_dir = model_dir,
-                                        output_dir = output_dir,
-                                        tr_roots = tr_roots, 
-                                        tr_data = tr_data,
-                                        tr_labels = tr_labels,
-                                        test_roots = test_roots,
-                                        test_data = test_data,
-                                        test_labels = test_labels,
-                                        test_cht_binary =  test_mask_data,
-                                        val_roots = val_roots,
-                                        val_data = val_data,
-                                        val_labels = val_labels,
-                                        val_cht_binary = val_mask_data,
-                                        max_epochs = 800,
-                                        epoch_interval = int(10),
-                                        f_one_nonimprove = int(50),
-                                        tolerance = float(0.001), 
-                                        augmenter = augmenter)
-None;
-
+### supports both main function and and python - .py running 
+if __name__ == "__main__":
+    raise SystemExit(main())

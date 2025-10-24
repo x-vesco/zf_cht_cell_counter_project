@@ -40,6 +40,7 @@ from math import ceil
 from typing import Iterable
 
 import foundational_model_utils as found_utils ## from same directory
+import argparse
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
@@ -228,7 +229,7 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
         cht_path = cht_dir / f"{stem}_mask.png"
         if not (img_path.exists() and seg_path.exists() and cht_path.exists()):
             if not img_path.exists():
-                print("IMAGE {img_path} does not exist")
+                print(f"IMAGE {img_path} does not exist")
             if not seg_path.exists():
                 print(f"SEGPATH {seg_path} does not exist")
             if not cht_path.exists():
@@ -294,7 +295,8 @@ def microsam_epoch_loop(model_dir: str,
                         max_epochs: int = 500,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
-                        tolerance: float = 0.01
+                        tolerance: float = 0.01,
+                        train_instance_segmentation: bool = True
                         ):
     '''
     args:
@@ -409,14 +411,14 @@ def microsam_epoch_loop(model_dir: str,
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
-    parser.add_argument('--original_dir', metavar='image_directory', type=str, default=Path.cwd(),
+    parser.add_argument('--original_dir', metavar='image_directory', type=str, default=str(Path.cwd()),
                         help='Image directory: All images in this directory will be evaluated')
-    parser.add_argument('--model_dir', metavar='mdir', type=str, default=Path.cwd() / "models",
+    parser.add_argument('--model_dir', metavar='mdir', type=str, default=str(Path.cwd() / "models"),
                         help='''Model directory: has two important checkpoint paths:
                                   - model_dir / "checkpoints" / checkpoint_name / "latest.pt"
                                   - model_dir / "checkpoints" / checkpoint_name / "best.pt"
                             ''')
-    parser.add_argument('--output_dir', metavar='odir', type=str, default=Path.cwd() / "output",
+    parser.add_argument('--output_dir', metavar='odir', type=str, default=str(Path.cwd() / "output"),
                         help='Output directory: Where metrics .csv will be saved')
     parser.add_argument('--dest_dir_name', metavar='name_new_directory', type=str, default=(Path.cwd() / "microsam_imgs"),
                         help='''New directory where new images will be copied and follow format:
@@ -441,8 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
                             vit_l_histopathology Large ViT, histopathology specialist
                             vit_h_histopathology Huge ViT, histopathology specialist
                             ''')
-    parser.add_argument('--patch_shape', metavar='ps', type=tuple, default=(512, 512),
-                        help='Resized patches for micro-sam: default (512, 512) to match micro-sam image size + cell size')
+    parser.add_argument('--patch_shape', metavar='ps', type=int, default=512, help='Resized patches for micro-sam: def 512 to match micro-sam image size + cell size')
     parser.add_argument('--batch_size', type=int, default=3,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
     parser.add_argument('--scale_factor', metavar='scale', type=int, default=4,
@@ -468,15 +469,20 @@ def cli(args: argparse.Namespace):
     args.output_dir  = Path(args.output_dir).expanduser().resolve()
     args.model_dir   = Path(args.model_dir).expanduser().resolve()
     args.original_dir = Path(args.original_dir).expanduser().resolve()
+    
+    ## create tuple
+    patch_shape= (args.patch_shape, args.patch_shape)
+
+    
+    # require original_dir to exists
+    assert args.original_dir.exists(), f"[ERROR] {args.original_dir} does not exist."
+    
     args.output_dir.mkdir(parents=True, exist_ok=True)
     args.model_dir.mkdir(parents=True, exist_ok=True)
 
-    # require original_dir to exist
-    assert args.original_dir.exists(), f"[ERROR] {args.original_dir} does not exist."
-        
     ## what are the splits for the data 
     partition = ["train", "test", "validation"]
-    dest_dir = create_micro_sam_dir(original_dir = args.output_dir,
+    dest_dir = create_micro_sam_dir(original_dir = args.original_dir,
                                    dest_dir_name = args.dest_dir_name,
                                    partition = partition,
                                    scale_factor =  args.scale_factor, 
@@ -500,7 +506,7 @@ def cli(args: argparse.Namespace):
         label_paths= train_label,
         label_key=label_key,
         with_segmentation_decoder=args.train_instance_segmentation,
-        patch_shape=args.patch_shape,
+        patch_shape=patch_shape,
         batch_size=args.batch_size,
         is_seg_dataset=True,
         rois=None,
@@ -515,7 +521,7 @@ def cli(args: argparse.Namespace):
         label_paths= test_label,
         label_key=label_key,
         with_segmentation_decoder=args.train_instance_segmentation,
-        patch_shape=args.patch_shape,
+        patch_shape=patch_shape,
         batch_size=args.batch_size,
         is_seg_dataset=True,
         rois=None,
@@ -545,6 +551,7 @@ def cli(args: argparse.Namespace):
                         max_epochs = args.max_epochs,
                         epoch_interval = args.epoch_interval,
                         f_one_nonimprove = args.f_one_nonimprove,
+                        train_instance_segmentation = args.train_instance_segmentation,
                         tolerance = float(0.01))
                         
     return 0 ## ensures ran               
@@ -559,4 +566,3 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
   
-"/workspace/ai_imaging_models/models/micro_sam"

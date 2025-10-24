@@ -52,3 +52,4 @@ counts_df_plot <- counts_df |>
   scale_y_continuous(expand = expansion(mult = c(0.1))) +
   theme(strip.background = element_blank()) +
   theme(strip.text = element_text(face = "italic"))
+

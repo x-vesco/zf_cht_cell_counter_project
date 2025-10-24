@@ -10,14 +10,17 @@ For all commands please access: this conda env `zf_cht_cell_counter_test`
 
 In **terminal**, run `conda activate zf_cht_cell_counter_test`
 
-**Note:** If you are experiencing errors related to cuda, please run `unset LD_LIBRARY_PATH` in the terminal, and then run `echo "$LD_LIBRARY_PATH` to confirm there is no conflicting shared library.
-\ If there are no set paths, there should be no output printed.s
+**Note:** If you are experiencing errors related to cuda, please run `unset LD_LIBRARY_PATH` in the terminal, and then run `echo "$LD_LIBRARY_PATH` to confirm there is no conflicting shared library.\
+If there are no set paths, there should be no output printeds.
+
+For more information on generating configuration files and using the interactive file chooser, see [CONFIGS.md](md/CONFIGS.md).
+
+To learn how to create and use `.roi` files in ImageJ to **gauge model fit**, see [ROI.md](md/ROI.md).
 
 ### run_count
 
 -   This documentation is currently geared towards the Blaser laboratory and will be updated once I make this tool more usable by all by adding in a correct dependency system so I am not reliant on Conda envs.
 
-1.  Run the bash command below in the command-line
     1.  ***img_dir** -* directory where images are currently located
     2.  ***img_type** -* currently supported *runx1*-mCherry images
         1.  *chem_screen* - chemical screening images sourced with Perkin-Elmer Opera Phenix Plus Confocal Imaging System at an average resolution of 1806 × 1753 pixels (±449 × 454)
@@ -33,9 +36,22 @@ In **terminal**, run `conda activate zf_cht_cell_counter_test`
         1.  *tail* - only runs inference to create CHT segmentation images with `_mask.png` ext
         2.  *full -* runs inference to segment CHT, segment and count HSPCs, save those images, and save the respective HSPC counts
     4.  ***inf_dir*** - the directory in which the images will be copied, inference will be ran, and counts will be saved
-    5.  ***json_path*** - if using *self_trained* need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json
-        1.  note: please make sure .json and model paths (\_ckpt.pth) in this file are current if have been moved
+    5.  ***json_path*** - if using *self_trained* need to provide full path to `train_zebrafish_counter_mm_dd_yyyy.json`
+        1.  note: please make sure .json and model paths (\_ckpt.pth) in this file are updated these files if have been moved
     6.  ***batch_size*** - \# of images inference is ran on at once, higher values (16 or 32) allow for faster running but smaller values (can be ran with batch_size = 1) allow for inference when there is less GPU availability
+    7.  **specify_images** – how to specify which images are used during inference
+        -   Valid values:
+            -   `interactive` – launches an interactive CLI tool that allows for file exclusion and variable parsing
+            -   `config` – requires a `zf_counter_config.csv` in `img_dir` with columns **(file, run)**, where:
+                -   `file` is the filename
+                -   `run` is a boolean (`TRUE`/`FALSE`) indicating whether the image should be processed
+                -   this config file can be created by first running `gen_config` with the `--img_dir` argument
+                -   *note: no figure creation currently supported in this mode*
+            -   `none` – runs inference on all images
+        -   default: `"none"`
+    8.  **roi_dir** – directory containing ImageJ `.roi` files used for comparison points
+        -   used if running **inter-human agreement analysis** without segmented cells
+        -   defaults to `None`
 
 #### **Options**
 
@@ -45,8 +61,10 @@ run_count \
   --img_type [chem_screen|keyence|combined] \
   --mode [tail|full] \
   --inf_dir "/path/to/output" \
-  -- json_path 'path/to/train_zebrafish_counter_mm_dd_yyyy.json'
+  --json_path 'path/to/train_zebrafish_counter_mm_dd_yyyy.json'
   --batch_size 16
+  --specify_images [interactive|config|none]
+  --roi_dir  "/path/to/images.roi"
 ```
 
 #### Examples
@@ -124,7 +142,7 @@ Please make sure that `zf_cht_cell_counter_test` is the Conda enviroment!
 #### **Paths, Models, + Modes**
 
 | Argument | Type / Default | Description / Choices |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | `--img_dir` | `str`, default = `Path.cwd()` | **Image directory**: All images in this directory will be evaluated. |
 | `--inf_dir` | `str`, default = `Path.cwd() / "inference"` | **Inference directory**: Images with HSPC (`_seg.npy`) and CHT (`_mask.png`) annotations are copied here; cell counts are written here. |
 | `--model_dir` | `str`, default = `Path.cwd() / "models"` | **Model directory**: Where the fine-tuned model state-dict and its `.json` live. If you want to reuse the model later, keep this directory stable. |
@@ -145,7 +163,7 @@ Please make sure that `zf_cht_cell_counter_test` is the Conda enviroment!
 #### Training Hyperparameters:
 
 | Argument | Type / Default | Description |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | `--cht_lr` | `float`, default = `5e-5` | Learning rate for **CHT** model finetuning. |
 | `--hspc_lr` | `float`, default = `5e-5` | Learning rate for **HSPC** model finetuning. |
 | `--cht_number_non_improve` | `int`, default = `10` | Early-stopping patience for CHT: number of epochs allowed without improvement on test loss. |
@@ -180,7 +198,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Choices / Default | Meaning |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | `--rgb_to_grey` | `rgb`, `stdgreyconv`, `learn_grey` (default = `stdgreyconv`) | Global color handling: `rgb`=3-channel; `stdgreyconv`=fixed 0.299/0.587/0.114; `learn_grey`=1×1 conv. |
 | `--cht_rgb_to_grey` | same choices | **Override** for CHT only; falls back to `--rgb_to_grey` if not provided. |
 | `--hspc_rgb_to_grey` | same choices | **Override** for HSPC only; falls back to `--rgb_to_grey`. |
@@ -190,7 +208,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Default | Options & Notes |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | `--cht_model_architecture` | `Unet` | `'Unet'`: classic U-Net (strong default) • `'attention'`: Attention U-Net (focus skip connections on CHT areas) • `'r2unet'`: Recurrent Residual U-Net (reportedly better for low contrast; may underperform here) • `'small_unet'`: lightweight U-Net for limited VRAM / large tiles. |
 | `--hspc_model_architecture` | `Unet` | Same choices/notes as above. |
 
@@ -199,7 +217,7 @@ Both --cht_aug_type and --hspc_aug_type accept the same choices:
 *Note: these specifications are only applicable to training without a starting model (`none`)*
 
 | Argument | Type / Default | Description |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | `--cutoff` | `int`, default = `2048` | Pixel-size cutoff (max dimension) for routing images to **small vs large** CHT model. |
 
 #### ***inf_dir*** Structure Explanation (when `--mode full`):

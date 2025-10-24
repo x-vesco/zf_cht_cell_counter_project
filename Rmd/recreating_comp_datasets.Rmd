@@ -471,38 +471,55 @@ Batch 3 - RunxMcherry \
 import os
 from pathlib import Path
 import json
-from typing import Dict, List, Optional
 
 BASE_DIR = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision"
 OUR_JSON = os.path.join(os.path.expanduser(BASE_DIR), "blaser_lab_files_index.json")
 
-runx_d = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/patches/train")
-sc_d = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/patches/train")
-runx_files = os.listdir(our_train_dir)
-chem_files = os.listdir(sc_train_dir)
-
-rmc = []
-fc = []
-sc = []
 bad_suffix = (".npy", "_mask.png")
+sizes = ["full_img_split", "patches"]
+runx_root = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs")
+sc_root   = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split")
 
-for f in runx_files:
-    if f.startswith("runx_mcherry") and not f.endswith(bad_suffix):
-        rmc.append(os.path.join(runx_d, f))
-for l in chem_files:        
-    if ("11082024" in l or "10122024" in l) and not (l.startswith("runx_mcherry") or l.endswith(bad_suffix)):
-        fc.append(os.path.join(sc_d, l))
-    if "08292025" in l and not (l.startswith("runx_mcherry") or l.endswith(bad_suffix)):
-        sc.append(os.path.join(sc_d, l))
+our_files_dict = {}
 
-our_files_dict = {
-  "keyence": rmc,
-  "chem_screen_original": fc,
-  "chem_screen_noisy": sc,
-}
+for size in sizes:
+    s = "full" if size == "full_img_split" else "patch"
 
+    sc_d   = os.path.join(sc_root, size, "train")
+    runx_d = os.path.join(runx_root, size, "train")
+    if not os.path.isdir(sc_d) or not os.path.isdir(runx_d):
+        print(f"[WARN] Skipping size='{size}' (missing dir). sc_d={sc_d}, runx_d={runx_d}")
+        continue
+
+    runx_files = sorted(f for f in os.listdir(runx_d) if os.path.isfile(os.path.join(runx_d, f)))
+    chem_files = sorted(f for f in os.listdir(sc_d)   if os.path.isfile(os.path.join(sc_d, f)))
+
+    rmc = []
+    fc = []
+    sc_noisy = []
+
+    for f in runx_files:
+        if f.startswith("runx_mcherry") and not f.endswith(bad_suffix):
+            rmc.append(os.path.join(runx_d, f))
+
+    for l in chem_files:
+        if ("11082024" in l or "10122024" in l) and not (l.startswith("runx_mcherry") or l.endswith(bad_suffix)):
+            fc.append(os.path.join(sc_d, l))
+        if "08292025" in l and not (l.startswith("runx_mcherry") or l.endswith(bad_suffix)):
+            sc_noisy.append(os.path.join(sc_d, l))
+
+    # UPDATE instead of overwrite
+    our_files_dict.update({
+        f"{s}_keyence": rmc,
+        f"{s}_chem_screen_original": fc,
+        f"{s}_chem_screen_noisy": sc_noisy,
+    })
+
+# Ensure base dir exists before writing
+Path(os.path.dirname(OUR_JSON)).mkdir(parents=True, exist_ok=True)
 with open(OUR_JSON, "w", encoding="utf-8") as f:
     json.dump(our_files_dict, f, indent=2, ensure_ascii=False)
+
 print(f"Saved index to: {OUR_JSON}")
 ```
 
