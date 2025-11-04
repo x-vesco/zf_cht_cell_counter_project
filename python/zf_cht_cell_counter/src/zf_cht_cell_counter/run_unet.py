@@ -461,15 +461,16 @@ def cli(args: argparse.Namespace) -> int:
             print("Running Interhuman Agreement Comparision")
             roi_dir = Path(args.roi_dir).expanduser().resolve()
             assert roi_dir.exists(), f".roi dir provided but directory path not found: {roi_dir}"
-            utils.compute_annot_agreement_hungarian(roi_dir = str(roi_dir), 
+            human_agree_df = utils.compute_annot_agreement_hungarian(roi_dir = str(roi_dir), 
                                   root_dir = str(inf_dir / "stitched"), 
                                   simp_npy = False, 
                                   name_of_annotator = args.name_of_annotator,
                                   print_overlap_img = True, 
                                   min_pos_dis = 3,
                                   cht_rot_df = roi_df,
-                                  ground_truth = "roi_dir")
-    
+                                  ground_truth = "roi_dir",
+                                  save_dir = "root_dir")
+
     return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:

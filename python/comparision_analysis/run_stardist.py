@@ -57,7 +57,7 @@ def run_stardist(patch_dir: str,
 
     roots, data = found_utils.label_data_extract_patch(patch_dir = patch_dir, 
                                                        scale_factor = scale_factor, 
-                                                       as_gray = True,
+                                                       as_gray = as_gray,
                                                        labelled = False)
                                                        
     axis_norm = (0,1)   ## normalize channels independently
@@ -66,6 +66,7 @@ def run_stardist(patch_dir: str,
     for path, arr in tqdm(zip(roots, data), total=len(data)):
         inst = model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
         Hs, Ws = inst.shape
+        print(Hs, Ws)
         H0 = int(round(Hs / scale_factor))
         W0 = int(round(Ws / scale_factor))
         assert H0 == W0, f"{H0} height must equal {W0} width"
@@ -76,6 +77,8 @@ def run_stardist(patch_dir: str,
         stem = Path(path).stem
         inst_path = patch_dir / f"{stem}_inst.npy"
         np.save(inst_path, inst_np)
+        if inst_path.exists():
+            print(f"Instance Seg saved at {inst_path.name}")
         pths.append(str(inst_path))
     
     return pths    

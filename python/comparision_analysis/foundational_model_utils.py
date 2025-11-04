@@ -147,75 +147,106 @@ def to_grayscale(arr: np.ndarray) -> np.ndarray:
         raise ValueError("Invalid array shape")
 
     return gray.astype(arr.dtype)
+  
+def label_data_extract_patch(
+    patch_dir: str, 
+    scale_factor: int | float, 
+    as_gray: bool = False,
+    labelled: bool = True
+):
+    """
+    Collects patch images (HWC) from `patch_dir`, optionally upscales by `scale_factor`,
+    and (if labelled) also loads & upscales masks/instance labels (nearest).
 
-def label_data_extract_patch(patch_dir: str, 
-                             scale_factor = int(1), 
-                             as_gray = False,
-                             labelled: bool = True):
+    Returns:
+        If labelled:
+            clean_roots, data, labels, mask_data
+        else:
+            clean_roots, data
+        where:
+            - data: list of float32 images in HWC, range [0,1]
+            - labels: list of int32 instance masks in HW
+            - mask_data: list of int32 binary masks in HW
     """
-    Converts PNG images to PNG format, moves them to a new directory, and handles associated mask files.
-    Args:
-        patch_dir (str): Directory where the images are located
-        scale_factor (int): Scaling factor to multiply
-        labelled (bool): Has labels and mask_data - default True
-    """
-    ## create directory if does not exist
-    if not os.path.exists(patch_dir):
-        patch_dir = os.path.expanduser(patch_dir)
-    
+    import os
+    import numpy as np
+    import torch
+    import torch.nn.functional as F
+    import skimage.io as io  # ensure you have: `import skimage.io as io`
+
+    # Expand ~ first, then check
+    patch_dir = os.path.expanduser(patch_dir)
+    assert os.path.isdir(patch_dir), f"patch_dir not found: {patch_dir}"
+
+    sf = float(scale_factor)
+    do_scale = (abs(sf - 1.0) > 1e-6)
+
     data = []
     clean_roots = []
     if labelled:
         labels = []
         mask_data = []
-        
-    for i in os.listdir(patch_dir):
-        if i.endswith(".png") and not i.endswith("_mask.png") and not i.endswith("cellseg.png"):
-            png_path = os.path.join(patch_dir, i)
-            mask_image = png_path.replace(".png", "_mask.png")
-            seg_npy_mask = png_path.replace(".png", "_seg.npy")
-    
-            if os.path.exists(seg_npy_mask) and os.path.exists(png_path) and os.path.exists(mask_image):
-                img = io.imread(png_path) # Convert PNG to numpy array
-                if labelled:
-                    seg_nump = np.load(seg_npy_mask, allow_pickle=True)
-                    cht_mask = io.imread(mask_image)
-                    cht_mask = (cht_mask / 255.0).astype(int)
-                if float(scale_factor) != 1.0:
-                    # To NCHW
-                    img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0)  # 1xCxHxW, float32
-                    # interpolation
-                    img_up = F.interpolate(img_t, scale_factor=scale_factor, mode='bilinear', align_corners=False)
-                    # back to numpy
-                    img_tp = img_up.squeeze(0).numpy()         
 
-                    if labelled:
-                        seg_t = torch.from_numpy(seg_nump).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
-                        msk_t = torch.from_numpy(cht_mask).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
-                        seg_up = F.interpolate(seg_t.float(), scale_factor=scale_factor, mode='nearest')
-                        msk_up = F.interpolate(msk_t.float(), scale_factor=scale_factor, mode='nearest')
-                        seg_nump = seg_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
-                        cht_mask = msk_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
-                else:
-                    # just transpose to CHW now
-                    img_tp = np.transpose(img, (2, 0, 1))  # CxHxW
-                
-                if as_gray:
-                    img_tp_rescale = to_grayscale(img_tp)
-                else:    
-                    ## converting to float32 per cellpose documentation 
-                    img_tp_rescale = img_tp.astype(np.float32) / 255.0
-                print(f"Shape of image {i}: {img_tp_rescale.shape}")
-                print(f"Max pix of image {i}: {np.max(img_tp_rescale)}")
-                ## creating np from mask
-                data.append(img_tp_rescale)
-                clean_roots.append(i)
-                if labelled:
-                    labels.append(seg_nump)
-                    mask_data.append(cht_mask)
-    if labelled:            
+    for fname in os.listdir(patch_dir):
+        if not (fname.endswith(".png") and not fname.endswith("_mask.png") and not fname.endswith("cellseg.png") and not fname.endswith("_croprot.png")):
+            continue
+
+        png_path      = os.path.join(patch_dir, fname)
+        mask_image    = png_path.replace(".png", "_mask.png")
+        seg_npy_mask  = png_path.replace(".png", "_seg.npy")
+
+        img = io.imread(png_path)  # H, W, C (uint8)
+
+        # --- upscale image if requested ---
+        if do_scale:
+            img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0).float()  # 1,C,H,W float
+            img_up = F.interpolate(img_t, scale_factor=sf, mode='bilinear', align_corners=False)
+            img_hwc = img_up.squeeze(0).permute(1, 2, 0).cpu().numpy()          # H',W',C
+        else:
+            img_hwc = img
+
+        # grayscale option (keep HWC convention)
+        if as_gray:
+            if img_hwc.ndim == 3 and img_hwc.shape[2] > 1:
+                # simple luminance; replace with your to_grayscale if you prefer
+                img_hwc = (0.299*img_hwc[...,0] + 0.587*img_hwc[...,1] + 0.114*img_hwc[...,2])[...,None]
+            elif img_hwc.ndim == 2:
+                img_hwc = img_hwc[...,None]
+
+        # scale to [0,1] float32
+        img_hwc = img_hwc.astype(np.float32) / 255.0
+
+        # collect
+        data.append(img_hwc)
+        clean_roots.append(fname)
+
+        # --- labels/masks (optional) ---
+        if labelled and os.path.exists(seg_npy_mask) and os.path.exists(mask_image):
+            seg_np  = np.load(seg_npy_mask, allow_pickle=True)  # H, W (int labels)
+            cht_raw = io.imread(mask_image)                     # H, W (0/255 or 0/1)
+            cht_bin = (cht_raw > 0).astype(np.int32)
+
+            if do_scale:
+                # nearest to preserve labels
+                seg_t = torch.from_numpy(seg_np)[None, None].float()     # 1,1,H,W
+                msk_t = torch.from_numpy(cht_bin)[None, None].float()
+                seg_up = F.interpolate(seg_t, scale_factor=sf, mode='nearest')
+                msk_up = F.interpolate(msk_t, scale_factor=sf, mode='nearest')
+                seg_np  = seg_up.squeeze(0).squeeze(0).round().to(torch.int32).cpu().numpy()
+                cht_bin = msk_up.squeeze(0).squeeze(0).round().to(torch.int32).cpu().numpy()
+
+            labels.append(seg_np.astype(np.int32, copy=False))
+            mask_data.append(cht_bin.astype(np.int32, copy=False))
+
+        # small debug print to prove scaling happened
+        if len(data) <= 3:  # only first few
+            orig_h, orig_w = io.imread(png_path).shape[:2]
+            new_h, new_w = data[-1].shape[:2]
+            print(f"[{fname}] scale_factor={sf}  orig=({orig_h},{orig_w})  new=({new_h},{new_w})")
+
+    if labelled:
         return clean_roots, data, labels, mask_data
-    else:  
+    else:
         return clean_roots, data
 
 def label_data_extract_fn(roots, 

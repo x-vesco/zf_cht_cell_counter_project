@@ -1192,6 +1192,10 @@ val_comb_plot <- create_metrics_plot_chat(df = val_df_comb, metric_hash = metric
 
 all_chem_noisy_hspc_val <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/crop_and_rotated_cellcounts_10_01_2025.csv")
 
+## just loading in small patch height only keyence images
+keyence_small_patch <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/output/stdgreyconv_original_10_29_2025_patches_small_weight_hspc_ap_metrics.csv")
+keyence_small_patch_plot <- create_metrics_plot_chat(df = keyence_small_patch, metric_hash = metric_hash, subtitle = "Validation Across Foundation Methods", xaxis = "epoch", p_line = T)
+
 
 all_chem_noisy_hspc_val_plot <- all_chem_noisy_hspc_val |>
   group_by(threshold) |>

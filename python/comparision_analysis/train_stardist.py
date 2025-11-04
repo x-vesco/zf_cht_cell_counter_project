@@ -299,9 +299,9 @@ def cli(args: argparse.Namespace):
     pretrained = args.pretrained
     quick_demo = args.quick_demo
       ## to load into python objects
-    train_dir = os.path.join(original_dir, "patches", "train")
-    test_dir = os.path.join(original_dir, "patches", "test")
-    val_dir = os.path.join(original_dir, "patches", "validation")
+    train_dir = os.path.join(original_dir, "train")
+    test_dir = os.path.join(original_dir, "test")
+    val_dir = os.path.join(original_dir, "validation")
     tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = args.scale_factor, as_gray = True)
     test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = args.scale_factor, as_gray = True)
     val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = args.scale_factor, as_gray = True)

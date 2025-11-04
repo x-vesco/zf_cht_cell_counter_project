@@ -32,7 +32,7 @@ from skimage.color import rgb2gray
 from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
-# from . import a01_img_mask_preproc as prp
+from . import a01_img_mask_preproc as prp
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -379,6 +379,8 @@ def make_and_save_weights(dir,
                   ## saving mask as 2d np(float32) array 
                   rescale_mask = rescale_mask.astype(np.float32)
                   np.save(weight_npy_path, rescale_mask)
+                  if os.path.exists(weight_npy_path):
+                      print(f"weight map saved: {os.path.basename(weight_npy_path)}")
       
                   if print_img:
                       import matplotlib
@@ -550,6 +552,7 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                       min_pos_dis:int = 3,
                                       cht_rot_df: Optional[pd.DataFrame] = None,
                                       ground_truth: str = "roi_dir",
+                                      save_dir: str = "roi_dir",
                                       comp_ext: str = "_probs.npy"):
     '''
     arg:
@@ -577,12 +580,17 @@ def compute_annot_agreement_hungarian(roi_dir: str,
       root_dir = os.path.expanduser(root_dir)
   
     assert ground_truth == "roi_dir" or ground_truth == "root_dir", f"ground_truth variable ({ground_truth}) must be roi_dir or root_dir"
+    assert save_dir == "roi_dir" or save_dir == "root_dir", f"save_dir variable ({ground_truth}) must be roi_dir or root_dir"
    
     ## saving date of testing
     mdy = datetime.now().strftime("%m%d%Y")
-    
+
     ## save path for summmary stats csv
-    int_hum_dir = os.path.join(roi_dir, "inter_human_agreement_results")
+    if save_dir == "roi_dir":
+        int_hum_dir = os.path.join(roi_dir, "inter_human_agreement_results")
+    elif save_dir == "root_dir":
+        int_hum_dir = os.path.join(root_dir, "inter_human_agreement_results")
+
     if not os.path.exists(int_hum_dir):
         os.makedirs(int_hum_dir)
     root_basename = os.path.basename(root_dir)
@@ -1193,6 +1201,7 @@ def compare_instance_seg(y_pred,
             img_np = img_grey.cpu().numpy()
             img_np = img_np.squeeze() ## squeeze so no (1,1024,1024)
         elif isinstance(ig, np.ndarray):
+            ig = ig.squeeze()
             if ig.ndim > 2:
                 img_np = rgb2gray(ig)
             else:

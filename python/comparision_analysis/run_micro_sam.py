@@ -172,7 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
     parser.add_argument('--dir_path', metavar='image_directory', type=str, default=Path.cwd(),
                         help='Image directory: All images in this directory will be evaluated')
-    parser.add_argument('--pred_path', metavar='image_directory', type=str, default=Path.cwd(),
+    parser.add_argument('--pred_path', metavar='image_directory', type=str, default=None,
                         help='Optional Directory to save predictions + images')
     parser.add_argument('--model_dir', metavar='mdir', type=str, default=Path.cwd() / "models",
                         help='''Model directory: has two important checkpoint paths:

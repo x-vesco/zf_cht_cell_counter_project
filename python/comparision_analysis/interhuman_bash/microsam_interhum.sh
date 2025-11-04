@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+## FIRST, DECLARING ALL THE NEEDED VARIABLES
+declare -i CFD=640
+declare -i PH=128
+INF_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/konur_count_comp/micro_sam"
+COMP_DIR="$HOME/network/X/Labs/Blaser/staff/keyence imaging data/Baker Lab/4.17.25 72hr decit treatment runxmchrry red/Konur/Counted"
+PATCH_DIR="$INF_DIR/patches"
+ROI_DF="$INF_DIR/micro_sam_roi.csv"
+
+## micro-sam specific variables
+MODEL_DIR="/workspace/ai_imaging_models/models/micro_sam"
+MTYPE="vit_b_lm"
+CKPT="micro_sam_vit_b_lm_10212025"
+
+## conda init
+source "$(conda info --base)/etc/profile.d/conda.sh"
+cd "$HOME/xavier_workspace/cellpose_r_modeling/python/comparision_analysis"
+
+## copy & patch
+# conda activate zf_cht_cell_counter_test
+# python a01_interhuman_before_run.py \
+#   --original_dir "$COMP_DIR" \
+#   --inference_dir "$INF_DIR" \
+#   --patch_height "$PH" \
+#   --cht_final_dim "$CFD"
+# conda deactivate
+
+## stardist inference
+# conda activate micro-sam_env
+# python run_micro_sam.py \
+# --dir_path $PATCH_DIR \
+# --model_dir $MODEL_DIR \
+# --checkpoint_name $CKPT \
+# --model_type $MTYPE
+#
+# conda deactivate
+
+## stitch + agreement/metrics
+conda activate zf_cht_cell_counter_test
+python a02_interhuman_after_run.py \
+  --inf_dir "$INF_DIR" \
+  --roi_dir "$COMP_DIR" \
+  --roi_df_path "$ROI_DF" \
+  --cht_final_dim "$CFD"
+conda deactivate

@@ -101,7 +101,7 @@ def create_micro_sam_dir(
             # "foo_seg.npy" -> "foo"
             return p.stem[:-4] if p.stem.endswith("_seg") else p.stem
         
-        img_stems = {p.stem for p in img_files if not p.stem.endswith("_mask") and not p.stem.endswith("_seg")}
+        img_stems = {p.stem for p in img_files if not p.stem.endswith("_mask") and not p.stem.endswith("_seg")  and not p.stem.endswith("_croprot")}
         mask_stems = {base_from_mask(p) for p in img_files if p.stem.endswith("_mask")}
         seg_stems  = {base_from_seg(p)  for p in seg_files}
         
@@ -135,12 +135,14 @@ def create_micro_sam_dir(
                     else:
                         # just transpose to CHW now
                         img_tp = np.transpose(img, (2, 0, 1))  # CxHxW
-                    
+                        seg_nump = sp
+                        
                     if as_gray:
                         img_tp_rescale = found_utils.to_grayscale(img_tp)
                     else:    
                         ## converting to float32 per cellpose documentation 
                         img_tp_rescale = img_tp.astype(np.float32) / 255.0
+                        
                     print(f"{Path(image).name}: max:{np.max(img_tp_rescale)} dtype: {img_tp_rescale.dtype}")
                     print(f"{Path(image).name}: max:{np.max(seg_nump)} dtype: {seg_nump.dtype}")
                     print(f"{Path(image).name}: max:{np.max(cht_mask)} dtype: {cht_mask.dtype}")
@@ -151,7 +153,7 @@ def create_micro_sam_dir(
                     img_png.save(new_img_path)
                     sp_png = Image.fromarray(seg_nump)
                     sp_png.save(new_seg_path)
-                    cht_png = Image.fromarray(cht_mask)
+                    cht_png = Image.fromarray(cht_mask.astype(np.uint8))
                     cht_png.save(new_cht_path)
     return dest_dir                    
 ## -----------------------from micro-sam notebook ------------------------------
@@ -330,6 +332,8 @@ def microsam_epoch_loop(model_dir: str,
     temperance = ceil(f_one_nonimprove / epoch_interval)
     non_improve = int(0) ## counter for non improvement at epoch intervals
     inst_dfs = [] ## collecting all interval instance seg 
+    latest_weights = model_dir / "models"/ "checkpoints" / checkpoint_name / "latest.pt"
+    best_weights = model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"
         
     ## declaring device 
     device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
@@ -372,8 +376,6 @@ def microsam_epoch_loop(model_dir: str,
         if tot_f1 > (max_f1+tolerance):
             non_improve = 0
             max_f1 = tot_f1 
-            latest_weights = model_dir / "models"/ "checkpoints" / checkpoint_name / "latest.pt"
-            best_weights = model_dir / "models"/ "checkpoints" / checkpoint_name / "best.pt"
             if latest_weights.exists():
                 copy2(latest_weights, best_weights)
         else:  

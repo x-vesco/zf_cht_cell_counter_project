@@ -24,6 +24,7 @@ import argparse
 ## torch for interpolation
 import torch.nn.functional as F
 import torch
+from skimage import io
 
 ## to get correct patches
 import foundational_model_utils as found_utils
@@ -82,67 +83,109 @@ import torch.nn.functional as F
 from cellpose import models
 
 
-def run_SAM(test_dir : Union[str, Path],
-            pred_path: Optional[Union[str, Path]] = None,
-            pretrained_model: str = "latest.pth",
-            flow_threshold: float = 1.0,
-            scale_factor: int = 2,
-            cellprob_threshold: float = -0.5):
-
+def run_SAM(
+    test_dir: Union[str, Path],
+    pred_path: Optional[Union[str, Path]] = None,
+    pretrained_model: str = "latest.pth",
+    flow_threshold: float = 1.0,
+    scale_factor: int = 2,
+    validation: bool = True,
+    cellprob_threshold: float = -0.5,
+):
     test_dir = Path(test_dir).expanduser().resolve()
     assert test_dir.exists(), f"Directory: {test_dir} does not exist"
-    
+
     pretrained_model = Path(pretrained_model).expanduser().resolve()
     assert pretrained_model.exists(), f"{pretrained_model} file not found"
-    
-    if pred_path is not None:
+
+    if pred_path is not None and pred_path not in ("", "None"):
         pred_path = Path(pred_path).expanduser().resolve()
-        if not pred_path.exists():
-            pred_path.mkdir(parents=True, exist_ok=True)
-    
-    test_roots, test_data, _, test_mask_data = found_utils.label_data_extract_patch(
-        test_dir,
-        scale_factor=scale_factor,
-        as_gray=False
-    )
-    
-    # pass in model
-    model = models.CellposeModel(gpu=True, pretrained_model = str(pretrained_model))
-    
-    # run it!
+        pred_path.mkdir(parents=True, exist_ok=True)
+    else:
+        pred_path = None
+
+    # Load data
+    if validation:
+        test_roots, test_data, _, test_mask_data = found_utils.label_data_extract_patch(
+            test_dir,
+            scale_factor=scale_factor,
+            as_gray=False,
+            labelled=True,
+        )
+    else:
+        test_roots, test_data = found_utils.label_data_extract_patch(
+            test_dir,
+            scale_factor=scale_factor,
+            as_gray=False,
+            labelled=False,
+        )
+        test_mask_data = None
+
+    # Model
+    model = models.CellposeModel(gpu=True, pretrained_model=str(pretrained_model))
+
+    # Predict
     test_pred_masks, test_flows, test_styles = model.eval(
         test_data,
         min_size=3,
         flow_threshold=flow_threshold,
-        cellprob_threshold=cellprob_threshold
+        cellprob_threshold=cellprob_threshold,
     )
-    
-    for img, img_path, pred, cht_mask in zip(test_data, test_roots, test_pred_masks, test_mask_data):
 
-        # Ensure int array
+    # Iterate properly
+    if validation:
+        iterable = zip(test_data, test_roots, test_pred_masks, test_mask_data)
+    else:
+        iterable = zip(test_data, test_roots, test_pred_masks)
+
+    for items in iterable:
+        if validation:
+            img, img_path, pred, cht_mask = items
+        else:
+            img, img_path, pred = items
+            cht_mask = None
+
+        base = Path(img_path).stem
+
+        # Ensure int labels
         pred = pred.astype(np.int32, copy=False)
 
-        ## resizing to og image to save
+        # Original image size
         img_og = io.imread(str(test_dir / img_path))
         H, W = img_og.shape[:2]
-        max_dim = max(H, W)
-        
-        pred = pred * (cht_mask > 0)
-        
-        if float(scale_factor) != 1.0:
-            pred_t = torch.from_numpy(pred)[None, None].float()   
-            pred_dn = F.interpolate(pred_t, size=(max_dim, max_dim), mode="nearest")
-            pred = pred_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32, copy=False)
-    
-        # Save as <basename>_inst.npy
-        base = Path(img_path).stem
-        if pred_path is None:
-            dst_inst = test_dir / f"{base}_inst.npy"
-        else:
-            dst_inst = pred_path / f"{base}_inst.npy"
 
+        # Apply CHT mask
+        if validation and (cht_mask is not None):
+            mask_bin = (cht_mask > 0).astype(np.int32)
+        else:
+            poss_cht_path = test_dir / f"{base}_mask.png"
+            if poss_cht_path.exists():
+                cht_raw = io.imread(str(poss_cht_path))           # HxW or HxWxC
+                if cht_raw.ndim == 3:
+                    cht_raw = np.any(cht_raw > 0, axis=-1).astype(np.uint8)
+                mask_bin = (cht_raw > 0).astype(np.int32)
+                if mask_bin.shape != pred.shape:
+                    m = torch.from_numpy(mask_bin)[None, None].float()
+                    m = F.interpolate(m, size=pred.shape, mode="nearest")
+                    mask_bin = m.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32)
+            else:
+                mask_bin = None
+
+        if mask_bin is not None:
+            pred = pred * mask_bin  # zero-out outside CHT
+
+        # Resize predictions back to original image size (if you upscaled earlier)
+        if float(scale_factor) != 1.0:
+            pred_t = torch.from_numpy(pred)[None, None].float()
+            pred_dn = F.interpolate(pred_t, size=(H, W), mode="nearest")
+            pred = pred_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32, copy=False)
+
+        # Save <basename>_inst.npy
+        dst_dir = test_dir if pred_path is None else pred_path
+        dst_inst = dst_dir / f"{base}_inst.npy"
         np.save(dst_inst, pred, allow_pickle=False)
-        ## saving each other file
+
+        # Optionally copy sidecars to pred_path
         if pred_path is not None:
             for e in (".png", "_seg.npy", "_mask.png"):
                 src = test_dir / f"{base}{e}"
@@ -164,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Path to Cellpose weights (.pth).")
     p.add_argument("--flow_threshold", default=1.0, type=float,
                    help="Flow threshold (higher -> fewer cells). Default: 1.0")
+    p.add_argument("--validation", default=False, type=bool,
+                   help="Are there GT labelled _seg.npy and _mask.png for comparision?")
     p.add_argument("--cellprob_threshold", default=-0.5, type=float,
                    help="Cell probability threshold (lower -> more cells). Default: -0.5")
     p.add_argument("--scale_factor", default=2, type=int,
@@ -177,7 +222,8 @@ def cli(args: argparse.Namespace) -> int:
         pretrained_model=args.pretrained_model,
         flow_threshold=float(args.flow_threshold),
         scale_factor=int(args.scale_factor),
-        cellprob_threshold=float(args.cellprob_threshold)
+        cellprob_threshold=float(args.cellprob_threshold),
+        validation = bool(args.validation)
     )
     return 0
 
