@@ -1,0 +1,1032 @@
+---
+title: "ash_poster_25"
+output: html_document
+---
+
+## Setup
+```{r, echo = FALSE, message = FALSE}
+library(reticulate)
+library(tidyverse)
+library(knitr)
+library(ggExtra)
+library(patchwork)
+
+use_condaenv("tail_label", required = TRUE)
+
+```
+
+
+### hashes
+```{r}
+color_map <- c(
+  "stardist"    = "#4daf4a",
+  "micro_sam"   = "#ff7f00",
+  "own_method"  = "#984ea3",
+  "chem_screen" = "#377eb8",
+  "keyence"     = "#e41a1c",
+  "cellpose_sam"= "#ffff33"
+)
+
+label_map <- c(
+  "stardist"    = "StarDist",
+  "micro_sam"   = "Micro-SAM",
+  "own_method"  = "Own Method (Combined)",
+  "chem_screen" = "Own (Chem-Screen Only)",
+  "keyence"     = "Own (Keyence)",
+  "cellpose_sam"= "Cellpose SAM"
+)
+
+metric_hash <- c(
+  'ap'="Precision",
+  'tp'="True Positive",
+  'fp'="False Positive",
+  'fn'="False Negative",
+  'recall'="Recall",
+  'f1' = "F-1 Score",
+  'dc'= "DICE coefficient",
+  'loss' = "Weighted Loss"
+  )
+
+ref_df <- tibble::tribble(
+  ~method,            ~metric,  ~value,
+  "chem_screen",  "ap",     0.65,
+  "chem_screen",  "recall", 0.61,
+  "chem_screen",  "f1",     0.63,
+  "keyence",      "ap",     0.70,
+  "keyence",      "recall", 0.72,
+  "keyence",      "f1",     0.70
+) |>
+  dplyr::mutate(
+    metric = factor(metric, levels = c("ap","recall","f1"))
+  )
+
+```
+
+
+## Plot 1 -- Pipeline
+
+ We are using the image: M7_08292025.png
+ -- this means we are using M7_08292025_cellseg.png
+ -- 14 patches
+ 
+## creating cropped image
+```{python}
+import sys, os
+from pathlib import Path
+
+## point to parent
+sys.path.insert(0, os.path.expanduser('~/xavier_workspace/cellpose_r_modeling/python'))
+
+# Now you can import the package (relative imports inside will work)
+from zf_cht_cell_counter.src.zf_cht_cell_counter import a03_cht_patch_proc as proc
+
+import matplotlib.pyplot as plt
+from PIL import Image
+import numpy as np
+
+stride_pairs = proc.find_img_strides(img_width = 1286, patch_height = 128, min_prop_overlap = 0.25)
+
+img_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/validation/M7_08292025.png")
+img = Image.open(img_path)
+
+fig, ax = plt.subplots(figsize=(6,6))
+ax.imshow(img); ax.axis('off')
+
+# build stride_pairs as (start_x, end_x)
+patch_height = 128
+stride = 68  # whatever you used when patching
+W, H = img.size
+
+stride_pairs = []
+x = 0
+while x + patch_height <= W:
+    stride_pairs.append((x, x + patch_height))
+    x += stride
+# (optional) include a right-edge patch if desired:
+if stride_pairs and stride_pairs[-1][1] < W:
+    stride_pairs.append((W - patch_height, W))
+
+proc.plot_patch_boxes(ax, stride_pairs, patch_height=patch_height, cht_final_dim=H)
+plt.show()
+
+```
+
+FROM CHAT 
+```{python}
+from pathlib import Path
+import re
+from PIL import Image
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+
+import re
+from pathlib import Path
+import numpy as np
+from PIL import Image
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+
+def show_patch_gallery_tight(
+    base_img_path,          # e.g. ".../M7_08292025.png"
+    patch_dir,              # dir containing M7_08292025_p00.png, etc.
+    ncols=8,
+    linewidth=6,
+    outline_alpha=0.8,
+    cmap_name="tab20",
+    ext=".png"              # one of: ".png", "_mask.png", "_probs.npy"
+):
+    stem = Path(base_img_path).expanduser().stem
+    pdir = Path(patch_dir).expanduser()
+    # match: <stem>_p<digits><ext>  (e.g., M7..._p00.png / _mask.png / _probs.npy)
+    rx = re.compile(rf"^{re.escape(stem)}_p(\d+){re.escape(ext)}$", re.IGNORECASE)
+
+    files = []
+    for p in pdir.iterdir():
+        if p.is_file():
+            m = rx.match(p.name)
+            if m:
+                files.append((int(m.group(1)), p))
+    if not files:
+        raise FileNotFoundError(f"No patches like {stem}_pNN{ext} in {pdir}")
+
+    files.sort(key=lambda t: t[0])
+    paths = [p for _, p in files]
+
+    imgs = []
+    if ext in (".png", "_mask.png"):
+        # Load images as arrays (so no dangling file handles)
+        with Image.open(paths[0]) as im0:
+            W, H = im0.size
+        for p in paths:
+            with Image.open(p) as im:
+                imgs.append(np.asarray(im))
+    elif ext == "_probs.npy":
+        a0 = np.load(paths[0])
+        if a0.ndim == 2:
+            H, W = a0.shape
+        elif a0.ndim == 3:   # e.g., HxWxC
+            H, W = a0.shape[:2]
+        else:
+            raise ValueError(f"Unexpected array shape for {paths[0]}: {a0.shape}")
+        imgs = [np.load(p) for p in paths]
+    else:
+        raise ValueError("ext must be one of '.png', '_mask.png', '_probs.npy'")
+
+    n = len(imgs)
+    cmap = plt.get_cmap(cmap_name)
+    colors = [cmap(i / max(1, n - 1)) for i in range(n)]
+
+    nrows = (n + ncols - 1) // ncols
+    print(f"Rows: {nrows}")
+    fig, axes = plt.subplots(nrows, ncols, figsize=(ncols*1.1, nrows*1.1), dpi=300)
+    if not hasattr(axes, "ravel"):
+        axes = np.array([axes])
+    axes = axes.ravel()
+
+    for i, ax in enumerate(axes):
+        if i >= n:
+            ax.axis("off")
+            continue
+
+        if ext in (".png", "_mask.png"):
+            ax.imshow(imgs[i])
+        else:  # "_probs.npy"
+            ax.imshow(imgs[i], vmin=0, vmax=1, cmap="viridis")
+
+        ax.axis("off")
+        # outline
+        ax.add_patch(Rectangle((0, 0), W-1, H-1, fill=False,
+                               lw=linewidth, edgecolor=colors[i], alpha=outline_alpha))
+
+    plt.subplots_adjust(left=0, right=1, top=1, bottom=0, wspace=0.02, hspace=0.02)
+    plt.show()
+    return fig, axes
+
+show_patch_gallery_tight(
+    base_img_path="~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/validation/M7_08292025.png",
+    patch_dir="~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/patches/validation",
+    ncols=7, linewidth=5,
+    ext = ".png"
+)
+
+show_patch_gallery_tight(
+    base_img_path="~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/validation/M7_08292025.png",
+    patch_dir="~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/patches/validation",
+    ncols=7, linewidth=5,
+    ext = "_probs.npy"
+)
+```
+
+Now finding the probs.npy map for this image
+```{python}
+plt.close('all')
+
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+from mpl_toolkits.axes_grid1 import make_axes_locatable
+
+probs_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_split/crop_and_rotated/stitched/M7_08292025_probs.npy")
+probs = np.load(probs_path)
+
+fig, ax = plt.subplots(figsize=(6,2), dpi = 600)
+im = ax.imshow(probs, vmin=0, vmax=1, cmap="viridis")
+ax.axis("off")
+
+# Make colorbar axis that matches the image height
+divider = make_axes_locatable(ax)
+cax = divider.append_axes("right", size="5%", pad=0.05) 
+cb = plt.colorbar(im, cax=cax)
+cb.set_label("probability")
+
+fig.savefig(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/M7_probsmap.png"), dpi=600, bbox_inches="tight", pad_inches=0)
+plt.show()
+
+```
+Then I would add in cellseg
+
+
+## Plot 2 - Example Images 
+
+python code to get overall dimensions
+```{python}
+import re
+from PIL import Image
+from pathlib import Path
+from matplotlib.patches import Rectangle
+import os
+import pandas as pd
+
+data_dir =  Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images").expanduser()
+all_chem_screen =  data_dir / "all_chemscreen_imgs"
+all_keyence = data_dir / "tail_image_annotations"
+
+hw_list = []
+for item in all_chem_screen.iterdir():
+    if item.is_file() and item.suffix.lower() == ".png" and not item.name.endswith("_mask.png"):
+        try:
+            with Image.open(item) as im:
+                width, height = im.size  # (width, height)
+            hw_list.append({
+                "filename": item.name,
+                "width": width,
+                "height": height
+            })
+        except Exception as e:
+            print(f"Skipping {item} due to error: {e}")
+
+hw_df = pd.DataFrame(hw_list)
+
+```
+
+```{r}
+hw_df_py <- py$hw_df
+hw_df <- reticulate::py_to_r(hw_df_py) %>% as_tibble()
+
+cs_hw_scatter <- ggplot(hw_df, aes(x = height, y = width)) +
+  geom_point(alpha = 0.6) +
+  theme_cowplot() +
+  labs(
+    x = "Height (px)",
+    y = "Width (px)"
+  )
+
+cs_hw_scatter <- ggMarginal(cs_hw_scatter,
+           type = "density", 
+           margins = "both",  
+           alpha = 0.4,
+           size = 5) 
+
+cs_hw_scatter
+cs_hw_wrap <- wrap_elements(cs_hw_scatter)
+```
+
+```{python}
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+def all_seg_npy_quant(dir_int):
+    dir_int = Path(dir_int).expanduser().resolve()
+    assert dir_int.exists(), f"{dir_int} does not exist"
+
+    rows_long = [] # each row: filename + label + pixel_count
+
+    for item in dir_int.iterdir():
+        if item.is_file() and item.name.endswith("_seg.npy"):
+            try:
+                obj = np.load(item, allow_pickle=True)
+
+                if isinstance(obj, np.ndarray) and obj.dtype == object:
+                    obj = obj.item()
+                    seg = obj.get("masks", obj)  # fallback if key differs
+                else:
+                    seg = obj
+
+                seg = np.asarray(seg)
+
+                labels, counts = np.unique(seg, return_counts=True)
+                mask = labels != 0
+                labels = labels[mask]
+                counts = counts[mask]
+
+                count_dict = {int(l): int(c) for l, c in zip(labels, counts)}
+
+                for l, c in zip(labels, counts):
+                    rows_long.append({"filename": item.name, "label": int(l), "pixel_count": int(c)})
+
+            except Exception as e:
+                print(f"Skipping {item} due to error: {e}")
+
+    df_long = pd.DataFrame(rows_long)      # filename | label | pixel_count
+
+    return df_long
+
+
+counts_chem_screen = all_seg_npy_quant(all_chem_screen)
+
+## now defining our tail_image_annotations dataset!
+counts_keyence = all_seg_npy_quant(all_keyence)
+```
+
+```{r}
+counts_chem_screen_py <- py$counts_chem_screen
+counts_keyence_py <- py$counts_keyence
+
+counts_chem_screen <- reticulate::py_to_r(counts_chem_screen_py) %>% as_tibble() |>
+  mutate(source = "chem_screen")
+counts_keyence <- reticulate::py_to_r(counts_keyence_py) %>% as_tibble() |>
+  mutate(source = "keyence")
+
+all_counts <- bind_rows(counts_chem_screen, counts_keyence)
+
+cs_pix <- ggplot(all_counts, aes(x = pixel_count)) +
+  geom_histogram(
+    data = ~ subset(.x, source == "chem_screen"),
+    aes(y = after_stat(count), fill = "chem_screen"),
+    bins = 25, alpha = 0.7
+  ) +
+  geom_histogram(
+    data = ~ subset(.x, source == "keyence"),
+    aes(y = -after_stat(count), fill = "keyence"),
+    bins = 25, alpha = 0.7
+  ) +
+  geom_hline(yintercept = 0, linewidth = 0.4) +
+  scale_x_continuous(limits = c(0, 30), breaks = seq(0, 30, 5)) +
+  geom_vline(xintercept = 30, linetype = "dashed", linewidth = 0.6, col = "green4") +
+  annotate(
+  "label",
+  x = 24, y = Inf, vjust = 1.1,
+  label = "Avg pixel size of\nCellpose cyto2 cell mask",
+  label.size = 0, fill = "white", alpha = 0.8, size = 4, col = "green4") +
+  scale_y_continuous(labels = function(v) abs(v)) +
+  labs(
+    x = "# Pix per Cell Mask",
+    y = "# of Cell Masks",
+    fill = "Source",
+  ) +
+  theme_cowplot() +
+  scale_fill_manual(values = c(chem_screen = "#377eb8", keyence = "#e41a1c"),
+                  labels = c(chem_screen = "Chemical Screen",
+                             keyence = "Keyence")) +
+    theme(
+    legend.position = c(0.90, 0.10),            
+    legend.justification = c("right", "bottom"),
+  )
+```
+
+
+```{r}
+library(magick)
+
+make_dense_box <- function(
+  root_dir, paths, out = NULL,
+  title = NULL, title_height = 60,
+  title_size = 42, title_color = "black",
+  bg = "white",
+  gap = 0,                 # <--- pixels between tiles (inside)
+  outer_margin = 0         # <--- pixels border around the whole collage
+) {
+  stopifnot(length(paths) == 4)
+  full_paths <- file.path(root_dir, paths)
+  stopifnot(all(file.exists(full_paths)))
+
+  imgs <- image_read(full_paths)
+  info <- image_info(imgs)
+  tile_w <- unique(info$width);  tile_h <- unique(info$height)
+  stopifnot(length(tile_w) == 1, length(tile_h) == 1)  # enforce same size
+
+  # Build rows with optional vertical gap
+  if (gap > 0) {
+    spacer_v <- image_blank(width = gap, height = tile_h, color = bg)
+    top <- image_append(c(imgs[1], spacer_v, imgs[2]), stack = FALSE)
+    bot <- image_append(c(imgs[3], spacer_v, imgs[4]), stack = FALSE)
+  } else {
+    top <- image_append(imgs[1:2], stack = FALSE)
+    bot <- image_append(imgs[3:4], stack = FALSE)
+  }
+
+  # Stack rows with optional horizontal gap
+  if (gap > 0) {
+    row_w <- image_info(top)$width
+    spacer_h <- image_blank(width = row_w, height = gap, color = bg)
+    grid <- image_append(c(top, spacer_h, bot), stack = TRUE)
+  } else {
+    grid <- image_append(c(top, bot), stack = TRUE)
+  }
+
+  # Optional outer margin (pad on all sides)
+  if (outer_margin > 0) {
+    w <- image_info(grid)$width  + 2 * outer_margin
+    h <- image_info(grid)$height + 2 * outer_margin
+    grid <- image_extent(grid, paste0(w, "x", h), color = bg, gravity = "center")
+  }
+
+  # Optional title band
+  if (!is.null(title) && nzchar(title)) {
+    grid_w <- image_info(grid)$width
+    title_img <- image_blank(width = grid_w, height = title_height, color = bg)
+    title_img <- image_annotate(title_img, title, size = title_size,
+                                color = title_color, gravity = "center")
+    final <- image_append(c(title_img, grid), stack = TRUE)
+  } else {
+    final <- grid
+  }
+
+  if (!is.null(out)) image_write(final, out)
+  final
+}
+
+
+make_row_same_height <- function(
+  root_dir, paths, out = NULL,
+  target_height = NULL,          # if NULL, use height of the first image
+  gap = 0,                       # pixels between images
+  outer_margin = 0,              # border around the whole row
+  bg = "white",
+  title = NULL, title_height = 60,
+  title_size = 28, title_color = "black"
+) {
+  stopifnot(length(paths) >= 1)
+  full_paths <- file.path(root_dir, paths)
+  stopifnot(all(file.exists(full_paths)))
+
+  # Read all images
+  imgs <- image_read(full_paths)
+
+  # Height target = first image unless specified
+  h0 <- if (is.null(target_height)) image_info(imgs[1])$height else as.integer(target_height)
+
+  # Scale all to same height, keep aspect
+  tiles <- image_scale(imgs, paste0("x", h0))  # "xH" keeps aspect ratio
+
+  # Build one row (with optional gap)
+  if (gap > 0) {
+    spacer <- image_blank(width = gap, height = h0, color = bg)
+
+    # interleave: tile, spacer, tile, spacer, ... tile (no spacer after last)
+    pieces <- list()
+    for (i in seq_along(tiles)) {
+      pieces <- c(pieces, list(tiles[i]))
+      if (i < length(tiles)) pieces <- c(pieces, list(spacer))
+    }
+
+    # IMPORTANT: join pieces into a single magick-image BEFORE append
+    row_img <- image_append(image_join(pieces), stack = FALSE)
+  } else {
+    row_img <- image_append(tiles, stack = FALSE)
+  }
+
+  # Optional outer margin
+  if (outer_margin > 0) {
+    w <- image_info(row_img)$width  + 2 * outer_margin
+    h <- image_info(row_img)$height + 2 * outer_margin
+    row_img <- image_extent(row_img, paste0(w, "x", h), color = bg, gravity = "center")
+  }
+
+  # Optional title
+  if (!is.null(title) && nzchar(title)) {
+    row_w <- image_info(row_img)$width
+    title_img <- image_blank(width = row_w, height = title_height, color = bg)
+    title_img <- image_annotate(title_img, title, size = title_size,
+                                color = title_color, gravity = "center")
+    final <- image_append(c(title_img, row_img), stack = TRUE)
+  } else {
+    final <- row_img
+  }
+
+  if (!is.null(out)) image_write(final, out)
+  final
+}
+
+all_keyence = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
+
+paths <- c("runx_mcherry_inX_mtd_72hpf_06242024_red_06.png",
+           "runx_mcherry_inX_mtd_72hpf_06242024_red_10.png",
+           "runx_mcherry_inX_mtd_72hpf_06242024_red_15.png",
+           "runx_mcherry_inX_mtd_72hpf_06242024_red_24.png")
+
+keyence_example <- make_dense_box(root_dir = all_keyence, 
+               paths = paths,
+               title = NULL, 
+               title_height = 0, 
+               title_size = 0,
+               out = "~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/keyence_gallery.png",
+               gap = 20)
+
+
+all_chem_screen = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_imgs"
+
+cs_paths <- c("E4_1.25uM_gilteritinib_20x_10122024_red.png",
+           "I2_08292025.png",
+           "B15_0.013717uM_ibrutinib_20x_11082024_red.png",
+           "C6_3.333333uM_ibrutinib_20x_11082024_red.png")
+
+
+chem_screen_example <- make_row_same_height(
+  root_dir = all_chem_screen,
+  paths = cs_paths,
+  gap = 20,
+  outer_margin = 12,
+  title_height = 120,
+  title_size = 80,
+  title = "Chemical Screening (Perkin-Elmer Opera Phenix Plus Confocal)",
+  out = "~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/chem_screen_gallery.png"
+)
+
+```
+
+```{r}
+
+right_col <- cs_hw_wrap / cs_pix + plot_layout(heights = c(1, 1))  # equal heights
+ggsave("~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/chem_screen_ex.png", right_col, dpi = 500)
+
+```
+
+
+## Plot 3 - Foundational Models - No Patches
+
+### 3a -- cellpose training w/o cropping
+```{r}
+source("~/xavier_workspace/cellpose_r_modeling/R/cm_metrics_analysis_high_res.R")
+cm_epoch_no_crop_plot
+
+```
+
+### 3b
+
+This is going to be the out-of-bounds picture used in Pelotonia proposal
+
+### 3c ap, recall, f1 full rot foundational
+
+```{r}
+## the keyence values
+key_ref <- ref_df %>%
+  filter(method == "keyence") %>%
+  select(metric, yref = value)
+
+
+clean_3c <- function(path, method) {
+  df <- read_csv(path) |>
+    select("file", "threshold", "ap", "tp", "fp", "fn") |>
+    mutate(method = method)
+  return(df)
+}
+
+rot_sd <- clean_3c(path = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist/val_stardist_vers_fluo_finetune_start_vit_b_lm_11042025_ap_metrics.csv", method = "stardist")
+
+rot_ms <- clean_3c(path = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam/val_start_vit_b_lm_11042025_ap_metrics.csv", method = "micro_sam")
+
+rot_cp <- clean_3c("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated/validation/validation_cellcounts_cellpose_sam.csv", method = "cellpose_sam")
+
+rot_gen <- rbind(rot_sd, rot_ms, rot_cp) |>
+  group_by(threshold, method) |>
+  summarise(
+    ap = sum(tp) / (sum(tp) + sum(fp)), 
+    recall = sum(tp) / (sum(tp) + sum(fn)), 
+    f1 =(2 * (ap * recall) / (ap + recall))
+  ) |>
+  pivot_longer(
+    cols = c(ap, recall, f1),
+    names_to = "metric",
+    values_to = "value"
+  ) |>
+  mutate(metric = factor(metric, levels = c("ap", "recall", "f1"))) |>
+  ggplot(aes(x = threshold, y = value, colour = method)) +
+  facet_wrap(~ metric, labeller = as_labeller(metric_hash)) +
+  geom_line() +
+  geom_hline(
+    data = key_ref,
+    aes(yintercept = yref, linetype = "K"),
+    colour = color_map["keyence"], linewidth = 0.6, inherit.aes = FALSE
+  ) +
+  theme_cowplot() +
+  scale_color_manual(
+    values = color_map,
+    breaks = names(color_map),
+    labels = label_map,          # ← your pretty names for methods
+    name   = "Method"
+  ) +
+geom_hline(
+  data = key_ref,
+  aes(yintercept = yref, linetype = "Keyence\nInterhuman\nAgreement"),
+  colour = color_map["keyence"],
+  linewidth = 0.6,
+  inherit.aes = FALSE
+) +
+scale_linetype_manual(
+  values = c("Keyence" = "dashed"),
+  breaks = "Keyence",
+  name = "Interhuman Agreement"
+) +
+  xlab("I.O.U Threshold") + ylab ("Value")
+
+```
+
+## Plot 4 - Interhum Patchwise 
+
+
+### 4a ap, f1, recall over validation images
+```{r}
+pch_key_sep <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/crop_and_rotated/crop_and_rotated__cellcounts_08_06_2025.csv") |>
+  filter(inst_seg_type == "fps") |>
+  select("file", "threshold", "ap", "tp", "fp", "fn") |>
+  mutate(method = "keyence")
+
+pch_chem_sep <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_24_2025.csv") |>
+  filter(inst_seg_type == "fps") |>
+    select("file", "threshold", "ap", "tp", "fp", "fn") |>
+    mutate(method = "chem_screen")
+
+## 10/21-10/23 micro_sam retrain
+pch_micro_sam <- clean_3c("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/crop_and_rotated/microsam_cellcounts_10_24_2025.csv", method = "micro_sam") 
+
+pch_cp <- clean_3c("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root/crop_and_rotated/cellpose_sam_cellcounts_10_24_2025.csv", method = "cellpose_sam")
+
+pch_sdst <- clean_3c("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/crop_and_rotated/stardist_cellcounts_10_22_2025.csv", method = "stardist") 
+
+
+### own model validation
+val_hspc_chem_screen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_23_2025.csv")
+val_hspc_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated/crop_and_rotated_cellcounts_10_23_2025.csv")
+pch_own_model <- rbind(val_hspc_chem_screen, val_hspc_keyence) |>
+  filter(inst_seg_type == "fps") |>
+  select("file", "threshold", "ap", "tp", "fp", "fn") |>
+  mutate(method = "own_method")
+
+
+
+pch_gen <- rbind(pch_own_model, pch_key_sep, pch_chem_sep, pch_sdst, pch_micro_sam, pch_cp) |>
+  group_by(threshold, method) |>
+  summarise(
+    ap = sum(tp) / (sum(tp) + sum(fp)), 
+    recall = sum(tp) / (sum(tp) + sum(fn)), 
+    f1 =(2 * (ap * recall) / (ap + recall))
+  ) |>
+  pivot_longer(
+    cols = c(ap, recall, f1),
+    names_to = "metric",
+    values_to = "value"
+  ) |>
+  mutate(metric = factor(metric, levels = c("ap", "recall", "f1"))) |>
+  ggplot(aes(x = threshold, y = value, colour = method)) +
+  facet_wrap(~ metric, labeller = as_labeller(metric_hash)) +
+  geom_line() +
+  geom_hline(
+    data = key_ref,
+    aes(yintercept = yref, linetype = "K"),
+    colour = color_map["keyence"], linewidth = 0.6, inherit.aes = FALSE
+  ) +
+  theme_cowplot() +
+  scale_color_manual(
+    values = color_map,
+    breaks = names(color_map),
+    labels = label_map,          # ← your pretty names for methods
+    name   = "Method"
+  ) +
+  geom_hline(
+    data = filter(ref_df, method == "keyence"),
+    aes(yintercept = value, linetype = "Keyence"),
+    colour = unname(color_map["keyence"]),
+    linewidth = 0.6) +
+  geom_hline(
+    data = dplyr::filter(ref_df, method == "chem_screen"),
+    aes(yintercept = value, linetype = "Chem-Screen"),
+    colour = unname(color_map["chem_screen"]),
+    linewidth = 0.6) +
+  scale_linetype_manual(
+    values = c(
+      "Keyence"    = "dashed",
+      "Chem-Screen" = "dotted"
+    ),
+    breaks = c(
+      "Keyence",
+      "Chem-Screen"
+    ),
+    name = "Interhuman\nAgreement"
+  ) +
+  xlab("I.O.U Threshold") + ylab ("Value") +
+  guides(
+    colour   = guide_legend(override.aes = list(linewidth = 2.5)),
+    linetype = guide_legend(override.aes = list(linewidth = 2.5))
+  ) +
+
+   theme(
+    legend.position   = "left",
+    legend.key.width  = unit(1.2, "lines"),
+    legend.key.height = unit(1.0, "lines"),
+    legend.text       = element_text(size = 11),
+    legend.title      = element_text(size = 12, face = "bold")
+  )
+
+```
+
+
+### 4b violin oob sander pics
+```{r}
+konur_tf <- read_csv("~/network/X/Labs/Blaser/staff/keyence imaging data/Baker Lab/4.17.25 72hr decit treatment runxmchrry red/Konur/4_17_2025.csv") |>
+  mutate(root_name = sub(".*\\\\", "", edited_image_red)) |>
+  select(root_name, useable) |>
+  mutate(root_name = sub(".tif", ".png", root_name))
+
+oob_dir <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/konur_count_comp"
+
+oob_stardist <- read_csv(file.path(oob_dir, "stardist/stitched/inter_human_agreement_results/interagreement_joandoe_11032025_stitched.csv" )) |>
+  mutate(method = "stardist",
+         error_rate = (fn + fp) / (tp + fn))
+  
+oob_own <- read_csv(file.path(oob_dir, "own_method/stitched/inter_human_agreement_results/interagreement_Konur_10312025_stitched.csv")) |>
+  mutate(method = "keyence",
+         error_rate = (fn + fp) / (tp + fn))
+
+oob_micro_sam <- read_csv(file.path(oob_dir, "micro_sam/stitched/inter_human_agreement_results/interagreement_joandoe_11032025_stitched.csv")) |>
+  mutate(method = "micro_sam",
+         error_rate = (fn + fp) / (tp + fn))
+
+oob_cellpose_sam <- read_csv(file.path(oob_dir, "cellpose_sam/stitched/inter_human_agreement_results/interagreement_joandoe_11032025_stitched.csv")) |>
+  mutate(method = "cellpose_sam",
+         error_rate = (fn + fp) / (tp + fn))
+
+
+oob_all <- rbind(oob_stardist, oob_own, oob_micro_sam, oob_cellpose_sam) |>
+  left_join(konur_tf, by = "root_name") |>
+  filter(useable = TRUE)
+
+
+## for the geom plot
+key_f1 <- key_ref |>
+  filter(metric == "f1")
+
+oob_plot <- ggplot(oob_all, aes(x = method, y = f1)) +
+  geom_violin(aes(fill = method), alpha = 0.2, color = NA) +
+  geom_jitter(aes(color = method), width = 0.2, size = 1.4, alpha = 0.8) +
+  geom_hline(
+    data = distinct(key_f1),
+    aes(yintercept = yref, linetype = "Keyence"),
+    colour = color_map["keyence"],
+    linewidth = 0.6,
+    inherit.aes = FALSE
+  ) +
+  theme_cowplot() +
+  scale_fill_manual(
+    values = color_map,
+    breaks = names(color_map),
+    labels = label_map,
+    name   = "Method"
+  ) +
+  scale_color_manual(
+    values = color_map,
+    breaks = names(color_map),
+    labels = label_map,
+    name   = "Method"
+  ) +
+  scale_linetype_manual(
+    values = c("Keyence" = "dashed"),
+    breaks = "Keyence",
+    name = "Inhuman\nAgreement"
+  ) +
+  xlab("Method") + ylab("F1") +
+  scale_x_discrete(breaks = names(label_map),
+                   labels = label_map,
+                    guide = guide_axis(angle = 45) 
+                  ) +  
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 8))
+
+plt_4 <- (pch_gen | oob_plot) + 
+  plot_layout(widths = c(3, 1))
+
+```
+
+## Plot 5
+
+### 5b- comparision of training w/ or w/o weight maps
+
+```{r}
+output_dir <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output"
+
+just_pos_weight <- read_csv(file.path(output_dir, "stdgreyconv_original_07_10_2025_chem_stitched_10x_comb_weight_met.csv")) |>
+  mutate(weight_map = "-")
+
+weight_map_comp <- read_csv(file.path(output_dir, "_original_10_14_2025_comb_cs_stch_weight_hspc_met.csv")) |>
+    mutate(weight_map = "+")
+
+both_weight_map <- rbind(just_pos_weight, weight_map_comp)
+
+weight_map_plot <- ggplot(both_weight_map, aes(x = epochs_list, y = test_dc, linetype = weight_map)) +
+  geom_line(linewidth = 1) +
+  theme_cowplot() +
+  xlab("Epoch") + ylab("Test DICE Score") +
+  theme(
+    legend.position = c(0.98, 0.1), 
+    legend.justification = c("right", "bottom"),  
+    legend.background = element_rect(fill = alpha("white", 0.7), color = NA),
+    legend.box.margin = margin(4, 6, 4, 6)
+  ) +
+  guides(linetype = guide_legend(override.aes = list(linewidth = 0.5))) +
+  scale_linetype_discrete(name = "Weight Map")
+
+
+```
+
+
+
+
+### 5c - instance seg type comparision
+```{r}
+## first on ground truth data
+gtruth_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_tail_image_annotations_110725.csv") |>
+  mutate(method = "keyence")
+gtruth_chemscreen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_all_chemscreen_imgs_110725.csv") |>
+  mutate(method = "chem_screen")
+gtruth_inst <- rbind(gtruth_keyence, gtruth_chemscreen)
+
+## splitting up into sep for each condition
+## cc - connected components, recop - cellpose compute masks, wshd - connected components + watershed based on image intensities
+instance_types <- c("cc", "recop", "fps")
+
+three_dfs <- map(instance_types, function(x) {
+  temp_df <- gtruth_inst |>
+    select(file, threshold, ends_with(x), method)
+
+  colnames(temp_df) <- sub("_.*", "", colnames(temp_df))
+
+  final_df <- temp_df |>
+    mutate(inst_type = x,
+           recall = tp/(tp+fn)) |>
+    mutate(f1 = (2*ap*recall)/(ap+recall))
+  return(final_df)
+})
+inst_met <- do.call(rbind, three_dfs)
+
+
+## just doing at I.O.U >= 0.5 as common cutoff
+inst_stats <- inst_met |>
+  filter(threshold == 0.5) |>
+  select(file, threshold, ap, recall, f1, inst_type, method) |>
+  pivot_longer(cols = c(ap, recall, f1),
+               names_to = "metric", values_to = "value") |>
+  group_by(method, inst_type, metric) |>
+  summarise(
+    n   = sum(!is.na(value)),
+    mean = mean(value, na.rm = TRUE),
+    sd   = sd(value, na.rm = TRUE),
+    se   = sd / sqrt(n),
+    t_crit = qt(0.975, pmax(n - 1, 1)),
+    ci  = t_crit * se,
+    ymin = mean - ci,
+    ymax = mean + ci,
+    .groups = "drop"
+  )
+
+method_labs <- c(keyence = "Keyence", chem_screen = "Chem Screen")
+
+inst_plot <- inst_stats %>%
+  mutate(
+    method = factor(method, levels = c("keyence", "chem_screen")),
+    metric_lab = dplyr::recode(metric, !!!metric_hash),
+    # mirror: chem_screen goes negative
+    mean_plot = if_else(method == "chem_screen", -mean, mean),
+    ymin_plot = if_else(method == "chem_screen", -ymin, ymin),
+    ymax_plot = if_else(method == "chem_screen", -ymax, ymax)
+  )
+
+pd <- position_dodge(width = 0.75)
+
+inst_plot <- ggplot(inst_plot, aes(x = metric_lab, y = mean_plot, fill = inst_type)) +
+  geom_hline(yintercept = 0, linewidth = 0.4, color = "black") +
+  geom_col(position = pd, width = 0.65, color = "black", size = 0.2) +
+  geom_errorbar(aes(ymin = ymin_plot, ymax = ymax_plot),
+                position = pd, width = 0.2, linewidth = 0.4) +
+  facet_grid(
+    rows = vars(method),
+    switch = "y",
+    scales = "free_y",
+    labeller = labeller(method = as_labeller(method_labs))
+  ) +
+  # show positive tick labels on both rows
+  scale_y_continuous(
+    labels = function(x) abs(x),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  expand_limits(y = 0) +     # ensure each panel includes y = 0, but not the other side
+  scale_fill_manual(
+    values = c(cc = "#1b9e77", recop = "#d95f02", fps = "#7570b3"),
+    labels = c(cc = "Connected\nComponents",
+               recop = "Cellpose\nCompute Masks",
+               fps = "CC + Watershed\n+ FPS"),
+    name = "Instance Method"
+  ) +
+  labs(x = "Metric @ IOU > 0.5", y = "Mean (±95% CI)") +
+  theme_classic(base_size = 12) +
+  theme(
+    panel.grid = element_blank(),
+    strip.placement = "outside",
+    strip.background = element_blank(),
+    strip.text.y.left = element_text(angle = 0, face = "bold"),
+    panel.spacing.y = unit(0.8, "lines")
+  ) +
+  theme(
+    legend.position = "bottom"
+  )
+```
+
+
+## Plot 6 - Annika Data
+```{r}
+library(broom)
+
+counts_20251009_0922 <- read_csv("~/network/X/Labs/Blaser/staff/keyence imaging data/Annika/20251009_all_quant/20251009_all_quant_cellcounts_10_10_2025.csv")
+
+annika_count <- counts_20251009_0922 |>
+  mutate(
+    hgfa = str_extract(file, "hgfa[+-]") |> str_remove("hgfa"),
+    drug = str_extract(file, "(rap|cq|cont)"),
+    idx  = str_extract(file, "(?<=rap|cq|cont)\\d+") |> as.integer(),
+    drug = factor(drug, levels = c("cont", "cq", "rap")),  # fix here
+    hgfa = factor(hgfa, levels = c("-", "+"))
+  ) |>
+  filter(drug == "cont") |>
+  mutate(percentile = 100 * percent_rank(cell_count))
+
+# Start from your annika_count (already filtered to drug == "cont")
+annika_tag <- annika_count %>%
+  mutate(p = percent_rank(cell_count),
+         row_id = row_number())
+
+# pick the single closest row to each target percentile
+targets <- tibble(target = c(0.10, 0.50, 0.90),
+                  q_tag  = c("p10", "p50", "p90"))
+
+closest <- targets %>%
+  rowwise() %>%
+  mutate(row_id = which.min(abs(annika_tag$p - target))) %>%
+  ungroup() %>%
+  select(row_id, q_tag)
+
+annika_tag <- annika_tag %>%
+  left_join(closest, by = "row_id") %>%
+  mutate(q_tag = replace_na(q_tag, "other"))
+
+annika_plot <- ggplot(annika_tag, aes(x = cell_count)) +
+  geom_histogram(alpha = 0.2) +
+  geom_jitter(
+  aes(y = 0, color = q_tag),              # put points on a baseline
+  position = position_jitter(width = 0.15, height = 0),
+  size = 1.8, alpha = 0.95) +
+  scale_fill_manual(values = c("-" = "lightblue3", "+" = "red3"), name = "hgfa") +
+  scale_color_manual(values = c(p10 = "#1f77b4", p50 = "#2ca02c", p90 = "#d62728", other = "grey60"),
+                     breaks = c("p90","p50","p10"), name = "Closest to", guide = "none") +
+  labs(x = "HSPCs / CHT", y = "Count") +
+  theme_cowplot() +
+  theme(panel.grid.major.x = element_blank(),
+        legend.position = "left")
+
+hi <- annika_tag %>%
+  filter(q_tag %in% c("p10","p50","p90")) %>%
+  distinct(q_tag, .keep_all = TRUE)
+
+annika_plot <- ggplot(annika_tag, aes(x = cell_count)) +
+  geom_histogram(bins = 30, fill = "grey85", color = "grey55") +
+  geom_jitter(aes(y = 0),
+              width = 0.25, height = 0, alpha = 0.5,
+              size = 1.6, color = "grey50") +
+  geom_point(data = hi, aes(y = 0, color = q_tag),
+             size = 3.2) +
+  geom_text(data = hi, aes(x = cell_count, y = 1, label = q_tag, color = q_tag),
+            vjust = 1.2, size = 3.5) +
+  scale_color_manual(values = c(p10="#1f77b4", p50="#2ca02c", p90="#d62728"),
+                     name = "Closest to") +
+  labs(x = "HSPCs / CHT", y = "Count") +
+  theme_cowplot() +
+  theme(panel.grid.major.x = element_blank(),
+        legend.position = "none") +
+  expand_limits(y = 0) +
+  scale_x_continuous(breaks = scales::breaks_width(5))
+
+imgs_interest <- annika_tag[annika_tag$q_tag != "other", ]
+print(imgs_interest[, c("file", "q_tag")])
+```
+
+
+

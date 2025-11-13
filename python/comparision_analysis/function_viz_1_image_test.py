@@ -117,8 +117,6 @@ def images_test_1_image_idx(
     build_path = os.path.abspath(os.path.join(__file__, '..', '..', 'tail', 'build'))
     sys.path.append(build_path)
 
-    import a03_unet_functions as unf
-
     if not os.path.exists(image_dir_path):
         image_dir_path = os.path.expanduser(image_dir_path)
     

@@ -246,8 +246,6 @@ def train_unet(root_dir,
             dc = dice_coefficient(y_pred, mask)
             
             if mask_type == "hspc":
-                mca = 9.91
-                p95 = 16
                 ap_metrics_df, mca, p95 = utils.compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 
@@ -257,8 +255,8 @@ def train_unet(root_dir,
                                       epoch=epoch,
                                       train_test = "train",
                                       cellprob_thresholds = [0.5], 
-                                      med_cell_area=mca, 
-                                      ninety_five_perc_area=p95,
+                                      med_cell_area=None, 
+                                      ninety_five_perc_area=None,
                                       save_prob_maps = False,
                                       save_fps_dir = None)
                 ap_dfs.append(ap_metrics_df)

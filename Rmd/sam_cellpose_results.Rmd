@@ -15,7 +15,7 @@ editor_options:
 library(reticulate)
 library(tidyverse)
 library(knitr)
-reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
+reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/comparision_analysis/function_viz_1_image_test.py")
 source('~/xavier_workspace/cellpose_r_modeling/R/cellpose/cellpose_sam_analysis.R')
 ```
 
@@ -209,7 +209,7 @@ $F_1 \text{ Score} \ \text{at}~\mathrm{IoU} \geq 0.5$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/comparision_analysis"))
 from function_viz_1_image_test import images_test_1_image_idx
 
 random.seed(4609)
@@ -241,7 +241,7 @@ $\color{green}{\text{FN}}$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/comparision_analysis"))
 from function_viz_1_image_test import images_test_1_image_idx
 
 random.seed(4609)

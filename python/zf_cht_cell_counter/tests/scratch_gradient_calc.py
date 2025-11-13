@@ -10,7 +10,6 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 from datetime import datetime
-from cellpose import io, metrics, dynamics
 import pandas as pd
 from scipy import ndimage as ndi
 from skimage.segmentation import watershed, relabel_sequential
@@ -19,20 +18,36 @@ from scipy.ndimage import find_objects, center_of_mass, mean, distance_transform
 from skimage.measure import regionprops
 from skimage.morphology import remove_small_objects
 
+from cellpose import dynamics
+
+## FROM A04UTILS
+from scipy.spatial.distance import cdist
+from scipy.ndimage import label as ndi_label, distance_transform_edt, find_objects
+from scipy.optimize import linear_sum_assignment
+from skimage.measure import label as sk_label, regionprops
+from skimage.io import imread
+from skimage.morphology import remove_small_objects, dilation, footprint_rectangle
+from skimage.segmentation import relabel_sequential, watershed
+from skimage.feature import peak_local_max
+import scipy.ndimage as ndi
+from skimage.color import rgb2gray
+from scipy.ndimage import convolve
+from scipy.sparse import csr_matrix 
+
+from zf_cht_cell_counter import a04_utils as utils
 
 ## monthdayyear str -- first ran on 07-02-2025
 mdy = datetime.now().strftime("%m%d%y")
 
 ## expand path -- list all files in directory
-root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions')
+root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/all_chemscreen_imgs')
 all_files = os.listdir(root_dir)
 
 ## output path
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 ## filename 
-output_file = (f"comparing_instance_seg_metrics_{mdy}.csv")
+output_file = (f"comparing_instance_seg_metrics_{os.path.basename(root_dir)}_{mdy}.csv")
 output_csv = os.path.join(output_path, output_file)
-
 
 
 root_names = list(set(
@@ -82,6 +97,26 @@ def binary_mask_to_2d_flow(seg_np_masks, pad = int(5)):
 all_flows = []
 all_metrics = []
 
+
+for root_name in root_names:
+    seg_cell_path = os.path.join(root_dir, f"{root_name}_seg.npy")
+    if os.path.exists(seg_cell_path):
+
+        seg_np = (np.load(seg_cell_path, allow_pickle = True)) 
+        if isinstance(seg_np, np.ndarray) and seg_np.dtype == object:
+            seg_np = seg_np.item()
+            seg = seg_np.get("masks", seg_np)  # fallback if key differs
+        else:
+            seg = seg_np
+
+        cell_areas = []
+        np_seg_props = regionprops(seg)
+        for n in np_seg_props:
+              cell_areas.append(n.area)
+        if len(cell_areas) > 1:
+            med_cell_area = np.median(cell_areas)
+            ninety_five_perc_area = np.percentile(cell_areas, 95)
+
 for root_name in root_names:
     img_path  = os.path.join(root_dir, f"{root_name}.png")
     cht_mask_path = os.path.join(root_dir, f"{root_name}_mask.png")
@@ -89,9 +124,15 @@ for root_name in root_names:
     if os.path.exists(seg_cell_path):
         
         seg_np = (np.load(seg_cell_path, allow_pickle = True)) 
-        seg_np_binary = (seg_np > 0).astype(int)
+        if isinstance(seg_np, np.ndarray) and seg_np.dtype == object:
+            seg_np = seg_np.item()
+            seg = seg_np.get("masks", seg_np)  # fallback if key differs
+        else:
+            seg = seg_np
+
+        seg_np_binary = (seg > 0).astype(int)
         seg_npy_flt = seg_np_binary.astype(float) - 0.1
-        built_flows = binary_mask_to_2d_flow(seg_np) 
+        built_flows = binary_mask_to_2d_flow(seg) 
         
         pil_image = Image.open(img_path).convert("L")
         img_np_grey = np.array(pil_image)
@@ -119,6 +160,14 @@ for root_name in root_names:
         # apply watershed (only inside mask)
         watershed_mask = watershed(-img_np_grey, markers=markers, mask=seg_np_binary)
         
+        watershed_min, _, _ = relabel_sequential(watershed_mask)
+
+        fps_mask =utils.fps_whole_one_img(wshd_mask = watershed_min, 
+                                    img_np = img_np_grey,
+                                    med_cell_area = med_cell_area, 
+                                    ninety_five_perc_area= ninety_five_perc_area,
+                                    niter = 20)
+
         recop_masks = dynamics.compute_masks(built_flows, seg_npy_flt, p=None, niter=2000, 
         cellprob_threshold=0.1, flow_threshold=0.0, do_3D=False, min_size=2, 
         max_size_fraction=0.1, device=torch.device("cpu"))
@@ -134,7 +183,7 @@ for root_name in root_names:
             bbox_wshd = watershed_mask[y_min-1:y_max+1, x_min-1:x_max+1]
             
             ## ground truth
-            gt_mask_np = seg_np[y_min-1:y_max+1, x_min-1:x_max+1]
+            gt_mask_np = seg[y_min-1:y_max+1, x_min-1:x_max+1]
         
             # Create an RGB overlay mask
             rgb_arr_recop = np.zeros((bbox_recop.shape[0], bbox_recop.shape[1], 3), dtype=np.uint8)
@@ -187,11 +236,11 @@ for root_name in root_names:
             
         thresholds = [0.25, 0.5, 0.75]
         for thresh in thresholds:
-            ap_recop, tp_recop, fp_recop, fn_recop = map(float, metrics.average_precision(seg_np, recop_masks, threshold=thresh))
-            ap_cc, tp_cc, fp_cc, fn_cc = map(float, metrics.average_precision(seg_np, cc_label_mask, threshold=thresh))
-            ap_wshd, tp_wshd, fp_wshd, fn_wshd = map(float, metrics.average_precision(seg_np, watershed_mask, threshold=thresh))
+            ap_recop, tp_recop, fp_recop, fn_recop = map(float, utils.average_precision(seg, recop_masks, threshold=thresh))
+            ap_cc, tp_cc, fp_cc, fn_cc = map(float, utils.average_precision(seg, cc_label_mask, threshold=thresh))
+            ap_fps, tp_fps, fp_fps, fn_fps = map(float, utils.average_precision(seg, fps_mask, threshold=thresh))
             
-            improvement = ap_wshd - ap_cc
+            improvement = ap_fps - ap_cc
 
 
             metric_dict = {
@@ -205,14 +254,14 @@ for root_name in root_names:
                 "tp_cc": tp_cc,
                 "fp_cc": fp_cc,
                 "fn_cc": fn_cc,
-                "ap_wshd": ap_wshd,
-                "tp_wshd": tp_wshd,
-                "fp_wshd": fp_wshd,
-                "fn_wshd": fn_wshd,  
+                "ap_fps": ap_fps,
+                "tp_fps": tp_fps,
+                "fp_fps": fp_fps,
+                "fn_fps": fn_fps,  
             }
             all_metrics.append(metric_dict)
             
-            print(f"Image {root_name}: \n     AP: Cellpose Compute Mask Fxn: {ap_recop:.3f} \n    Watershed:  AP: {ap_wshd:.3f} FP: {fp_wshd:.0f} FN: {fn_wshd:.0f} \n    Watershed Improvement from Connected Components {improvement:.3f}")
+            print(f"Image {root_name}: \n     AP: Cellpose Compute Mask Fxn: {ap_recop:.3f} \n    FPS:  AP: {ap_fps:.3f} FP: {fp_fps:.0f} FN: {fn_fps:.0f} \n    Watershed Improvement from Connected Components {improvement:.3f}")
 
 metrics_df = pd.DataFrame(all_metrics) ## df 
 

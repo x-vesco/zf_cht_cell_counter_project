@@ -92,6 +92,19 @@ def run_SAM(
     validation: bool = True,
     cellprob_threshold: float = -0.5,
 ):
+    """
+    Run Cellpose-SAM inference on a test dataset.
+
+    Args:
+        test_dir: Directory with test images.
+        pred_path: Optional output directory for saving predicted masks.
+        pretrained_model: Name or path of the model checkpoint to load.
+        flow_threshold: Controls segmentation connectivity threshold.
+        scale_factor: Image downscaling factor before inference.
+        validation: If True, enables validation/evaluation mode.
+        cellprob_threshold: Cell probability cutoff for including potential cells.
+    """
+
     test_dir = Path(test_dir).expanduser().resolve()
     assert test_dir.exists(), f"Directory: {test_dir} does not exist"
 
@@ -104,9 +117,12 @@ def run_SAM(
     else:
         pred_path = None
 
+    dst_dir = test_dir if pred_path is None else pred_path
+    csv_path = dst_dir / "validation_cellcounts_cellpose_sam.csv"
+    
     # Load data
     if validation:
-        test_roots, test_data, _, test_mask_data = found_utils.label_data_extract_patch(
+        test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(
             test_dir,
             scale_factor=scale_factor,
             as_gray=False,
@@ -131,7 +147,8 @@ def run_SAM(
         flow_threshold=flow_threshold,
         cellprob_threshold=cellprob_threshold,
     )
-
+    
+    preds = []
     # Iterate properly
     if validation:
         iterable = zip(test_data, test_roots, test_pred_masks, test_mask_data)
@@ -181,7 +198,6 @@ def run_SAM(
             pred = pred_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32, copy=False)
 
         # Save <basename>_inst.npy
-        dst_dir = test_dir if pred_path is None else pred_path
         dst_inst = dst_dir / f"{base}_inst.npy"
         np.save(dst_inst, pred, allow_pickle=False)
 
@@ -193,7 +209,23 @@ def run_SAM(
                     shutil.copy2(src, pred_path / f"{base}{e}")
 
         print(f"[OK] {dst_inst}")
-
+        
+    if validation:  
+        val_df, _, _ =  utils.compare_instance_seg(y_pred = test_pred_masks, 
+                                                   img = test_data, 
+                                                   mask = test_labels, 
+                                                   image_path = test_roots, 
+                                                   cht_binary = test_mask_data, 
+                                                   thresholds = np.arange(0.2, 0.95, 0.05).tolist(), 
+                                                   epoch = 0, 
+                                                   train_test = "test",
+                                                   cellprob_thresholds = None,
+                                                   med_cell_area = 9, 
+                                                   ninety_five_perc_area = 14, 
+                                                   save_prob_maps = False,
+                                                   save_fps_dir = None)
+                                                   
+        val_df.to_csv(str(csv_path))
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(

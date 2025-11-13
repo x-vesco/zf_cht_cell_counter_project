@@ -6,7 +6,11 @@ library(patchwork)
 library(cowplot)
 
 ## first on ground truth data
-gtruth_inst <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_070225.csv")
+gtruth_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_tail_image_annotations_110725.csv") |>
+  mutate(method = "keyence")
+gtruth_chemscreen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_all_chemscreen_imgs_110725.csv") |>
+  mutate(method = "chem_screen")
+gtruth_inst <- rbind(gtruth_keyence, gtruth_chemscreen)
 
 metric_hash <- c(
   'ap'="Precision",
@@ -21,60 +25,104 @@ metric_hash <- c(
 ## splitting up into sep for each condition
 
 ## cc - connected components, recop - cellpose compute masks, wshd - connected components + watershed based on image intensities
-instance_types <- c("cc", "recop", "wshd")
+instance_types <- c("cc", "recop", "fps")
 
 three_dfs <- map(instance_types, function(x) {
   temp_df <- gtruth_inst |>
-    select(file, threshold, ends_with(x))
+    select(file, threshold, ends_with(x), method)
 
   colnames(temp_df) <- sub("_.*", "", colnames(temp_df))
 
   final_df <- temp_df |>
     mutate(inst_type = x,
-           arecall = tp/(tp+fn)) |>
-    mutate(af1 = (2*ap*arecall)/(ap+arecall))
+           recall = tp/(tp+fn)) |>
+    mutate(f1 = (2*ap*recall)/(ap+recall))
   return(final_df)
 })
 
 
 ## "long" file that is easier to analyze for just i.o.u = 0.5
 inst_met <- do.call(rbind, three_dfs)
-inst_long_met <- inst_met |>
-  pivot_longer(cols = c(ap, arecall, af1, tp, fp, fn), names_to = "metric", values_to = "value") |>
-  group_by(metric, inst_type, threshold) |>
-  mutate(avg_per_metric_thresh = round(base::mean(value, na.rm=TRUE),3)) |>
-  ungroup()
-
-labels_averages <- inst_long_met |>
-  distinct(metric, inst_type, threshold, avg_per_metric_thresh) |>
-  pivot_wider(
-    names_from = inst_type,
-    values_from  = avg_per_metric_thresh
-  ) |>
-  mutate(label = paste0("AVGs\nCC:",cc,"\nCP:",recop,"\nWSHD:",wshd))
 
 
-
-plot_inst_gt <- inst_long_met |>
-  left_join(labels_averages, by = c("threshold", "metric")) |>
+## just doing at I.O.U >= 0.5 as common cutoff
+inst_stats <- inst_met |>
   filter(threshold == 0.5) |>
-  ggplot(aes(x = value, fill = inst_type)) +
-  geom_histogram(alpha = 0.5, position = "identity", color = "black", size = 0.2) +
-  facet_wrap(~ metric, labeller = as_labeller(metric_hash), scales="free_x") +
-  labs(title = "Ground Truth (1 = Cell) Binary Segmentations to Instance Segmentations",
-       subtitle = "51 Images: Comparing 3 Methods at I.O.U Threshold >= 0.5",
-       x = "Value", y = "Frequency", fill = "Instance Method") +
-  scale_fill_manual(
-    values = c("cc" = "#1b9e77", "recop" = "#d95f02", "wshd" = "#7570b3"),
-    labels = c("cc" = "Connected\nComponents", "recop" = "Cellpose\nCompute Masks", "wshd" = "Watershed")
+  select(file, threshold, ap, recall, f1, inst_type, method) |>
+  pivot_longer(cols = c(ap, recall, f1),
+               names_to = "metric", values_to = "value") |>
+  group_by(method, inst_type, metric) |>
+  summarise(
+    n   = sum(!is.na(value)),
+    mean = mean(value, na.rm = TRUE),
+    sd   = sd(value, na.rm = TRUE),
+    se   = sd / sqrt(n),
+    t_crit = qt(0.975, pmax(n - 1, 1)),
+    ci  = t_crit * se,
+    ymin = mean - ci,
+    ymax = mean + ci,
+    .groups = "drop"
+  )
+
+
+inst_labs <- c(cc = "Connected\nComponents",
+               recop = "Cellpose\nCompute Masks",
+               fps = "Watershed + FPS")
+
+pd <- position_dodge(width = 0.8)
+library(ggplot2)
+library(dplyr)
+
+# pretty labels if you like
+method_labs <- c(keyence = "Keyence", chem_screen = "Chem Screen")
+
+inst_plot <- inst_stats %>%
+  mutate(
+    method = factor(method, levels = c("keyence", "chem_screen")),
+    metric_lab = dplyr::recode(metric, !!!metric_hash),
+    # mirror: chem_screen goes negative
+    mean_plot = if_else(method == "chem_screen", -mean, mean),
+    ymin_plot = if_else(method == "chem_screen", -ymin, ymin),
+    ymax_plot = if_else(method == "chem_screen", -ymax, ymax)
+  )
+
+pd <- position_dodge(width = 0.75)
+
+ggplot(inst_plot, aes(x = metric_lab, y = mean_plot, fill = inst_type)) +
+  geom_hline(yintercept = 0, linewidth = 0.4, color = "black") +
+  geom_col(position = pd, width = 0.65, color = "black", size = 0.2) +
+  geom_errorbar(aes(ymin = ymin_plot, ymax = ymax_plot),
+                position = pd, width = 0.2, linewidth = 0.4) +
+  facet_grid(
+    rows = vars(method),
+    switch = "y",
+    scales = "free_y",
+    labeller = labeller(method = as_labeller(method_labs))
   ) +
-  theme_minimal() +
-  geom_text(
-    aes(x = -Inf, y = Inf, label = label),
-    hjust = -0.1, vjust = 1.0,
-    inherit.aes = TRUE,
-    size = 4,
-    alpha = 0.5
+  # show positive tick labels on both rows
+  scale_y_continuous(
+    labels = function(x) abs(x),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  expand_limits(y = 0) +     # ensure each panel includes y = 0, but not the other side
+  scale_fill_manual(
+    values = c(cc = "#1b9e77", recop = "#d95f02", fps = "#7570b3"),
+    labels = c(cc = "Connected\nComponents",
+               recop = "Cellpose\nCompute Masks",
+               fps = "Watershed +\nFPS"),
+    name = "Instance Method"
+  ) +
+  labs(x = "Metric @ IOU > 0.5", y = "Mean (±95% CI)") +
+  theme_classic(base_size = 12) +
+  theme(
+    panel.grid = element_blank(),
+    strip.placement = "outside",
+    strip.background = element_blank(),
+    strip.text.y.left = element_text(angle = 0, face = "bold"),
+    panel.spacing.y = unit(0.8, "lines")
+  ) +
+  theme(
+    legend.position = "bottom"
   )
 
 ## function below that offered these results
@@ -390,8 +438,8 @@ create_loss_plot <- function(df, metric_hash = metric_hash, subtitle = "ADD SUBT
 # testing_wgt_comb_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_chem_stitched_10x_comb_stdgreyconv_original_tested_07_21_2025_ap_metrics.csv")
 # testing_wgt_comb_ap_plot <- create_metrics_plot(df = testing_wgt_comb_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Combined Directory + Weight Maps Model")
 #
-# testing_wgt_stch_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_stch_hspcs_patch_split_stdgreyconv_original_tested_07_24_2025_ap_metrics.csv")
-# testing_wgt_stch_fps_plot <- create_metrics_plot(df = testing_wgt_stch_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted 10x Stitched Model")
+testing_wgt_stch_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_stch_hspcs_patch_split_stdgreyconv_original_tested_07_24_2025_ap_metrics.csv")
+testing_wgt_stch_fps_plot <- create_metrics_plot(df = testing_wgt_stch_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted 10x Stitched Model")
 #
 # testing_wgt_cs_fps_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/testing/wgt_cs_hspcs_patch_split_stdgreyconv_original_tested_07_25_2025_ap_metrics.csv")
 # testing_wgt_cs_fps_plot <- create_metrics_plot(df = testing_wgt_cs_fps_metrics, metric_hash = metric_hash, subtitle = "P(Cell) = [0.2-0.8] On Sequential Weighted Chem Screen Model")
@@ -1012,15 +1060,14 @@ val_dfs_clean <- lapply(val_dfs, function(df) {
 # 1) Put YOUR values here
 ref_df <- tibble::tribble(
   ~inst_seg_type,            ~metric,  ~value,
-  "own_method_chem_screen",  "ap",     0.65,
-  "own_method_chem_screen",  "recall", 0.61,
-  "own_method_chem_screen",  "f1",     0.63,
-  "own_method_keyence",      "ap",     0.70,
-  "own_method_keyence",      "recall", 0.72,
-  "own_method_keyence",      "f1",     0.70
+  "chem_screen",  "ap",     0.65,
+  "chem_screen",  "recall", 0.61,
+  "chem_screen",  "f1",     0.63,
+  "keyence",      "ap",     0.70,
+  "keyence",      "recall", 0.72,
+  "keyence",      "f1",     0.70
 ) |>
   dplyr::mutate(
-    # must match your facet levels exactly
     metric = factor(metric, levels = c("ap","recall","f1"))
   )
 
@@ -1038,19 +1085,21 @@ create_metrics_plot_chat <- function(df,
 
   # Color/label maps (only the four you care about)
   color_map <- c(
-    "stardist"               = "#e41a1c",
-    "micro_sam"              = "#377eb8",
-    "own_method"             = "#4daf4a",
-    "own_method_chem_screen" = "#984ea3",
-    "own_method_keyence" = "#ff7f00",
+    "stardist"               = "#4daf4a",
+    "micro_sam"              = "#ff7f00",
+    "combined"             = "#984ea3",
+    "chem_screen" = "#377eb8",
+    "keyence" = "#e41a1c",
     "cellpose_sam" = "#ffff33"
   )
+
+
   label_map <- c(
     "stardist"               = "StarDist",
     "micro_sam"              = "Micro-SAM",
-    "own_method"             = "Own Method (U-Net)",
-    "own_method_chem_screen" = "Own (Chem-Screen Only)",
-    "own_method_keyence" = "Own (Keyence)",
+    "combined"             = "Own Method (Combined)",
+    "chem_screen" = "Own (Chem-Screen Only)",
+    "keyence" = "Own (Keyence)",
     "cellpose_sam" = "Cellpose SAM"
   )
 
@@ -1195,6 +1244,26 @@ all_chem_noisy_hspc_val <- read_csv("~/network/X/Labs/Blaser/share/shared_projec
 ## just loading in small patch height only keyence images
 keyence_small_patch <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/output/stdgreyconv_original_10_29_2025_patches_small_weight_hspc_ap_metrics.csv")
 keyence_small_patch_plot <- create_metrics_plot_chat(df = keyence_small_patch, metric_hash = metric_hash, subtitle = "Validation Across Foundation Methods", xaxis = "epoch", p_line = T)
+
+ks <- keyence_small_patch |>
+  filter(threshold == 0.5) |>
+  filter(train_test == "test") |>
+  select("file", "epoch", "ap", "tp", "fp", "fn", "inst_seg_type") |>
+  group_by(threshold, inst_seg_type) |>
+  summarise(
+    ap = sum(tp) / (sum(tp) + sum(fp)),
+    recall = sum(tp) / (sum(tp) + sum(fn)),
+    f1 =(2 * (ap * recall) / (ap + recall))
+  ) |>
+  pivot_longer(
+    cols = c(ap, recall, f1),
+    names_to = "metric",
+    values_to = "value"
+  ) |>
+  mutate(metric = factor(metric, levels = c("ap", "recall", "f1"))) |>
+  ggplot(aes(x = threshold, y = value, colour = inst_seg_type)) +
+  facet_wrap(~ metric, labeller = as_labeller(metric_hash)) +
+  geom_line()
 
 
 all_chem_noisy_hspc_val_plot <- all_chem_noisy_hspc_val |>

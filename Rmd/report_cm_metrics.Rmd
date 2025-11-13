@@ -11,6 +11,7 @@ editor_options:
 
 ```{r setup, include=FALSE}
 library(here)
+library(tidyverse)
 
 ```
 
@@ -44,7 +45,6 @@ For all augmentations:
 ```{r viz_f1_high}
 #purpose - make condensed R plot of dice and loss scores from validation and training data on chts
 
-library(tidyverse)
 
 df_just_rotation <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/just_rotation_03_06_25_metrics.csv") |>
   mutate(aug_type = "just_rotation")

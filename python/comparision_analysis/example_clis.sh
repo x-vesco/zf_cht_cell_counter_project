@@ -26,3 +26,34 @@ python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_p
 ## then stardist
 conda activate sdst_env
 python train_stardist.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist" --model_dir "/workspace/ai_imaging_models/models/stardist/croprot" --scale_factor 1 --max_epochs 500
+
+
+## finally cellpose-sam model
+conda activate tail_label
+python run_SAM.py --test_dir  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated/validation" \
+--pretrained_model "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations_cpsam_090125_lr5e-05_ft0.4_ct-1_ep20" \
+--flow_threshold 0.4 \
+--validation True
+--cellprob_threshold -1 \
+--scale_factor 1
+
+
+## redoing for chemical screening images
+conda activate micro-sam_env
+python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated"  --model_dir "/workspace/ai_imaging_models/models/micro_sam/croprot" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "cs_croprot_micro_sam_new_split" --model_type "vit_b_lm" --scale_factor 1 --max_epochs 500
+
+
+## then stardist
+conda activate sdst_env
+python train_stardist.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist" --model_dir "/workspace/ai_imaging_models/models/stardist/croprot" --scale_factor 1 --max_epochs 500
+
+
+## finally cellpose-sam model
+conda activate tail_label
+python run_SAM.py --test_dir  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated/validation" \
+--pretrained_model "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations_cpsam_090125_lr5e-05_ft0.4_ct-1_ep20" \
+--flow_threshold 0.4 \
+--validation True
+--cellprob_threshold -1 \
+--scale_factor 1
+

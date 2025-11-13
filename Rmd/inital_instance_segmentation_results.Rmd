@@ -78,7 +78,7 @@ connected components (CC), and watershed method (WSHD)
     [Precision : $(\frac{TP}{TP + FP})$]
 
     ```{r, echo=FALSE, message=FALSE}
-    plot_inst_gt
+plot_inst_gt
     ```
 
 Here, with some confidence, we can see that the "limiting factor" for
@@ -526,9 +526,9 @@ import numpy as np
 import os 
 import random
 
-stitch_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
+cs_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/patches/validation")
 
-cs_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_cs_hspcs_patch")
+stitch_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/patches/validation")
 
 random.seed(4609)
 
@@ -542,7 +542,7 @@ for f in os.listdir(stitch_dir):
         if len(np.unique(seg_np)) > 10 and random.random() > 0.995:
             fig, axs = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
             axs[0].imshow(seg_np, cmap='nipy_spectral')
-            axs[0].set_title('cell seg - 10x stitched')
+            axs[0].set_title('Keyence')
             axs[0].axis('off')
             im = axs[1].imshow(weight_np, cmap='plasma')
             axs[1].set_title('mask weight')
@@ -560,7 +560,7 @@ for f in os.listdir(cs_dir):
         if len(np.unique(seg_np)) > 10 and random.random() > 0.99:
             fig, axs = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
             axs[0].imshow(seg_np, cmap='nipy_spectral')
-            axs[0].set_title('cell seg - chem screen')
+            axs[0].set_title('Chem Screen')
             axs[0].axis('off')
             im = axs[1].imshow(weight_np, cmap='plasma')
             axs[1].set_title('mask weight')

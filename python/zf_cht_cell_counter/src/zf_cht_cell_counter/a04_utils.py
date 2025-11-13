@@ -1119,7 +1119,7 @@ def compare_instance_seg(y_pred,
                          thresholds, 
                          epoch, 
                          train_test,
-                         cellprob_thresholds = None,
+                         cellprob_thresholds: list  = [0.5],
                          med_cell_area = 9, 
                          ninety_five_perc_area = 14, 
                          save_prob_maps = False,
@@ -1147,9 +1147,7 @@ def compare_instance_seg(y_pred,
     '''
     
     all_metrics = [] ## where all dictionaries will be appended to
-    if not cellprob_thresholds:
-        cellprob_thresholds = [0.5]
-        
+
     if mask is not None:
         if train_test == "train":
             cell_areas = []
@@ -1324,6 +1322,7 @@ def compare_instance_seg(y_pred,
         else:  
             ## make sure only predicted cells are in cht  
             for cell_prob in cellprob_thresholds:
+                print(f"Analyzing {cell_prob} Cell Probability")
                 yb = (y_probs >= cell_prob).astype(np.uint8)
                 if cht_bin is not None:
                     yb = yb * cht_binary_np.astype(np.uint8)
@@ -1414,7 +1413,6 @@ def compare_instance_seg(y_pred,
                 all_metrics.append(metric_dict)
   
             else:    
-                ## "cellpose": recop_masks, # ADD WHEN FLOWS ARE ADDED TO TRAINING LOOP
                 inst_masks =  {
                 "connected_comp": cc_label_mask,
                 "watershed_min_4": watershed_min,
@@ -1424,22 +1422,22 @@ def compare_instance_seg(y_pred,
                 for name, array in inst_masks.items(): 
                     for thresh in thresholds:
                         ap, tp, fp, fn = map(float, average_precision(mask_np, array, threshold=thresh))
-                        metric_dict = {
+                        all_metrics.append({
                             "file": img_name,
-                            "threshold": thresh,
-                            "cellprob_threshold": cell_prob,
-                            "epoch": epoch,
+                            "threshold": float(thresh),
+                            "cellprob_threshold": float(cell_prob),
+                            "epoch": int(epoch),
                             "inst_seg_type": name,
                             "train_test": train_test,
                             "ap": ap,
                             "tp": tp,
                             "fp": fp,
-                            "fn": fn
-                            }
-                        all_metrics.append(metric_dict)
+                            "fn": fn,
+                        })
+
                         
-        metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
-    
+    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
+  
     if mask is not None and cht_binary is not None:
         if len(cellprob_thresholds) > 1:
             mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()

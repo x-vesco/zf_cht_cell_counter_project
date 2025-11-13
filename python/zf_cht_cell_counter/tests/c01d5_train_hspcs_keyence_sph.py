@@ -39,21 +39,20 @@ stitched_10x_dir = os.path.join(base_dir, 'keyence_comb_temp')
 chem_screen_dir = os.path.join(base_dir, 'chem_screen_comb_temp')
 
 
-cfd_by_dir = {}
 names = ["train", "test", "validation"]
-ph = int(64) ## this is a 64x64 patch height
-cfd = None
-for n in names:
-    print(f"Processing: {n}")
-    print(f"Input patch_height={ph}, cht_final_dim={cfd}")
-    ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(stitched_10x_dir, "full_img_split", n),
-                                                   cht_train_dir = os.path.join(stitched_10x_dir, "crop_and_rotated_small", n),
-                                                   patch_dir =  os.path.join(stitched_10x_dir, "patches_small", n),
-                                                   patch_height = ph,
-                                                   cht_final_dim = cfd,
-                                                   print_img = True,
-                                                   rotation_marigin = None,
-                                                   create_weight_maps = True)
+ph = int(96) ## at least this large
+cfd = int(640)
+# for n in names:
+#     print(f"Processing: {n}")
+#     print(f"Input patch_height={ph}, cht_final_dim={cfd}")
+#     ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(stitched_10x_dir, "full_img_split", n),
+#                                                    cht_train_dir = os.path.join(stitched_10x_dir, "crop_and_rotated_small", n),
+#                                                    patch_dir =  os.path.join(stitched_10x_dir, "patches_small", n),
+#                                                    patch_height = ph,
+#                                                    cht_final_dim = cfd,
+#                                                    print_img = True,
+#                                                    rotation_marigin = None,
+#                                                    create_weight_maps = True)
 
 new_model_path = unf.train_unet(root_dir = os.path.join(stitched_10x_dir, "patches_small"),
                    model_path = model_dir,
@@ -61,49 +60,49 @@ new_model_path = unf.train_unet(root_dir = os.path.join(stitched_10x_dir, "patch
                    aug_type=aug_type,
                    rgb_to_grey=rgb_to_grey,
                    train_aug_multiply = 5,
-                   batch_size = 32,
-                   learning_rate = 5e-5,
+                   batch_size = 16,
+                   learning_rate = 3e-4,
                    epochs = 100,
                    fract_cell_threshold=0.7,
                    needs_interpol = False,
                    mask_type = "hspc",
-                   weighted_BCEWithLogitsLoss = True,
+                   weighted_BCEWithLogitsLoss = False,
                    starting_model = None,
-                   number_non_improve = 20)
+                   number_non_improve = 10)
 
 print(f"Model saved at {new_model_path}")
 
-if not os.path.exists(new_model_path):
-  new_model_path = os.path.expanduser(new_model_path)
-
-assert os.path.exists(new_model_path), f"saved model path does not exist: {new_model_path}"
-
-nm_basename = os.path.basename(new_model_path)  
-json_name = re.sub(r'^best_(.*)_ckpt\.pth$', r'\1.json', nm_basename)
-json_full_path = os.path.join(os.path.dirname(new_model_path), json_name)
-assert os.path.exists(json_full_path), f"saved model .json does not exist: {json_full_path}"
-
-with open(json_full_path, 'r') as jsonf:
-      nm_dict = json.load(jsonf)
-
-cp_thresh = [float(nm_dict["best_threshold"])]
-
-unf.run_unet(model_path = new_model_path,
-              root_dir = os.path.join(base_path, "patches_small", "validation"),
-              output_path = output_path,
-              aug_type = aug_type,
-              rgb_to_grey=rgb_to_grey,
-              batch_size = 32,
-              fract_cell_threshold = 0.7,
-              mask_type="hspc",
-              implementation="Unet",
-              save_prob_maps=True)  
-
-cht_proc.assemble_probs_per_dir(image_dir =  os.path.join(base_path, "crop_and_rotated_small", "validation"), 
-                                patch_dir =  os.path.join(base_path, "patches_small", "validation"), 
-                                cht_final_dim = cfd,
-                                validation = True,
-                                cellprob_thresholds = cp_thresh,
-                                thesholds = np.arange(0.20, 0.95, 0.05).tolist(),
-                                target_sub_dir = "small_patch_rerun"
-                                )
+# if not os.path.exists(new_model_path):
+#   new_model_path = os.path.expanduser(new_model_path)
+# 
+# assert os.path.exists(new_model_path), f"saved model path does not exist: {new_model_path}"
+# 
+# nm_basename = os.path.basename(new_model_path)  
+# json_name = re.sub(r'^best_(.*)_ckpt\.pth$', r'\1.json', nm_basename)
+# json_full_path = os.path.join(os.path.dirname(new_model_path), json_name)
+# assert os.path.exists(json_full_path), f"saved model .json does not exist: {json_full_path}"
+# 
+# with open(json_full_path, 'r') as jsonf:
+#       nm_dict = json.load(jsonf)
+# 
+# cp_thresh = [float(nm_dict["best_threshold"])]
+# 
+# unf.run_unet(model_path = new_model_path,
+#               root_dir = os.path.join(base_path, "patches_small", "validation"),
+#               output_path = output_path,
+#               aug_type = aug_type,
+#               rgb_to_grey=rgb_to_grey,
+#               batch_size = 32,
+#               fract_cell_threshold = 0.7,
+#               mask_type="hspc",
+#               implementation="Unet",
+#               save_prob_maps=True)  
+# 
+# cht_proc.assemble_probs_per_dir(image_dir =  os.path.join(base_path, "crop_and_rotated_small", "validation"), 
+#                                 patch_dir =  os.path.join(base_path, "patches_small", "validation"), 
+#                                 cht_final_dim = cfd,
+#                                 validation = True,
+#                                 cellprob_thresholds = np.arange(0.20, 0.95, 0.05).tolist(),
+#                                 thesholds = np.arange(0.20, 0.95, 0.05).tolist(),
+#                                 target_sub_dir = "small_patch_rerun"
+#                                 )

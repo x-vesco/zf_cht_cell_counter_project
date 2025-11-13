@@ -1,6 +1,7 @@
 ##purpose: to visualize the results of rerunning the high res models utilizing confusion matrix metrics to find
 ##         suitable models for further training and visualization
 library(tidyverse)
+library(cowplot)
 
 ## vector of parameters
 param_names = c("starting_model", "learning_rate", "flow_threshold", "cellprob_threshold", "epoch")
@@ -82,10 +83,10 @@ map_f1_0.5 <- recall |>
   select(starting_model, learning_rate, flow_threshold, cellprob_threshold, epoch, threshold, metric, value, epoch, f1_score_0.5)
 
 
-combined_df <- bind_rows(ap, recall, map_f1_0.5)
-
-ggplot(hr_cm_epoch_df, aes(x = epoch, y = f1_))
-
+# combined_df <- bind_rows(ap, recall, map_f1_0.5)
+#
+# ggplot(hr_cm_epoch_df, aes(x = epoch, y = f1_))
+#
 
 ## adding test and train label so can visualize into graphs
 hr_cm_test_labeled <- add_train_test_label(hr_cm_test, type = "test")
@@ -97,75 +98,74 @@ hr_cm_train_label_simp <- hr_cm_train |> mutate(type = "train")
 
 hr_cm_epoch_no_label <- rbind(hr_cm_train_label_simp, hr_cm_test_label_simp)
 
-## join into one df to visualize epoch over f1s
-hr_cm_epoch_df <- left_join(hr_cm_train_labeled, hr_cm_test_labeled, by = param_names)
-
-unique_combinations <- combined_df %>%
-  distinct(starting_model, learning_rate)
-
-combined_graph_0.5_plots <- map2(
-  unique_combinations$starting_model,
-  unique_combinations$learning_rate,
-  function(starting_model, learning_rate) {
-    # Filter the DataFrame for the specific combination
-    filtered_df <- combined_df %>%
-      filter(
-        starting_model == !!starting_model,  # argument passed by map2
-        learning_rate == !!learning_rate     # argument passed by map2
-      ) |>
-      mutate(ft_cb = paste0("FT: ", flow_threshold, " CP:", cellprob_threshold, " E:", epoch),
-      threshold = as.numeric(threshold),
-      value = as.numeric(value))
-
-    chosen_epochs <- filtered_df %>%
-        group_by(flow_threshold, cellprob_threshold) %>%
-        slice_max(order_by = f1_score_0.5, n = 1) %>%
-        select(flow_threshold, cellprob_threshold, starting_model, learning_rate, epoch) %>%
-        ungroup()
-
-      # Filter the data to keep only the rows corresponding to the chosen epochs
-    best_model_df <- filtered_df %>%
-        semi_join(chosen_epochs, by = c("flow_threshold", "cellprob_threshold", "starting_model", "learning_rate", "epoch"))
-
-    print(best_model_df$ft_cb)
-
-    # Generate the plot
-    plot <- ggplot(best_model_df, aes(x = threshold, y = value, color = metric, linetype = metric)) +
-      geom_line(size = 1) +
-      facet_wrap(~ft_cb) +
-      labs(
-        title = paste("AP, Recall, and F1 for:", starting_model, "LR:", learning_rate),
-        x = "Threshold",
-        y = "Metric Value",
-        color = "Metric",
-        linetype = "Metric"
-      )
-    return(plot)
-  }
-)
-
-f1_over_epochs <- map2(
-  unique_combinations$starting_model,
-  unique_combinations$learning_rate,
-  function(starting_model, learning_rate) {
-    # Filter the DataFrame for the specific combination
-    filtered_df <- hr_cm_epoch_df %>%
-      filter(
-        starting_model == !!starting_model,  # argument passed by map2
-        learning_rate == !!learning_rate     # argument passed by map2
-      )
-
-    # Create the plot
-    x <- create_epoch_graph(filtered_df, threshold = 0.5)
-    return(x)
-  }
-)
-
-library(cowplot)
+# ## join into one df to visualize epoch over f1s
+# hr_cm_epoch_df <- left_join(hr_cm_train_labeled, hr_cm_test_labeled, by = param_names)
+#
+# unique_combinations <- combined_df %>%
+#   distinct(starting_model, learning_rate)
+#
+# combined_graph_0.5_plots <- map2(
+#   unique_combinations$starting_model,
+#   unique_combinations$learning_rate,
+#   function(starting_model, learning_rate) {
+#     # Filter the DataFrame for the specific combination
+#     filtered_df <- combined_df %>%
+#       filter(
+#         starting_model == !!starting_model,  # argument passed by map2
+#         learning_rate == !!learning_rate     # argument passed by map2
+#       ) |>
+#       mutate(ft_cb = paste0("FT: ", flow_threshold, " CP:", cellprob_threshold, " E:", epoch),
+#       threshold = as.numeric(threshold),
+#       value = as.numeric(value))
+#
+#     chosen_epochs <- filtered_df %>%
+#         group_by(flow_threshold, cellprob_threshold) %>%
+#         slice_max(order_by = f1_score_0.5, n = 1) %>%
+#         select(flow_threshold, cellprob_threshold, starting_model, learning_rate, epoch) %>%
+#         ungroup()
+#
+#       # Filter the data to keep only the rows corresponding to the chosen epochs
+#     best_model_df <- filtered_df %>%
+#         semi_join(chosen_epochs, by = c("flow_threshold", "cellprob_threshold", "starting_model", "learning_rate", "epoch"))
+#
+#     print(best_model_df$ft_cb)
+#
+#     # Generate the plot
+#     plot <- ggplot(best_model_df, aes(x = threshold, y = value, color = metric, linetype = metric)) +
+#       geom_line(size = 1) +
+#       facet_wrap(~ft_cb) +
+#       labs(
+#         title = paste("AP, Recall, and F1 for:", starting_model, "LR:", learning_rate),
+#         x = "Threshold",
+#         y = "Metric Value",
+#         color = "Metric",
+#         linetype = "Metric"
+#       )
+#     return(plot)
+#   }
+# )
+#
+# f1_over_epochs <- map2(
+#   unique_combinations$starting_model,
+#   unique_combinations$learning_rate,
+#   function(starting_model, learning_rate) {
+#     # Filter the DataFrame for the specific combination
+#     filtered_df <- hr_cm_epoch_df %>%
+#       filter(
+#         starting_model == !!starting_model,  # argument passed by map2
+#         learning_rate == !!learning_rate     # argument passed by map2
+#       )
+#
+#     # Create the plot
+#     x <- create_epoch_graph(filtered_df, threshold = 0.5)
+#     return(x)
+#   }
+# )
+#
 
 ## creating plot of pelotonia -- showcasing that model was not improving after training/test data
 
-ggplot(hr_cm_epoch_no_label, aes(x = epoch, y = f1_score_0.5)) +
+cm_epoch_no_crop_plot <- ggplot(hr_cm_epoch_no_label, aes(x = epoch, y = f1_score_0.5)) +
   geom_line(aes(
     color = paste(cellprob_threshold, flow_threshold, sep = " : "),
   ), size = 1.1,
@@ -175,20 +175,20 @@ ggplot(hr_cm_epoch_no_label, aes(x = epoch, y = f1_score_0.5)) +
     shape = factor(learning_rate)  # Use different shapes for learning_rate
   ), size = 2) +  # Adjust point size
   facet_grid(type ~ starting_model, labeller = label_value) +
-  theme_minimal_grid() +
   theme(
     strip.placement = "outside",
     strip.text.y = element_text(angle = 0, vjust = 0.5, face = "bold"),
     strip.text.x = element_text(angle = 0, vjust = 0.5, face = "bold"),
     legend.direction = "vertical",
-    legend.position = "bottom"
+    legend.position = "right"
   ) +
   labs(
     x = "Epoch",
     y = "F1 Score at IOU ≥ 0.5",
-    color = "Cell Probability : Flow Threshold",
-    linetype = "Learning Rate",
-    shape = "Learning Rate"
-  )
+    color = "CP : FT",
+    linetype = "LR",
+    shape = "LR"
+  ) +
+  theme_cowplot()
 
 
