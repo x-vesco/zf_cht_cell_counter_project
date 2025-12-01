@@ -818,8 +818,36 @@ plt_4 <- (pch_gen | oob_plot) +
 
 ```
 
-## Plot 5
+```{r}
+plot_mip <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_images_keyence/stitched/inter_human_agreement_results/interagreement_Unknown_11242025_stitched.csv") |>
+  pivot_longer(cols = c(precision, f1, recall),
+               names_to = "metric", 
+               values_to = "met_value") |>
+  ggplot(aes(x = metric, y = met_value)) +
+  geom_violin(aes(fill = metric), alpha = 0.2, color = NA) +
+  geom_jitter(aes(color = metric), width = 0.2, size = 1.4, alpha = 0.8) +
+  geom_hline(
+    data = distinct(key_f1),
+    aes(yintercept = yref, linetype = "Keyence"),
+    colour = color_map["keyence"],
+    linewidth = 0.6,
+    inherit.aes = FALSE
+  ) +
+  theme_cowplot() +
+  scale_linetype_manual(
+    values = c("Keyence" = "dashed"),
+    breaks = "Keyence",
+    name = "Inhuman\nAgreement"
+  ) +
+  xlab("Method") + ylab("Per File Value") +
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 8)) +
+  main("50 Files -- Interhuman Agreeement After MIP")
 
+
+```
+
+## Plot 5
 ### 5b- comparision of training w/ or w/o weight maps
 
 ```{r}
@@ -844,7 +872,7 @@ weight_map_plot <- ggplot(both_weight_map, aes(x = epochs_list, y = test_dc, lin
     legend.box.margin = margin(4, 6, 4, 6)
   ) +
   guides(linetype = guide_legend(override.aes = list(linewidth = 0.5))) +
-  scale_linetype_discrete(name = "Weight Map")
+  scale_linetype_discrete(name = "Weight Map") +
 
 
 ```

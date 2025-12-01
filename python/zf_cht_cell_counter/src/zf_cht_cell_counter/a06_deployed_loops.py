@@ -13,6 +13,8 @@ import pandas as pd
 from tqdm import tqdm
 from PIL import Image
 import torchvision.transforms.functional as TF  # for rgb_to_grayscale
+import torch.nn.functional as F
+from typing import Optional
 
   ## my modules:
 from .a02_dataset_transformations import TailDataset, InferenceDataset
@@ -45,7 +47,11 @@ def train_unet(root_dir,
                weighted_BCEWithLogitsLoss = False, 
                starting_model = None,
                number_non_improve = 10, 
-               implementation = "Unet"):
+               implementation = "Unet",
+               nd2_chan: Optional[int] = None,
+               nd2_chan_color: Optional[str] = None,
+               post_proc_rescale: Optional[int] = None, 
+):
 
     """
     Function to load in datasets created by Torchvision transformations,
@@ -130,8 +136,10 @@ def train_unet(root_dir,
         dataset_type="train",
         mask_type = mask_type,
         train_transform=True,  # Use training transformations
-        train_aug_multiply=train_aug_multiply   # Multiply dataset size with augmentations
-    )
+        train_aug_multiply=train_aug_multiply,   # Multiply dataset size with augmentations
+        nd2_chan = nd2_chan,
+        nd2_chan_color = nd2_chan_color,
+        )
 
     # init dataset for testing
     test_dataset = TailDataset(
@@ -139,7 +147,9 @@ def train_unet(root_dir,
         aug_type=aug_type,
         dataset_type="test",
         mask_type = mask_type,
-        train_transform=False  # No augmentations for test set
+        train_transform=False, # No augmentations for test set
+        nd2_chan = nd2_chan,
+        nd2_chan_color = nd2_chan_color,
     )
 
     # Create DataLoaders for data loading -- using 8 workers 
@@ -236,11 +246,42 @@ def train_unet(root_dir,
             if mask_type == "hspc":
                 mask_int = mask
                 mask = mask.to(torch.float32)
-                mask = (mask > 0).float().to(device)            
+                mask = (mask > 0).float().to(device)
+                y_pred = model(img)
+
             elif mask_type == "tail":
                 mask = mask.float().to(device)
+              
+                B, C, H_before, W_before = img.shape ## getting old dimensions
+                assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
+          
+                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                    assert isinstance(post_proc_rescale, int)
+                    og_size = (post_proc_rescale, post_proc_rescale)
+            
+                    img_in = F.interpolate(
+                        img,
+                        size=og_size,    # (H_model, W_model)
+                        mode="bilinear",
+                        align_corners=False,
+                    )
+                else:
+                    img_in = img
+            
+                y_pred_small = model(img_in)  ## run model on "small"
+                
+                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                    ## bilinear bc logits probs
+                    y_pred = F.interpolate(
+                        y_pred_small,
+                        size=(H_before, W_before),
+                        mode="bilinear",
+                        align_corners=False,
+                    )
+                else:
+                    y_pred = y_pred_small
+
   
-            y_pred = model(img)
             optimizer.zero_grad()
             
             dc = dice_coefficient(y_pred, mask)
@@ -367,14 +408,43 @@ def train_unet(root_dir,
                 if mask_type == "hspc":
                     mask_int = mask
                     mask = mask.to(torch.float32)
-                    mask = (mask > 0).float().to(device)            
+                    mask = (mask > 0).float().to(device) 
+                    y_pred = model(img)
+                    
                 elif mask_type == "tail":
                     mask = mask.float().to(device)
+    
+                    B, C, H_before, W_before = img.shape ## getting old dimensions
+                    assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
+              
+                    if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                        assert isinstance(post_proc_rescale, int)
+                        og_size = (post_proc_rescale, post_proc_rescale)
+                
+                        img_in = F.interpolate(
+                            img,
+                            size=og_size,    # (H_model, W_model)
+                            mode="bilinear",
+                            align_corners=False,
+                        )
+                    else:
+                        img_in = img
+                
+                    y_pred_small = model(img_in)  ## run model on "small"
+                    
+                    if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                        ## bilinear bc logits probs
+                        y_pred = F.interpolate(
+                            y_pred_small,
+                            size=(H_before, W_before),
+                            mode="bilinear",
+                            align_corners=False,
+                        )
+                    else:
+                        y_pred = y_pred_small
                 else:
                     print(f"Mask type: {mask_type} must be hspc or tail")
                     
-                y_pred = model(img)
-                
                 if mask_type == "hspc":
                     if torch.any(cht_binary > 0):
                         cht_binary = cht_binary.float().to(device)
@@ -394,6 +464,7 @@ def train_unet(root_dir,
                     print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
             
                 dc = dice_coefficient(y_pred, mask)
+                
                 if mask_type == "tail":
                     print(f"\n[Batch {idx}] Average Dice by threshold:")
                     dice_by_thresh = utils.dice_by_threshold(y_pred, mask, poss_thresh)
@@ -605,6 +676,14 @@ def train_unet(root_dir,
         metric_ap_df.to_csv(ap_metrics_output_path, index=False)
         print(f"Sucessful Metric AP csv {os.path.exists(ap_metrics_output_path)}")
     
+    if nd2_chan is not None:
+        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".nd2") 
+        test_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".nd2")
+    else:
+        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png")
+        test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png")
+
+    
     save_dict = {
         # run info
         "date":  date_mm_dd_yyyy, 
@@ -617,8 +696,8 @@ def train_unet(root_dir,
         "train_size": len(train_dataset) / train_aug_multiply,
         "test_size": len(test_dataset),
         "mask_suffix": mask_suffix,
-        "train_imgs": sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not f.lower().endswith("_mask.png")}),
-        "test_imgs": sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not f.lower().endswith("_mask.png")}),
+        "train_imgs": train_imgs, 
+        "test_imgs": test_imgs,
         
         # model info
         "starting_model": str(starting_model) if starting_model else None,
@@ -688,7 +767,11 @@ def test_unet(model_path,
               implementation = "Unet", 
               save_prob_maps = False, 
               cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
-              validation = False):
+              validation = False,
+              nd2_chan: Optional[int] = None,
+              nd2_chan_color: Optional[str] = None,
+              post_proc_rescale: Optional[int] = None
+              ):
     """
     Function to load in datasets created by Torchvision transformations,
     And test already trained UNET model and print out metrics
@@ -782,8 +865,10 @@ def test_unet(model_path,
         aug_type=aug_type,
         dataset_type=dataset_type,  
         mask_type = mask_type, # specifically for test data
-        train_transform=False  # no augmentations for test
-    )
+        train_transform=False,  # no augmentations for test
+        nd2_chan = nd2_chan,
+        nd2_chan_color = nd2_chan_color,
+        )
 
     test_loader = DataLoader(
         test_dataset,
@@ -869,14 +954,43 @@ def test_unet(model_path,
             if mask_type == "hspc":
                 mask_int = mask
                 mask = mask.to(torch.float32)
-                mask = (mask > 0).float().to(device)            
+                mask = (mask > 0).float().to(device) 
+                y_pred = model(img)
+                
             elif mask_type == "tail":
                 mask = mask.float().to(device)
+
+                B, C, H_before, W_before = img.shape ## getting old dimensions
+                assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
+          
+                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                    assert isinstance(post_proc_rescale, int)
+                    og_size = (post_proc_rescale, post_proc_rescale)
+            
+                    img_in = F.interpolate(
+                        img,
+                        size=og_size,    # (H_model, W_model)
+                        mode="bilinear",
+                        align_corners=False,
+                    )
+                else:
+                    img_in = img
+            
+                y_pred_small = model(img_in)  ## run model on "small"
+                
+                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                    ## bilinear bc logits probs
+                    y_pred = F.interpolate(
+                        y_pred_small,
+                        size=(H_before, W_before),
+                        mode="bilinear",
+                        align_corners=False,
+                    )
+                else:
+                    y_pred = y_pred_small
             else:
                 print(f"Mask type: {mask_type} must be hspc or tail")
-                
-            y_pred = model(img)
-            
+        
             if mask_type == "hspc":
                 if torch.any(cht_binary > 0):
                     cht_binary = cht_binary.float().to(device)
@@ -1035,7 +1149,10 @@ def run_unet(model_path,
              mask_type = "hspc",
              implementation = "Unet", 
              save_prob_maps = True,
-             cellprob_threshold = 0.5):
+             cellprob_threshold = 0.5,
+             post_proc_rescale: Optional[int] = None, 
+             nd2_chan: Optional[int] = None,
+             nd2_chan_color: Optional[str] = None):
     """
     Function to load in datasets created by Torchvision transformations,
     And test already trained UNET model and print out metrics
@@ -1070,35 +1187,7 @@ def run_unet(model_path,
             output_path = os.path.expanduser(output_path)
         if not os.path.exists(output_path):
             output_path = os.makedirs(output_path)
-    
-    # ## getting the model name
-    # model_name = os.path.basename(model_path)    
-    # model_name_list = model_name.split('_')
-    # 
-    # if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
-    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-    #         implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, weighted_tf, ext = model_name_list
-    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-    #             weighted_BCEWithLogitsLoss = True
-    #         else: 
-    #             weighted_BCEWithLogitsLoss = False
-    #     else:    
-    #         implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
-    # else:      
-    #     implementation = "Unet"
-    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-    #         rgb_to_grey, aug_type, month_train, day_train, year_train,  *rest, weighted_tf, ext= model_name_list
-    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-    #             weighted_BCEWithLogitsLoss = True
-    #         else: 
-    #             weighted_BCEWithLogitsLoss = False
-    #     else:    
-    #         print(model_name_list)
-    #         rgb_to_grey, aug_type, month_train, day_train, year_train, *rest, ext = model_name_list
-# 
-#     training_dir_clean = '_'.join(rest)
-#     training_dir_clean = training_dir_clean.rsplit('.', 1)[0]
-    
+
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
@@ -1107,12 +1196,13 @@ def run_unet(model_path,
     metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_cellcounts_{date_mm_dd_yyyy}_ap_metrics.csv")
     metric_output_csv = os.path.join(root_dir,metric_save_name)
     
-      ## create the test dataset / loader
-    # if mask_type == "hspc":
-    #     inf_dataset = PatchInferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff_small = None, cutoff_large = None)
-    # elif mask_type == "tail":
-    inf_dataset = InferenceDataset(image_dir=root_dir, aug_type = aug_type, cutoff_small = None, cutoff_large = None)
-        
+    inf_dataset = InferenceDataset(image_dir=root_dir, 
+                                  aug_type = aug_type, 
+                                  cutoff_small = None, 
+                                  cutoff_large = None,
+                                  nd2_chan = nd2_chan,
+                                  nd2_chan_color = nd2_chan_color)
+                                  
     inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=True)
 
     # device should be cuda 
@@ -1128,7 +1218,7 @@ def run_unet(model_path,
     else:    
         model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
 
-    ## loading in state dict -- this rn will be epoch 20
+    ## loading in state dict
     model.load_state_dict(torch.load(model_path))
     
     if mask_type == "hspc":
@@ -1154,8 +1244,38 @@ def run_unet(model_path,
         metrics_df.to_csv(metric_output_csv, index=False)
     elif mask_type == "tail":
         for idx, (img, paths, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
-            img = img.float().to(device)
-            y_pred = model(img)
+          
+            img = img.float().to(device) ## (B, C, H_orig, W_orig)
+            
+            B, C, H_before, W_before = img.shape ## getting old dimensions
+            assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
+            
+            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                assert isinstance(post_proc_rescale, int)
+                og_size = (post_proc_rescale, post_proc_rescale)
+        
+                img_in = F.interpolate(
+                    img,
+                    size=og_size,    # (H_model, W_model)
+                    mode="bilinear",
+                    align_corners=False,
+                )
+            else:
+                img_in = img
+        
+            y_pred_small = model(img_in)  ## run model on "small"
+            
+            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                ## bilinear bc logits probs
+                y_pred = F.interpolate(
+                    y_pred_small,
+                    size=(H_before, W_before),
+                    mode="bilinear",
+                    align_corners=False,
+                )
+            else:
+                y_pred = y_pred_small
+
             utils.gen_original_dimension_mask_batchwise(y_pred = y_pred, 
                                                         paths = paths, 
                                                         padding = padding, 

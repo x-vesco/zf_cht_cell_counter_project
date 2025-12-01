@@ -74,10 +74,12 @@ class UNet(nn.Module):
 
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
-            x = self.conv_rgb_fluid(x)
+            if x.size(1) != int(1):
+                x = self.conv_rgb_fluid(x)
         # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
         elif self.rgb_to_grey == 'stdgreyconv':
-           x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
+            if x.size(1) != int(1):
+              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
           
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
@@ -124,10 +126,12 @@ class small_UNet(nn.Module):
 
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
-            x = self.conv_rgb_fluid(x)
+            if x.size(1) != int(1):
+                x = self.conv_rgb_fluid(x)
         # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
         elif self.rgb_to_grey == 'stdgreyconv':
-           x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
+            if x.size(1) != int(1):
+              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
           
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
@@ -221,10 +225,12 @@ class Attention_Unet(nn.Module):
 
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
-            x = self.conv_rgb_fluid(x)
+            if x.size(1) != int(1):
+                x = self.conv_rgb_fluid(x)
         # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
         elif self.rgb_to_grey == 'stdgreyconv':
-           x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
+            if x.size(1) != int(1):
+              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
           
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
@@ -322,7 +328,7 @@ class single_conv(nn.Module):
         return x
       
 class R2U_Net(nn.Module):
-    def __init__(self, in_channels=3, out_channels=1, t=2, rgb_to_grey=str):
+    def __init__(self, in_channels=3, out_channels=1, t=2, rgb_to_grey: str = "rgb"):
         super().__init__()
         
         self.Maxpool = nn.MaxPool2d(kernel_size=2,stride=2)
@@ -368,10 +374,12 @@ class R2U_Net(nn.Module):
         
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
-            x = self.conv_rgb_fluid(x)
+            if x.size(1) != int(1):
+                x = self.conv_rgb_fluid(x)
         # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
         elif self.rgb_to_grey == 'stdgreyconv':
-           x = TF.rgb_to_grayscale(x,num_output_channels=int(1))
+            if x.size(1) != int(1):
+              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
 
         # encoding path
         x1 = self.RRCNN1(x)

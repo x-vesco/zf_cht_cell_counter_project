@@ -115,6 +115,14 @@ def build_parser():
                                               screening, with small trade-off in fine detail recall""")                      
     parser.add_argument('--cutoff', type=int, default=2048,
                         help='Pixel size cutoff for routing images to small vs large CHT model.')
+    parser.add_argument('--cht_nd2_chan', metavar='cht_nd2', type=int, default=None,
+                        help='Channel dimension (as.int) for .nd2 files for CHT tissue reporting transgene')
+    parser.add_argument('--hspc_nd2_chan', metavar='hspc_nd2', type=int, default=None,
+                        help='Channel dimension (as.int) for .nd2 files for HPSC cell reporting transgene')
+    parser.add_argument('--cht_nd2_chan_color', metavar='cht_col', type=str, default=None,
+                        help='"red", "green", "blue":  color to save and train w/ RGB images for CHT tissue reporting transgene')
+    parser.add_argument('--hspc_nd2_chan_color', metavar='hspc_col', type=str, default=None,
+                        help='"red", "green", "blue":  color to save and train w/ RGB images for HPSC cell reporting transgene')
     return parser                
 ## may just have people install the app for labelme https://labelme.io/docs/install-labelme-app
 
@@ -156,6 +164,12 @@ def cli(args):
     if args.hspc_starting_model == "none":
         args.hspc_starting_model = None
     
+     ## nd2-specific channels
+    cht_nd2_chan = args.cht_nd2_chan
+    hspc_nd2_chan = args.hspc_nd2_chan
+    cht_nd2_chan_color = args.cht_nd2_chan_color
+    hspc_nd2_chan_color = args.hspc_nd2_chan_color
+
     model_root = Path('/workspace/ai_imaging_models/models')
     
     hspc_model_name = None
@@ -241,7 +255,8 @@ def cli(args):
                             Path(inf_dir) / "full_img_split",
                             perc_test = args.perc_test,
                             perc_val = args.perc_val,
-                            max_dim = args.cutoff)
+                            max_dim = args.cutoff,
+                            cht_nd2_chan = cht_nd2_chan)
                             
     retrained_cht_model_path=unf.train_unet(root_dir = inf_dir/ "full_img_split",
                                             model_path = model_dir,
@@ -257,7 +272,9 @@ def cli(args):
                                             mask_type = "tail",
                                             weighted_BCEWithLogitsLoss = True,
                                             starting_model = cht_model_path,
-                                            number_non_improve = args.cht_number_non_improve)
+                                            number_non_improve = args.cht_number_non_improve,
+                                            nd2_chan = cht_nd2_chan,
+                                            nd2_chan_color = cht_nd2_chan_color)
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
     ## test UNET and prints out and saves highest threshold for CHT model
@@ -274,9 +291,13 @@ def cli(args):
                                       implementation = "Unet", 
                                       save_prob_maps = False, 
                                       cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
-                                      validation = False)
+                                      validation = False,
+                                      nd2_chan = cht_nd2_chan,
+                                      nd2_chan_color = cht_nd2_chan_color)
                                       
     if (Path(inf_dir) / "full_img_split" / "large_imgs").is_dir() and any((Path(inf_dir) / "full_img_split" / "large_imgs").glob("*.png")):
+        if nd2_chan is not None:
+            raise ValueError("provided .nd2 paths, which currently do not support splitting into large image cht segmentatino training")
         ## now fine-tune 2048max model to focus on larger images 
         prp.png_train_test_part(Path(inf_dir) / "full_img_split" / "large_imgs",
                                 Path(inf_dir) / "full_img_split" / "large_img_split",
@@ -321,8 +342,22 @@ def cli(args):
             if large_img_group.exists() and all_img_group.exists():
                 shutil.copytree(large_img_group, all_img_group, dirs_exist_ok=True) 
             print(f"Processing: {t} images")
-            
-    print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
+    if hspc_nd2_chan is not None:         
+        print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
+        
+    if hspc_nd2_chan is not None:
+        poss_cht = 0
+        for t in ("train", "test", "validation"):
+            cht = utils.export_nd2_channel_mips(nd2_dir = inf_dir / "full_img_split" / t,
+                                                    channel = hspc_nd2_chan,
+                                                    out_dir = None,
+                                                    normalize = True,
+                                                    verbose = True,
+                                                    save_color_img = True,
+                                                    channel_color= hspc_nd2_chan_color)
+          cht_final_dim = max(poss_cht, cht)
+          print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
+              
     for t in ("train", "test", "validation"):
         patch_height, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
                                                                   cht_train_dir = inf_dir / "crop_and_rotated" / t,
@@ -332,7 +367,8 @@ def cli(args):
                                                                   print_img = False,
                                                                   rotation_marigin = None)   
                      
-    print("Now retraining HSPC image directory")                                       
+    print("Now retraining HSPC image directory")  
+    
     retrained_hspc_model_path=unf.train_unet(root_dir = inf_dir / "patches",
                                             model_path = model_dir,
                                             output_path = inf_dir,
@@ -348,7 +384,8 @@ def cli(args):
                                             weighted_BCEWithLogitsLoss = True,
                                             starting_model = hspc_model_path,
                                             number_non_improve = args.hspc_number_non_improve)
-    ## now validating this new model  
+                                            
+    ## Now validating this new model  
     print("Running full-image validation")
     unf.run_unet(model_path = retrained_hspc_model_path,
                   root_dir = inf_dir / "patches" / "validation",
@@ -377,22 +414,23 @@ def cli(args):
                                                            med_cell_area = med_cell_area,
                                                            ninety_five_perc_area = ninety_five_perc_area)
                                         
-    def count_pngs(d):
+    def count_imgs(d, ext: str):
         d = Path(d)
         if not d.is_dir():
             return 0
+        ext = ext.lower()
         return sum(
             1
             for p in d.iterdir()
             if p.is_file()
-            and p.suffix.lower() == ".png"
-            and not p.name.lower().endswith(("_mask.png", "_cellseg.png"))
+            and p.suffix.lower() == ext
+            and not p.name.lower().endswith(("_mask" + ext, "_cellseg" + ext, "_full" + ext))
         )
     
     def list_images(
         path: Union[str, Path],
         extensions: Iterable[str] = (".png",),
-        mask_suffixes: Iterable[str] = ("_mask", "_cellseg"),
+        mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full"),
     ) -> List[str]:
         """
         Return a sorted list of full filepaths.
@@ -417,7 +455,7 @@ def cli(args):
             if ext not in exts:
                 return False
             name = fp.name.lower()
-            # exclude e.g. *_mask.png or *_cellseg.png
+            # exclude e.g. *_mask.png or *_cellseg.png or *_full.png
             if any(name.endswith(s + ext) for s in suffixes):
                 return False
             return True
@@ -428,7 +466,11 @@ def cli(args):
             files = [fp for fp in p.glob("*") if ok_file(fp)]
             files.sort(key=lambda x: x.name.lower())
             return [str(fp.resolve()) for fp in files]
-            return []
+
+    if cht_nd2_chan is not None:
+        cht_ext = ".nd2"
+    else:
+        cht_ext = ".png"
 
     global_dict = {
         "date":  datetime.now().strftime("%m_%d_%Y"),
@@ -437,12 +479,12 @@ def cli(args):
         "user": getpass.getuser(),
         "img_dir": str(img_dir),
         "inf_dir": str(inf_dir),
-        "train_size": count_pngs(Path(inf_dir) / "full_img_split"/ "train"),
-        "test_size": count_pngs(Path(inf_dir) / "full_img_split"/ "test"),
-        "validation_size": count_pngs(Path(inf_dir) / "full_img_split"/ "validation"),
-        "train_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "train"),
-        "test_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "test"),
-        "validation_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "validation"),
+        "train_size": count_imgs(Path(inf_dir) / "full_img_split"/ "train", ext=cht_ext),
+        "test_size": count_imgs(Path(inf_dir) / "full_img_split"/ "test", ext=cht_ext),
+        "validation_size": count_imgs(Path(inf_dir) / "full_img_split"/ "validation", ext=cht_ext),
+        "train_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "train", extensions = (cht_ext,)),
+        "test_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "test", extensions = (cht_ext,)),
+        "validation_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "validation", extensions = (cht_ext,)),
         "cht_final_dim": int(cht_final_dim),
         "patch_height": int(patch_height),
         "med_cell_area": float(med_cell_area),

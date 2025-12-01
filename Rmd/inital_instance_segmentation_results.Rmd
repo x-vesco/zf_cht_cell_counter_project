@@ -530,7 +530,7 @@ cs_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Ma
 
 stitch_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/patches/validation")
 
-random.seed(4609)
+random.seed(43210)
 
 for f in os.listdir(stitch_dir):
     if f.endswith("_weight.npy"):

@@ -12,6 +12,9 @@ import math
 import cv2
 import matplotlib.pyplot as plt
 from torchvision.transforms import InterpolationMode, GaussianBlur
+from typing import Optional
+
+from . import a04_utils as utils
 
 def normalize9999(
     X,
@@ -25,7 +28,7 @@ def normalize9999(
     Supports numpy arrays (H,W) or (H,W,C)/(C,H,W) and torch tensors (same shapes).
     Returns the same type and shape as input, float32 for numeric values.
     """
-    # Bookkeeping
+    # np or torch approach
     is_torch = torch.is_tensor(X)
     device = X.device if is_torch else None
     arr = X.detach().cpu().numpy() if is_torch else np.asarray(X)
@@ -33,10 +36,10 @@ def normalize9999(
     if arr.ndim not in (2, 3):
         raise ValueError(f"Expected 2D/3D array, got ndim={arr.ndim}")
 
-    # Move channels to last if needed
+    # move largest channels to last if needed
     need_move = (arr.ndim == 3 and channel_axis != -1)
     if need_move:
-        arr = np.moveaxis(arr, channel_axis, -1)  # -> HWC
+        arr = np.moveaxis(arr, channel_axis, -1) 
 
     # Determine scale regime
     xmin = float(np.nanmin(arr))
@@ -100,44 +103,7 @@ def normalize9999(
     else:
         return out.astype(np.float32, copy=False)
 
-
-
-# class PatchInferenceDataset(Dataset):
-#     def __init__(self, image_dir):
-#         self.image_dir = image_dir
-#         self.image_paths = self._collect_image_paths()
-# 
-#     def _collect_image_paths(self):
-#         files = os.listdir(self.image_dir)
-#         base_to_ext = {}
-# 
-#         for fname in files:
-#             if fname.endswith("_mask.png"):
-#                 continue
-# 
-#             base, ext = os.path.splitext(fname)
-#             ext = ext.lower()
-#             if ext not in ['.png', '.tif', '.tiff', '.jpeg']:
-#                 continue
-#             if base not in base_to_ext or ext == '.png':
-#                 base_to_ext[base] = ext
-# 
-#         image_paths = [
-#             os.path.join(self.image_dir, base + ext)
-#             for base, ext in base_to_ext.items()
-#         ]
-#         return image_paths
-# 
-#     def __len__(self):
-#         return len(self.image_paths)
-# 
-#     def __getitem__(self, idx):
-#         path = self.image_paths[idx]
-#         image = Image.open(path).convert('RGB')
-#         image = TF.to_tensor(image)
-#         return image, path
-# 
-#         
+   
 def size_filter(path, cutoff_small, cutoff_large, direction):
     """
     bol for if image matches requested cutoff dimensions
@@ -145,8 +111,16 @@ def size_filter(path, cutoff_small, cutoff_large, direction):
     - cutoff_large (int or None): upper cutoff for medium images, or None if only two categories
     - direction (str): "below", "between", or "above"
     """
-    with Image.open(path) as im:
-        md = max(im.size)  # max dimension
+    
+    path_str = str(path)
+    
+    if path_str.lower().endswith(".nd2"):
+        nd2 = utils._require_nd2()
+        arr = nd2.imread(path_str)  # (Z, C, Y, X) needed
+        md = max(arr.shape[-2:])    # max(width, height)
+    else:
+        with Image.open(path_str) as im:
+            md = max(im.size)       # max(width, height)
 
     if direction == "below":
         return md <= cutoff_small
@@ -166,11 +140,26 @@ def size_filter(path, cutoff_small, cutoff_large, direction):
         raise ValueError(f"Unknown direction: {direction}")
       
 class InferenceDataset(Dataset):
-    def __init__(self, image_dir, aug_type, cutoff_small, cutoff_large, direction = "below"):
+    def __init__(self, 
+                image_dir, 
+                aug_type, 
+                cutoff_small, 
+                cutoff_large, 
+                direction = "below",
+                nd2_chan: Optional[int] = None,
+                nd2_chan_color: Optional[str] = None):
+      
         self.image_dir = image_dir
-        self.image_paths = self._collect_image_paths()
+        self.nd2_chan = nd2_chan
+        self.nd2_chan_color = nd2_chan_color
+        
+        if nd2_chan is not None: ## load in nd2 if needed 
+            nd2 = utils._require_nd2() ## fail fast if needed
+            
         self.aug_type = aug_type ## adding in augmentation type 
-    
+        
+        self.image_paths = self._collect_image_paths()
+        
         if cutoff_small is not None:
             self.image_paths = [p for p in self.image_paths if size_filter(p, 
                                                                            cutoff_small = cutoff_small, 
@@ -181,9 +170,15 @@ class InferenceDataset(Dataset):
         self.max_height = 0
         self.max_width = 0
         for path in self.image_paths:
-            img = Image.open(path)
-            w, h = img.size
-            self.max_width = max(self.max_width, w)
+            path_str = str(path)
+            if self.nd2_chan is not None and path_str.lower().endswith(".nd2"):
+                nd2 = utils._require_nd2()
+                arr = nd2.imread(path_str)   
+                h, w = arr.shape[-2:]     
+            else:
+                with Image.open(path_str) as img:
+                    w, h = img.size
+            self.max_width  = max(self.max_width,  w)
             self.max_height = max(self.max_height, h)
 
         # pad up to nearest multiple of 16
@@ -192,15 +187,24 @@ class InferenceDataset(Dataset):
         print(f"Inference images will be padded to: {self.limiting_dim_16}x{self.limiting_dim_16}")
     
     def correcting_dimensions(self, image):
-        width, height = image.size
+        # either input np.ndarray or PIL.Image
+        if isinstance(image, Image.Image):
+            width, height = image.size
+        else:
+            arr = np.asarray(image)
+            if arr.ndim == 2:
+                height, width = arr.shape
+            elif arr.ndim == 3:
+                height, width = arr.shape[:2]
+            else:
+                raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
+    
         add_height = self.limiting_dim_16 - height
-        add_width = self.limiting_dim_16 - width
-        top = add_height // 2
-        left = add_width // 2
+        add_width  = self.limiting_dim_16 - width
+        top    = add_height // 2
+        left   = add_width  // 2
         bottom = add_height - top if add_height > 0 else 0
-        right = add_width - left if add_width > 0 else 0
-        assert len((left, top, right, bottom)) == 4, f"Expected 4 pad values, got {len(left, top, right, bottom)}"
-        
+        right  = add_width  - left if add_width  > 0 else 0
         return (left, top, right, bottom)
 
     def segmentation_transform(self, image_patch):
@@ -212,30 +216,48 @@ class InferenceDataset(Dataset):
             set of float 32 tensors: input patch (each keyence::640x640 pixels)
         """
         ## running function to find correct padding -- see above
-        padding = self.correcting_dimensions(image_patch)
-        ## finding (HeightxWidth for previous )
-        hw_og_dim = image_patch.size
+        arr = np.asarray(image_patch)
+        if arr.ndim == 2:
+            height, width = arr.shape
+        elif arr.ndim == 3:
+            height, width = arr.shape[:2] ## last two dimensions
+        else:
+            raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
+          
+        hw_og_dim = (width, height)
+        padding   = self.correcting_dimensions(arr)
         
-        image_patch = TF.to_tensor(image_patch)
-        ## adds even # of pixels  on each test image + mask
+        image_tensor = TF.to_tensor(image_patch)
+        ## adds even # of pixels on each test image + mask
         ## saving padding later to use compute_cell_percentage function
-        image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
+        image_tensor = TF.pad(image_tensor, padding=padding, fill=0)  # [L, T, R, B]
 
-        if self.limiting_dim_16 >= 1024:
-            # 1) compute the new height/width
-            target = min(1024, math.ceil(self.limiting_dim_16 / 32) * 16)
-            # at top‐level, define your resize transforms:
+        if self.limiting_dim_16 >= 1056:
+            #  compute the new height/width
+            target = min(1056, math.ceil(self.limiting_dim_16 / 32) * 16)
+            # defining  resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
-            # if image_patch is already a Tensor (C,H,W) in [0..1]:
-            image_patch = resize_img(image_patch)
+            # image_tensor is already a Tensor (C,H,W) in [0..1]:
+            image_tensor = resize_img(image_tensor)
         if self.aug_type in ("normalize_rotation", "normalize_original"):
-            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
-        return image_patch, padding, hw_og_dim
+            image_tensor = normalize9999(image_tensor, channel_axis=0) # CHW tensor in, CHW tensor out
+        return image_tensor, padding, hw_og_dim
 
     def _collect_image_paths(self):
+        nd2_chan  = self.nd2_chan
         files = os.listdir(self.image_dir)
         base_to_ext = {}
 
+        ## sorting for .nd2 files
+        if nd2_chan is not None:
+
+            image_paths = sorted(
+                os.path.join(self.image_dir, fname)
+                for fname in os.listdir(self.image_dir)
+                if fname.lower().endswith(".nd2")
+            )
+            return image_paths
+        ## sorting for all other file types    
         for fname in files:
             if fname.endswith("_mask.png"):
                 continue
@@ -251,14 +273,23 @@ class InferenceDataset(Dataset):
             for base, ext in base_to_ext.items()
         ]
         return image_paths
-
+    
     def __len__(self):
         return len(self.image_paths)
 
     def __getitem__(self, idx):
-        path = self.image_paths[idx]
-        image = Image.open(path).convert('RGB')
-        img, padding, hw_og_dim = self.segmentation_transform(image)
+        path = str(self.image_paths[idx])
+
+        if self.nd2_chan is not None and path.lower().endswith(".nd2"):
+            img_arr = utils.one_channel_mip_nd2(file=path, 
+                                                channel=self.nd2_chan,
+                                                normalize = False,
+                                                channel_color = self.nd2_chan_color)
+        else:    
+            image = Image.open(path)
+            img_arr = np.array(image)
+            
+        img, padding, hw_og_dim = self.segmentation_transform(img_arr)
         padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
         hw_og_dim = torch.tensor(hw_og_dim, dtype=torch.int64)  # shape (2,)
         return img, path, padding, hw_og_dim
@@ -274,7 +305,15 @@ class TailDataset(Dataset):
         
     """
 
-    def __init__(self, root_path, aug_type, dataset_type, train_transform=None, mask_type="tail", train_aug_multiply=5):
+    def __init__(self, 
+                root_path: str,
+                aug_type: str,
+                dataset_type: str, 
+                train_transform = None, 
+                mask_type: str ="tail", 
+                train_aug_multiply=5,
+                nd2_chan: Optional[int] = None,
+                nd2_chan_color: Optional[str] = None):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
         https://pytorch.org/tutorials/beginner/basics/data_tutorial.html
@@ -300,19 +339,29 @@ class TailDataset(Dataset):
         self.train_transform = train_transform
         self.mask_type = mask_type
         self.train_aug_multiply = train_aug_multiply
+        self.nd2_chan = nd2_chan
+        self.nd2_chan_color = nd2_chan_color
         
+          if nd2_chan is not None: ## load in nd2 if needed 
+              nd2 = utils._require_nd2() ## fail fast if needed
+
         # proccess directory to find input and mask file pairs
         self.file_pairs = self._find_file_pairs()
 
-        ## need to find maximum height for the dimensions
         self.max_height = 0
         self.max_width = 0
         for img_path, _ in self.file_pairs:
-            img = Image.open(img_path)
-            width, height = img.size
-            self.max_height = max(self.max_height, height)
-            self.max_width = max(self.max_width, width)
-        
+            img_path = str(img_path)
+            if self.nd2_chan is not None and img_path.lower().endswith(".nd2"):
+              nd2 = utils._require_nd2()
+              arr = nd2.imread(path_str)   
+              h, w = arr.shape[-2:]     
+            else:
+              with Image.open(img_path) as img:
+              w, h = img.size
+            self.max_width  = max(self.max_width,  w)
+            self.max_height = max(self.max_height, h)
+
         # get the limiting square dimension rounded up to nearest multiple of 16
         max_dim = max(self.max_height, self.max_width)
         self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
@@ -334,73 +383,94 @@ class TailDataset(Dataset):
         Returns:
             list of tuples: Each tuple contains the paths to an input file and its corresponding mask file.
         """
+        ## should be None if not .nd2 images
+        nd2_chan  = self.nd2_chan
+    
         # define the paths for images and masks
         full_dir = os.path.join(self.root_path, self.dataset_type)
-        
+    
         ## loading in mask_type
         mask_type = self.mask_type
-
+    
         # ensure both directories exist
         if not os.path.exists(full_dir):
             raise ValueError("Images directory does not exist")
-
-        # list files in each directory
-        input_files = {f for f in os.listdir(full_dir) if f.endswith(".png") and not f.endswith("_mask.png")}
+    
+        if nd2_chan is not None:
+            input_files = sorted(
+              f for f in os.listdir(full_dir)
+              if f.lower().endswith(".nd2")
+            )
+        else:    
+            # list files in each directory
+            input_files = {f for f in os.listdir(full_dir) if f.endswith(".png") and not (f.endswith("_mask.png") or f.endswith("_full.png") or f.endswith("_cellseg.png")}
+        
         if mask_type == "tail":
             mask_files = {f for f in os.listdir(full_dir) if f.endswith("_mask.png")}
         elif mask_type == "hspc":
             mask_files = {f for f in os.listdir(full_dir) if f.endswith("_seg.npy")}
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
-
+    
         file_pairs = []
         for input_file in input_files:
-            base_name = input_file[:-4]  # remove ".png"
+            base, ext = os.path.splitext(input_file)
             if mask_type == "tail":
-                mask_file = f"{base_name}_mask.png"
+                mask_file = f"{base}_mask.png"
             elif mask_type == "hspc":
-                mask_file = f"{base_name}_seg.npy"
+                mask_file = f"{base}_seg.npy"
             if mask_file in mask_files:
                 file_pairs.append((os.path.join(full_dir, input_file), os.path.join(full_dir, mask_file)))
-
+    
         if not file_pairs:
             raise ValueError("No matching input and mask files found in the directory.")
-
+    
         return file_pairs
 
     def __len__(self):
         """ Returns the adjusted dataset length for training. """
         return self.dataset_size
-    
-    def correcting_dimensions(self, image, type_data):
-        width, height = image.size
-        add_height = self.limiting_dim_16 - height
-        add_width = self.limiting_dim_16 - width
-    
-        if type_data == "train":
-            top = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
-            left = int(random.uniform(0.25, 0.75) * add_width) if add_width > 0 else 0
-        elif type_data == "test":
-            top = add_height // 2
-            left = add_width // 2
-        else:
-            raise ValueError("type_data must be 'train' or 'test'")
-    
-        bottom = add_height - top if add_height > 0 else 0
-        right = add_width - left if add_width > 0 else 0
-    
-        return [left, top, right, bottom]
 
+
+  def correcting_dimensions(self, image, type_data):
+    # either input np.ndarray or PIL.Image
+    if isinstance(image, Image.Image):
+        width, height = image.size
+    else:
+        arr = np.asarray(image)
+        if arr.ndim == 2:
+          height, width = arr.shape
+        elif arr.ndim == 3:
+          height, width = arr.shape[:2]
+        else:
+          raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
+  
+    if type_data == "train":
+        top = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
+        left = int(random.uniform(0.25, 0.75) * add_width) if add_width > 0 else 0
+    elif type_data == "test":
+        top = add_height // 2
+        left = add_width // 2
+    else:
+        raise ValueError("type_data must be 'train' or 'test'")
+
+    bottom = add_height - top if add_height > 0 else 0
+    right = add_width - left if add_width > 0 else 0
+
+    return (left, top, right, bottom)
+    
+    
     def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map): 
         """
         Applies specific transformations to paired images/masks during training.
         """
  
         ## running function to find correct padding -- see above
-        padding = tuple(self.correcting_dimensions(image_patch, type_data = "train"))
+        padding = self.correcting_dimensions(image_patch, type_data = "train"
         
         ## finding (HeightxWidth for previous )
-        hw_og_dim = image_patch.size
+        H, W = image_patch.shape[:2]
+        hw_og_dim = (H, W)
         
         ## converting to tensor
         image_patch = TF.to_tensor(image_patch)
@@ -538,10 +608,11 @@ class TailDataset(Dataset):
         """
 
         ## running function to find correct padding -- see above
-        padding = tuple(self.correcting_dimensions(image_patch, type_data = "test"))
+        padding = self.correcting_dimensions(image_patch, type_data = "test")
         
         ## finding (HeightxWidth for previous )
-        hw_og_dim = image_patch.size
+        H, W = image_patch.shape[:2]
+        hw_og_dim = (H, W)
 
         image_patch = TF.to_tensor(image_patch)
         mask_patch = TF.to_tensor(mask_patch)
@@ -591,8 +662,14 @@ class TailDataset(Dataset):
         img_path, mask_path = self.file_pairs[original_idx]
         mask_type = self.mask_type ## getting mask_type from class
         
-        # Load images
-        image = Image.open(img_path).convert("RGB")
+        if self.nd2_chan is not None and path.lower().endswith(".nd2"):
+          img_arr = utils.one_channel_mip_nd2(file=img_path, 
+                                              channel=self.nd2_chan,
+                                              normalize = False,
+                                              channel_color = self.nd2_chan_color)
+        else:    
+          image = Image.open(img_path)
+          img_arr = np.array(image)
         
         if mask_type == "tail":
             mask_pil = Image.open(mask_path).convert("L")
@@ -615,11 +692,11 @@ class TailDataset(Dataset):
 
         # Apply transformations
         if self.dataset_type == "train":
-            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
+            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, img_arr, mask, cht_binary, wgt_map)
         elif self.dataset_type == "test":
-            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
+            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, img_arr, mask, cht_binary, wgt_map)
         elif self.dataset_type == "validation":
-            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, image, mask, cht_binary, wgt_map)
+            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, img_arr, mask, cht_binary, wgt_map)
         return image, mask, img_path, padding_values, hw_og_dim, cht_binary, wgt_patch
 
 

@@ -93,7 +93,18 @@ def create_crops(img,
     ## 3 columns on the left, 2 on the right.
     ## adding on padding if do not fit desired dimensions 
     crop_and_pad_mask = np.pad(crop_mask, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
-    crop_and_pad_img = np.pad(crop_img, ((pad_minr, pad_maxr), (pad_minc, pad_maxc), (0,0)), mode = 'constant')
+    if crop_img.ndim == 2: ## greyscale
+        pad_width = ((pad_minr, pad_maxr),
+                     (pad_minc, pad_maxc))
+    elif crop_img.ndim == 3: ## color  pad H, W, but not channels
+        pad_width = ((pad_minr, pad_maxr),
+                     (pad_minc, pad_maxc),
+                     (0, 0))
+    else:
+        raise ValueError(f"Expected 2D or 3D crop_img, got shape {crop_img.shape}")
+    ## now actually pad
+    crop_and_pad_img = np.pad(crop_img, pad_width, mode="constant")
+
     shape_crop_pad_mask = crop_and_pad_mask.shape
     shape_crop_pad_img = crop_and_pad_img.shape
 
@@ -106,11 +117,24 @@ def create_crops(img,
 
     for idx, p in enumerate(stride_pairs):
         patch_suffix = f"_p{idx:02d}"
-        patch_img = crop_and_pad_img[:, p[0]:p[1], :] 
+        if crop_and_pad_img.ndim == 2: ## greyscale
+            patch_img = crop_and_pad_img[:, p[0]:p[1]] 
+        elif crop_and_pad_img.ndim == 3: ## color pad H, W, but not channels
+            patch_img = crop_and_pad_img[:, p[0]:p[1], :] 
+        else:
+            raise ValueError(f"Expected 2D or 3D crop_img, got shape {crop_img.shape}")
+
         patch_mask = crop_and_pad_mask[:, p[0]:p[1]]
         stride_patch_dc = patch_height - (p[1] - p[0])
-        if stride_patch_dc > 0: ## patch right side with 0s if that disconnect 
-            patch_img = np.pad(patch_img, ((0, 0), (0, stride_patch_dc), (0, 0)), mode='constant')
+        if stride_patch_dc > 0: ## patch right side with 0s if that disconnect
+          
+            if patch_img.ndim == 2: ## greyscale
+                patch_img = np.pad(patch_img, ((0, 0), (0, stride_patch_dc)), mode='constant')
+            elif patch_img.ndim == 3: ## color pad H, W, but not channels
+                patch_img = np.pad(patch_img, ((0, 0), (0, stride_patch_dc), (0, 0)), mode='constant')
+            else:
+                raise ValueError(f"Expected 2D or 3D crop_img, got shape {crop_img.shape}")
+
             patch_mask = np.pad(patch_mask, ((0, 0), (0, stride_patch_dc)), mode='constant')
 
         
@@ -121,14 +145,16 @@ def create_crops(img,
             new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
             np.save(new_seg_npy_path, patch_seg_npy)
 
-        patch_img_uint8 = (patch_img * 255).astype(np.uint8)
-        if np.max(patch_mask) < 1.00001:
-            patch_mask = (patch_mask * 255).astype(np.uint8)
-        
+        if patch_img.dtype == np.uint8:
+            patch_img_uint8 = patch_img
+        else:
+            patch_img_uint8 = (np.clip(patch_img, 0, 1) * 255).astype(np.uint8)
+
         new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
         new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
         ## saving mask, image, and seg_npy to new, specified directory
-        patch_img_png = Image.fromarray(patch_img_uint8, mode="RGB")
+        
+        patch_img_png = Image.fromarray(patch_img_uint8)
         patch_mask_png = Image.fromarray(patch_mask, mode="L")
         patch_img_png.save(new_image_path)
         patch_mask_png.save(new_mask_path)
@@ -342,7 +368,8 @@ def dir_image_proc_cht(root_dir,
           patch_height = max_sqr
       stride_pairs = find_img_strides(img_width = cht_final_dim, patch_height = patch_height, min_prop_overlap = 0.25)
 
-  roi_meta_rows = [] ## needed to get roi data
+  roi_meta_rows = []   # list of dicts
+  roi_meta_df = None   # make sure always exists
   for root_name in root_names:
       if root_name not in cht_info:
             continue
@@ -377,7 +404,7 @@ def dir_image_proc_cht(root_dir,
                       patch_dir = patch_dir)
   
       ## getting height and width for rotated image
-      height_img, width_img, chan_img = img_np_rot.shape
+      height_img, width_img = img_np_rot.shape[:2]
   
       ## bounding box dimensions dealing with sizing issues
       bb_minr = center_r - half_cht_dim
@@ -412,7 +439,7 @@ def dir_image_proc_cht(root_dir,
                   "rot_angle_deg": float(rot_angle_true),
                   "cx": float(root_name_spec["x_mask"]),
                   "cy": float(root_name_spec["y_mask"]),
-                  "full_width": int(img_np.shape[1]),  # or store in cht_info and read it
+                  "full_width": int(root_name_spec["full_width"]),  # or store in cht_info and read it
                   "center_r": int(center_r),
                   "center_c": int(center_c),
                   "patch_height": int(patch_height if patch_height is not None else cht_final_dim),
@@ -434,8 +461,19 @@ def dir_image_proc_cht(root_dir,
       ## 3 columns on the left, 2 on the right.
       ## adding on padding if do not fit desired dimensions 
       crop_and_pad_mask = np.pad(crop_mask, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
-      crop_and_pad_img = np.pad(crop_img, ((pad_minr, pad_maxr), (pad_minc, pad_maxc), (0,0)), mode = 'constant')
-  
+      
+      if crop_img.ndim == 2: ## greyscale
+          pad_width = ((pad_minr, pad_maxr),
+                       (pad_minc, pad_maxc))
+      elif crop_img.ndim == 3: ## color  pad H, W, but not channels
+          pad_width = ((pad_minr, pad_maxr),
+                       (pad_minc, pad_maxc),
+                       (0, 0))
+      else:
+          raise ValueError(f"Expected 2D or 3D crop_img, got shape {crop_img.shape}")
+      ## now actually pad
+      crop_and_pad_img = np.pad(crop_img, pad_width, mode="constant")
+
       shape_crop_pad_mask = crop_and_pad_mask.shape
       shape_crop_pad_img = crop_and_pad_img.shape
       crop_and_pad_img_uint8 = (crop_and_pad_img * 255).astype(np.uint8)
@@ -446,11 +484,10 @@ def dir_image_proc_cht(root_dir,
       new_image_path = os.path.join(cht_train_dir,root_name+'.png')
   
       ## saving mask, image, and seg_npy to new, specified directory
-      new_image_png = Image.fromarray(crop_and_pad_img_uint8, mode="RGB")
+      new_image_png = Image.fromarray(crop_and_pad_img_uint8)
       new_mask_png = Image.fromarray(crop_and_pad_mask, mode="L")
       new_image_png.save(new_image_path)
       new_mask_png.save(new_image_path.replace(".png", "_mask.png"))
-    
       
       if print_img:
           fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)
@@ -565,9 +602,19 @@ def assemble_prob_maps(large_img_filepath: str,
             patch_paths.append(pth)
             img_pth = pth.replace(ext_interest, ".png")
             patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)
+            
             img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
             cht_seg_pth = pth.replace(ext_interest, "_mask.png")
             cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
+            
+            ## now adding in extra dim when doing this
+            if img_np.ndim == 2:
+                img_np = img_np[..., None]   # -> (H, W, 1)
+            elif img_np.ndim == 3:
+                pass  # already good
+            else:
+                raise ValueError(f"Expected 2D or 3D image patch, got shape {img_np.shape}")
+
             cht_seg_np =  max_dim_pad(cht_seg_np) ## make sure are HxW, where H=W
             patch_np = max_dim_pad(patch_np)
             img_np = max_dim_pad(img_np)
@@ -660,7 +707,7 @@ def assemble_prob_maps(large_img_filepath: str,
                 reconfig_probs_map[:, sl_x] = area_int
         
         # always accumulate these; you average/binarize later
-        reconfig_img_map[:, sl_x, :] += np.asarray(img).squeeze().astype(np.float32, copy=False)
+        reconfig_img_map[:, sl_x, :] += np.asarray(img).astype(np.float32, copy=False)
         reconfig_cht_seg_map[:, sl_x] += np.asarray(cht).squeeze().astype(np.float32, copy=False)
         reconfig_count_map[:, sl_x]   += 1.0
 
@@ -672,7 +719,8 @@ def assemble_prob_maps(large_img_filepath: str,
     reconfig_cht_seg_map = (reconfig_cht_seg_map / reconfig_count_map > 127).astype(np.uint8) * 255
 
     ## saving images
-    img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8)  # clamp and convert
+    img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8) # clamp and convert
+    img_uint8 = np.squeeze(img_uint8)
     Image.fromarray(img_uint8).save(os.path.join(target_dir, f"{large_img_rootname}.png"))
     ## saving nps
     np.save(os.path.join(target_dir, f"{large_img_rootname}{ext_interest}"), reconfig_probs_map)
@@ -748,7 +796,7 @@ def assemble_probs_per_dir(image_dir: str,
         metric_output_csv = os.path.join(root_dir,metric_save_name)
           
     ## get images
-    images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not f.endswith("_mask.png")]
+    images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not (f.endswith("_mask.png") or f.endswith("_cellseg.png") or  f.endswith("_full.png"))]
     
     all_probs = []
     all_imgs = []

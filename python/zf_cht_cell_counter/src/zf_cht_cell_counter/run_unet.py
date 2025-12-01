@@ -1,6 +1,8 @@
 import argparse
 from pathlib import Path
-import sys 
+import sys
+import os
+import json
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
@@ -46,16 +48,24 @@ def build_parser() -> argparse.ArgumentParser:
                                       note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
     parser.add_argument('--batch_size', metavar='batch_size', type=int, default=1,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument('--cht_nd2_chan', metavar='cht_nd2', type=int, default=None,
+                        help='Channel dimension (as.int) for .nd2 files for CHT tissue reporting transgene')
+    parser.add_argument('--hspc_nd2_chan', metavar='hspc_nd2', type=int, default=None,
+                        help='Channel dimension (as.int) for .nd2 files for HPSC cell reporting transgene')
+    parser.add_argument('--cht_nd2_chan_color', metavar='cht_col', type=str, default=None,
+                        help='"red", "green", "blue":  color to save and train w/ RGB images for CHT tissue reporting transgene')
+    parser.add_argument('--hspc_nd2_chan_color', metavar='hspc_col', type=str, default=None,
+                        help='"red", "green", "blue":  color to save and train w/ RGB images for HPSC cell reporting transgene')
+
     return parser
 
   ## the actual complied commands
 def cli(args: argparse.Namespace) -> int:
     import numpy as np
     import copy 
-    import sys 
     import shutil
-    from pathlib import Path
     import pandas as pd 
+    from datetime import datetime
     
     ## loading in all functions to complete pipeline
     from . import a03_cht_patch_proc as cht_proc
@@ -66,9 +76,13 @@ def cli(args: argparse.Namespace) -> int:
 
     img_dir = Path(args.img_dir).expanduser().resolve()
 
-    from datetime import datetime
-    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+    ## nd2-specific channels
+    cht_nd2_chan = args.cht_nd2_chan
+    hspc_nd2_chan = args.hspc_nd2_chan
+    cht_nd2_chan_color = args.cht_nd2_chan_color
+    hspc_nd2_chan_color = args.hspc_nd2_chan_color
 
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     model_root = Path('/workspace/ai_imaging_models/models')
 
     ## defaults 
@@ -151,8 +165,6 @@ def cli(args: argparse.Namespace) -> int:
         split_between_dir = "between"
         
     elif args.img_type == "self_trained":
-        from pathlib import Path
-        import json
     
         if not getattr(args, "json_path", None):
             raise ValueError("--json_path is required when --img_type=self_trained")
@@ -201,6 +213,12 @@ def cli(args: argparse.Namespace) -> int:
     
     inf_dir = Path(args.inf_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
+
+    ## specific to nd2 images
+    if cht_nd2_chan is not None or hspc_nd2_chan is not None:
+        med_cell_area = 30
+        ninety_five_perc_area = 55
+        small_cellprob_threshold = 0.10
     
     ## loading in correct directories from hugging face
     if args.img_type != "self_trained":
@@ -272,7 +290,19 @@ def cli(args: argparse.Namespace) -> int:
                     mask_type = "tail",
                     implementation = cht_model_arch,
                     save_prob_maps = False, 
-                    cellprob_threshold = small_cellprob_threshold)
+                    cellprob_threshold = small_cellprob_threshold,
+                    post_proc_rescale = int(640), 
+                    nd2_chan = cht_nd2_chan,
+                    nd2_chan_color = cht_nd2_chan_color)
+        
+        if cht_nd2_chan is not None and hspc_nd2_chan is not None:
+            cht_final_dim = utils.export_nd2_channel_mips(nd2_dir = inf_dir,
+                                                          channel = hspc_nd2_chan,
+                                                          out_dir = None,
+                                                          normalize = True,
+                                                          verbose = True,
+                                                          save_color_img = True,
+                                                          channel_color= hspc_nd2_chan_color)
               
     if args.mode == "full":
         if args.img_type == "combined":
@@ -323,7 +353,7 @@ def cli(args: argparse.Namespace) -> int:
             dfs = []
              ## creates _probs.npy
             if (Path(inf_dir) / split_small_dir).is_dir() and any((Path(inf_dir) / split_small_dir).iterdir()):
-                import os
+
                 unf.run_unet(model_path = hspc_model_path,
                              root_dir = Path(inf_dir) / split_small_dir / "patches",
                              output_path = inf_dir,
@@ -349,7 +379,7 @@ def cli(args: argparse.Namespace) -> int:
                 small_df = pd.read_csv(small_csv)
                 dfs.append(small_df)                 
             if (Path(inf_dir) / split_large_dir).is_dir() and any((Path(inf_dir) / split_large_dir).iterdir()):
-                import os
+
                 unf.run_unet(model_path = hspc_model_path,
                              root_dir = Path(inf_dir) / split_large_dir / "patches",
                              output_path = inf_dir,
@@ -375,7 +405,7 @@ def cli(args: argparse.Namespace) -> int:
                 large_df = pd.read_csv(large_csv)
                 dfs.append(large_df)
             if (Path(inf_dir) / split_between_dir).is_dir() and any((Path(inf_dir) / split_between_dir).iterdir()):
-                import os
+
                 unf.run_unet(model_path = hspc_model_path,
                              root_dir = Path(inf_dir) / split_between_dir / "patches",
                              output_path = inf_dir,
@@ -413,7 +443,8 @@ def cli(args: argparse.Namespace) -> int:
                          fract_cell_threshold = 0.7,
                          mask_type = "hspc",
                          implementation = hspc_model_arch,
-                         save_prob_maps = True)
+                         save_prob_maps = True
+                         )
                           
             full_cellcounts_csv = cht_proc.assemble_probs_per_dir(image_dir = Path(inf_dir) / "crop_and_rotated", 
                                                                   patch_dir = Path(inf_dir) / "patches",

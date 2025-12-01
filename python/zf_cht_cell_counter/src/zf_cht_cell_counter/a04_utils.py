@@ -1495,7 +1495,9 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     pred_mask = (pred_mask > 0).astype(np.uint8)
     target_h, target_w = pred_mask.shape
 
-    seg_npy_path = str(image_path).replace(".png", "_seg.npy")
+    path_dir, filename = os.path.split(image_path)
+    base, _ = os.path.splitext(filename)  # no original extension
+    seg_npy_path = os.path.join(path_dir, f"{base}_seg.npy")
 
     if not os.path.exists(seg_npy_path):
         print(f"No seg_npy file for {image_path}")
@@ -1582,37 +1584,62 @@ def gen_original_dimension_mask(pred_mask,
     og_image = large_square_pred_mask_np[y0:y1, x0:x1]
     return(og_image)
 
+import os
+import shutil
+import numpy as np
+from PIL import Image
+
 def gen_original_dimension_mask_batchwise(
     y_pred, 
     paths, 
     padding, 
     hw_og_dim, 
     cellprob_threshold=0.5,
-    down_path = None):
+    down_path=None,
+):
     """
     y_pred (Tensor[B,...]): model outputs for B images
     paths (List[str] length B): original image filepaths
     padding (Tensor[B,4]): per-sample (left,top,right,bottom)
-    hw_og_dim   (Tensor[B,2]): per-sample (orig_w,orig_h)
+    hw_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
+    down_path (str or None): optional subdirectory name under each image dir
+                             where outputs (and copied originals) are written.
     """
-    # Iterate over each sample in the batch
     for pred, pad, og, path in zip(y_pred, padding, hw_og_dim, paths):
-          left, top, right, bottom = pad.tolist()
-          orig_w, orig_h  = og.tolist()
-          # generate mask 
-          mask =gen_original_dimension_mask(pred_mask = pred,
-                                            og_dimensions = (orig_w, orig_h),
-                                            padding = (left, top, right, bottom),
-                                            cellprob_threshold=cellprob_threshold)
-          if down_path is not None:
-              path_dir, filename = os.path.split(path)
-              new_path = os.path.join(path_dir, down_path, filename)
-              shutil.copy(path, new_path)
-              Image.fromarray(mask).save(new_path.replace(".png", "_mask.png"))
-          else:    
-              Image.fromarray(mask).save(path.replace(".png", "_mask.png"))
-          if np.max(mask) > 254 and os.path.exists(path.replace(".png", "_mask.png")):
-              print(f"Successfully saved mask for {os.path.basename(path)}")
+        left, top, right, bottom = pad.tolist()
+        orig_w, orig_h = og.tolist()
+        # generate mask from prediction
+        mask = gen_original_dimension_mask(
+            pred_mask=pred,
+            og_dimensions=(orig_w, orig_h),
+            padding=(left, top, right, bottom),
+            cellprob_threshold=cellprob_threshold,
+        )
+
+        # path into directory + filename + base name
+        path_dir, filename = os.path.split(path)
+        base, _ = os.path.splitext(filename) ## take out original extension
+        
+        ## output directory choice
+        if down_path is not None:
+            out_dir = os.path.join(path_dir, down_path)
+        else:
+            out_dir = path_dir
+        os.makedirs(out_dir, exist_ok=True)
+
+        # Optionally copy the original image into out_dir
+        if down_path is not None:
+            copied_img_path = os.path.join(out_dir, filename)
+            if not os.path.exists(copied_img_path):
+                shutil.copy(path, copied_img_path)
+
+        # mask is always saved as _mask.png:
+        mask_path = os.path.join(out_dir, f"{base}_mask.png")
+        Image.fromarray(mask).save(mask_path)
+
+        # print if mask has valid dims and was saved
+        if np.max(mask) > 254 and os.path.exists(mask_path):
+            print(f"Successfully saved mask for {filename}")
 
 def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable"):
     dst = Path(new_dir).expanduser()
@@ -1623,15 +1650,19 @@ def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", fla
 
     for p in tf_df.loc[sel, src_col].dropna().astype(str):
         pth = Path(p).expanduser()
-        if pth.exists() and pth.suffix.lower() == ".png":
-            shutil.copy2(pth, dst / pth.name)
+        dst_pth = dst / pth.name
+        if (
+            pth.exists()
+            and not dst_pth.exists()
+            and pth.suffix.lower() in (".png", ".nd2")
+        ):
+            shutil.copy2(dst_pth)
         elif pth.exists() and pth.suffix.lower() in (".tif", ".tiff", ".jpg", ".jpeg"): 
             with Image.open(pth) as im:
                 if im.mode != "RGB":
                     im = im.convert("RGB")
                 im.save((dst / f"{pth.stem}.png"), format="PNG", optimize=True)
 
-  
 def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     """
     Copy all files from old_dir to new_dir if they are different directories.
@@ -1666,11 +1697,12 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
             continue
         ext = file_path.suffix.lower()
         basename = file_path.stem
-        if ext == ".png":
+        dst_path = new_dir / file_path.name
+        if ext == ".png" or ".nd2" and not dst_path.exists(): ## added nd2 here
             if needed_exts:
                 if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
                     continue
-            shutil.copy2(file_path, new_dir)
+            shutil.copy2(file_path, dst_path)
             if needed_exts:
                 for n in needed_exts:
                     shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
@@ -1680,8 +1712,6 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
                     continue
             try:
                 with Image.open(file_path) as im:
-                    if im.mode != "RGB":
-                        im = im.convert("RGB")
                     im.save((new_dir / f"{basename}.png"), format="PNG", optimize=True)
                 if needed_exts:
                     for n in needed_exts:
@@ -1724,4 +1754,142 @@ def get_model_path(model_pth, model_root, hf_id, hf_repo):
     else:
         ph = hf_hub_download(repo_id = f"{hf_id}/{hf_repo}", filename = str(model_pth))
     return ph  
+
+def _require_nd2():
+    """Lazy import for nd2. Called if ND2 actually used."""
+    try:
+        import nd2
+    except ImportError as e:
+        raise ImportError(
+            "ND2 functionality requires the 'nd2' package.\n"
+            "Install it via your optional extras, e.g.:\n"
+            "    pip install zf_cht_cell_counter[nd2]\n"
+            "or\n"
+            "    pip install nd2"
+        ) from e
+    return nd2
+  
+def normalize01(img: np.ndarray) -> np.ndarray:
+    img = img.astype(float)
+    vmin = img.min()
+    vmax = img.max()
+    if vmax == vmin:
+        return np.zeros_like(img)
+    return (img - vmin) / (vmax - vmin)
+
+def one_channel_mip_nd2(file: str, 
+                        channel: int,
+                        channel_color: str = None,
+                        normalize: bool = False
+                        ) -> np.ndarray:
+    """
+    Compute a z-stack maximum intensity projection for a given ND2 file by channel.
+    args:
+      file : str
+          Path to .nd2 file with shape (Z, C, Y, X).
+      channel : int
+          Channel index to use for the projection.
+    channel_color: str
+          ("red", "green", "blue"):  color to save chanel-wise images as rgb
+    return:
+      np.ndarray
+          2D array (Y, X) MIP for that channel.
+    """
+    nd2 = _require_nd2()
+    arr = nd2.imread(str(file))  # (Z, C, Y, X)
+
+    if arr.ndim != 4:
+        raise ValueError(f"Expected (Z, C, Y, X), got shape {arr.shape}")
+    if not (0 <= channel < arr.shape[1]):
+        raise ValueError(f"Channel {channel} is out of range for C={arr.shape[1]}")
+
+    arr_oc = np.squeeze(arr[:, channel, :, :])  # (Z, Y, X) or (Y, X)
+    mip = np.max(arr_oc, axis=0)                # (Y, X)
+      
+    if normalize:
+        mip_norm = normalize01(mip)
+    else:
+        mip_norm = mip
+
+    if channel_color is None:
+        return mip_norm
+    
+    color_to_idx = {"red": 0, "green": 1, "blue": 2}
+    if channel_color not in color_to_idx:
+        raise ValueError(f"channel_color must be one of {list(color_to_idx.keys())}, "
+                         f"got {channel_color!r}")
+    idx = color_to_idx[channel_color]
+
+    rgb = np.zeros(mip_norm.shape + (3,), dtype=np.float32) ## build rgb
+    rgb[..., idx] = mip_norm  
+    print(f"SHAPE RGB {np.shape(rgb)}")
+    return rgb
+
+def export_nd2_channel_mips(
+    nd2_dir,
+    channel: int,
+    out_dir=None,
+    normalize: bool = False,
+    verbose: bool = True,
+    save_color_img: bool = False,
+    channel_color: str = None,
+):
+    """
+    For each .nd2 file in nd2_dir, compute a z-stack MIP for `channel`
+    and save as <basename>.png.
+
+    Args:
+        nd2_dir (str or Path): directory containing .nd2 files
+        channel (int): channel index to project (0-based)
+        out_dir (str or Path or None): where to write PNGs.
+            If None, writes next to the original .nd2 files.
+        normalize (bool): if True, rescale MIP to [0,255] before saving.
+        verbose (bool): print progress / errors.
+        channel_color: str
+            ("red", "green", "blue"):  color to save chanel-wise images as rgb
+
+    """
+    nd2 = _require_nd2()  #  lazy importer
+
+    nd2_dir = Path(nd2_dir)
+    if out_dir is None:
+        out_dir = nd2_dir
+    else:
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    nd2_files = sorted(f for f in nd2_dir.iterdir() if f.suffix.lower() == ".nd2")
+
+    if verbose:
+        print(f"Found {len(nd2_files)} ND2 files in {nd2_dir}")
+        
+    widths = []
+    for f in nd2_files:
+        mip = one_channel_mip_nd2(file = f, 
+                                  channel = channel,
+                                  channel_color = channel_color,
+                                  normalize = normalize)  
+        
+        img_u8 = mip.astype(np.uint8)
+        height, width = img_u8.shape[:2]
+        print(f"HW{height}:{width}")
+        widths.append(width)
+        out_path = out_dir / f"{f.stem}.png"
+        Image.fromarray(img_u8).save(out_path)
+        if verbose:
+            print(f"[OK] {f.name} → {out_path.name}")
+        if save_color_img:
+            gfp_mip = one_channel_mip_nd2(file = f, channel=0, normalize = True)
+            mch_mip = one_channel_mip_nd2(file = f, channel=1, normalize = True)
+        
+            rgb_mip = np.stack(
+                [mch_mip, gfp_mip, np.zeros_like(gfp_mip)],
+                axis=-1
+            )
+            rgb_u8 = (np.clip(rgb_mip, 0, 1) * 255).astype(np.uint8)
+            Image.fromarray(rgb_u8).save(out_dir / f"{f.stem}_full.png")
+                
+    new_cht_final_dim = np.percentile(widths, 95)   
+    print(f"Changing CHT final dimension to {new_cht_final_dim} reflecting directory")  
+    return int(new_cht_final_dim)
 

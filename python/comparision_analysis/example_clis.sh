@@ -1,5 +1,6 @@
-## this is the "script" I am creating to run micro-sam training!
+#!/usr/bin/env python3
 
+## this is the "script" I am creating to run micro-sam training!
 conda activate micro-sam_env
 python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/patches"  --model_dir "/workspace/ai_imaging_models/models/micro_sam" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "micro_sam_new_split" --model_type "vit_b_lm" --max_epochs 30
 
@@ -39,6 +40,7 @@ python run_SAM.py --test_dir  "~/network/X/Labs/Blaser/share/shared_projects/AI_
 
 
 ## redoing for chemical screening images
+
 conda activate micro-sam_env
 python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated"  --model_dir "/workspace/ai_imaging_models/models/micro_sam/croprot" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "cs_croprot_micro_sam_new_split" --model_type "vit_b_lm" --scale_factor 1 --max_epochs 500
 
@@ -57,3 +59,24 @@ python run_SAM.py --test_dir  "~/network/X/Labs/Blaser/share/shared_projects/AI_
 --cellprob_threshold -1 \
 --scale_factor 1
 
+## CREATING Z-STACKS FOR IN LAB IMAGES
+python create_inlab_mip.py --iter_dir "~/network/X/Labs/Blaser/staff/keyence imaging data/Konur/d_drive/AI Manuscript Images/06172024/runx_mCherry_inX_06172024" --basename "runx_mcherry_inX_mtd_72hpf_06242024_red" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" --annotation_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
+python create_inlab_mip.py --iter_dir "~/network/X/Labs/Blaser/staff/keyence imaging data/Konur/d_drive/AI Manuscript Images/07022024/runx_mCherry_inX_07022024" --basename "runx_mcherry_inX_mtd_96hpf_07022024_red" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" --annotation_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
+
+### now to get the .roi agreemenet with Annika's counts
+run_count \
+  --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" \
+  --img_type keyence \
+  --mode full \
+  --inf_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_images_keyence" \
+  --batch_size 2 \
+  --roi_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images"
+
+run_count \
+  --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/uw_images" \
+  --img_type keyence \
+  --mode full \
+  --inf_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/uw_images_inference" \
+  --batch_size 2 \
+  --hspc_nd2_chan 0 \
+  --cht_nd2_chan 1

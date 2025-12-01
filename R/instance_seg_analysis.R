@@ -852,6 +852,7 @@ sdst_val_plot <- val_sdst_metrics |>
   geom_line()
 
 full_img_stch_metrics <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_training_imgs/crop_and_rotated/crop_and_rotated__cellcounts_08_06_2025.csv")
+
 df_long <- full_img_stch_metrics |>
   group_by(threshold, inst_seg_type) |>
   summarise(

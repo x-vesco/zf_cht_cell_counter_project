@@ -97,7 +97,9 @@ results = [] ## placeholder for results
 
 ## "parent directory# is 640x640 keyence images
 parent_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_comb_temp/crop_and_rotated")
-  
+
+
+def 
   ## creating training, testing, and validation data
 train_dir = os.path.join(parent_dir,  "train")
 test_dir = os.path.join(parent_dir,  "test")

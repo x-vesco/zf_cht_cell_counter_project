@@ -45,6 +45,7 @@ labelling = [
   "labelme==5.2.1",
   "cellpose==4.0.6",
 ]
+nd2 = ["nd2>=0.10,<0.11"]
 
 [project.urls]
 Repository = "https://github.com/blaserlab/needtorename.git"
