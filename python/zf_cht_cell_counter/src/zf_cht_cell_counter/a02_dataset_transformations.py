@@ -342,8 +342,8 @@ class TailDataset(Dataset):
         self.nd2_chan = nd2_chan
         self.nd2_chan_color = nd2_chan_color
         
-          if nd2_chan is not None: ## load in nd2 if needed 
-              nd2 = utils._require_nd2() ## fail fast if needed
+        if nd2_chan is not None: ## load in nd2 if needed 
+            nd2 = utils._require_nd2() ## fail fast if needed
 
         # proccess directory to find input and mask file pairs
         self.file_pairs = self._find_file_pairs()
@@ -353,12 +353,13 @@ class TailDataset(Dataset):
         for img_path, _ in self.file_pairs:
             img_path = str(img_path)
             if self.nd2_chan is not None and img_path.lower().endswith(".nd2"):
-              nd2 = utils._require_nd2()
-              arr = nd2.imread(path_str)   
-              h, w = arr.shape[-2:]     
+                nd2 = utils._require_nd2()
+                arr = nd2.imread(path_str)   
+                h, w = arr.shape[-2:]     
             else:
-              with Image.open(img_path) as img:
-              w, h = img.size
+                with Image.open(img_path) as img:
+                    w, h = img.size
+              
             self.max_width  = max(self.max_width,  w)
             self.max_height = max(self.max_height, h)
 
@@ -379,51 +380,69 @@ class TailDataset(Dataset):
     def _find_file_pairs(self):
         """
         Matches input files with their corresponding mask files based on filename.
-        Assumes separate 'images' and 'masks' subdirectories within the root directory.
+        Assumes files live in `root_path/dataset_type`.
+    
         Returns:
-            list of tuples: Each tuple contains the paths to an input file and its corresponding mask file.
+            list of tuples: (input_path, mask_path)
         """
-        ## should be None if not .nd2 images
-        nd2_chan  = self.nd2_chan
-    
-        # define the paths for images and masks
-        full_dir = os.path.join(self.root_path, self.dataset_type)
-    
-        ## loading in mask_type
+        nd2_chan  = self.nd2_chan          # should be None if not using ND2
+        full_dir  = os.path.join(self.root_path, self.dataset_type)
         mask_type = self.mask_type
     
-        # ensure both directories exist
         if not os.path.exists(full_dir):
-            raise ValueError("Images directory does not exist")
+            raise ValueError(f"Images directory does not exist: {full_dir}")
     
-        if nd2_chan is not None:
-            input_files = sorted(
-              f for f in os.listdir(full_dir)
-              if f.lower().endswith(".nd2")
-            )
-        else:    
-            # list files in each directory
-            input_files = {f for f in os.listdir(full_dir) if f.endswith(".png") and not (f.endswith("_mask.png") or f.endswith("_full.png") or f.endswith("_cellseg.png")}
-        
-        if mask_type == "tail":
-            mask_files = {f for f in os.listdir(full_dir) if f.endswith("_mask.png")}
-        elif mask_type == "hspc":
-            mask_files = {f for f in os.listdir(full_dir) if f.endswith("_seg.npy")}
+        all_files = os.listdir(full_dir)
+    
+        # find ND2s (if any)
+        nd2_files = sorted(
+            f for f in all_files
+            if f.lower().endswith(".nd2")
+        )
+    
+        if nd2_chan is not None and nd2_files:
+            input_files = nd2_files
         else:
-            raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
+            input_files = sorted(
+                f for f in all_files
+                if f.lower().endswith(".png")
+                and not f.lower().endswith(("_mask.png", "_full.png", "_cellseg.png"))
+            )
+    
+        if mask_type == "tail":
+            mask_files = {
+                f for f in all_files
+                if f.lower().endswith("_mask.png")
+            }
+        elif mask_type == "hspc":
+            mask_files = {
+                f for f in all_files
+                if f.lower().endswith("_seg.npy")
+            }
+        else:
+            raise NameError(
+                f'mask_type must be "tail" or "hspc", got {mask_type!r}'
+            )
     
         file_pairs = []
         for input_file in input_files:
             base, ext = os.path.splitext(input_file)
             if mask_type == "tail":
                 mask_file = f"{base}_mask.png"
-            elif mask_type == "hspc":
+            else:  # mask_type == "hspc"
                 mask_file = f"{base}_seg.npy"
+    
             if mask_file in mask_files:
-                file_pairs.append((os.path.join(full_dir, input_file), os.path.join(full_dir, mask_file)))
+                file_pairs.append(
+                    (os.path.join(full_dir, input_file),
+                     os.path.join(full_dir, mask_file))
+                )
     
         if not file_pairs:
-            raise ValueError("No matching input and mask files found in the directory.")
+            raise ValueError(
+                f"No matching input and mask files found in {full_dir}. "
+                f"Found {len(input_files)} input candidates and {len(mask_files)} masks."
+            )
     
         return file_pairs
 
@@ -432,32 +451,35 @@ class TailDataset(Dataset):
         return self.dataset_size
 
 
-  def correcting_dimensions(self, image, type_data):
-    # either input np.ndarray or PIL.Image
-    if isinstance(image, Image.Image):
-        width, height = image.size
-    else:
-        arr = np.asarray(image)
-        if arr.ndim == 2:
-          height, width = arr.shape
-        elif arr.ndim == 3:
-          height, width = arr.shape[:2]
-        else:
-          raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
+    def correcting_dimensions(self, image, type_data):
+      # either input np.ndarray or PIL.Image
+      if isinstance(image, Image.Image):
+          width, height = image.size
+      else:
+          arr = np.asarray(image)
+          if arr.ndim == 2:
+            height, width = arr.shape
+          elif arr.ndim == 3:
+            height, width = arr.shape[:2]
+          else:
+            raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
   
-    if type_data == "train":
-        top = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
-        left = int(random.uniform(0.25, 0.75) * add_width) if add_width > 0 else 0
-    elif type_data == "test":
-        top = add_height // 2
-        left = add_width // 2
-    else:
-        raise ValueError("type_data must be 'train' or 'test'")
-
-    bottom = add_height - top if add_height > 0 else 0
-    right = add_width - left if add_width > 0 else 0
-
-    return (left, top, right, bottom)
+      add_height = self.limiting_dim_16 - height
+      add_width  = self.limiting_dim_16 - width
+  
+      if type_data == "train":
+          top = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
+          left = int(random.uniform(0.25, 0.75) * add_width) if add_width > 0 else 0
+      elif type_data == "test":
+          top = add_height // 2
+          left = add_width // 2
+      else:
+          raise ValueError("type_data must be 'train' or 'test'")
+  
+      bottom = add_height - top if add_height > 0 else 0
+      right = add_width - left if add_width > 0 else 0
+  
+      return (left, top, right, bottom)
     
     
     def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map): 
@@ -466,7 +488,7 @@ class TailDataset(Dataset):
         """
  
         ## running function to find correct padding -- see above
-        padding = self.correcting_dimensions(image_patch, type_data = "train"
+        padding = self.correcting_dimensions(image_patch, type_data = "train")
         
         ## finding (HeightxWidth for previous )
         H, W = image_patch.shape[:2]

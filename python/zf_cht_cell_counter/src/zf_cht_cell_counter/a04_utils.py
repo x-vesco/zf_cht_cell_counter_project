@@ -1698,7 +1698,7 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
         ext = file_path.suffix.lower()
         basename = file_path.stem
         dst_path = new_dir / file_path.name
-        if ext == ".png" or ".nd2" and not dst_path.exists(): ## added nd2 here
+        if (ext == ".png" or ext == ".nd2") and not dst_path.exists(): ## added nd2 here
             if needed_exts:
                 if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
                     continue

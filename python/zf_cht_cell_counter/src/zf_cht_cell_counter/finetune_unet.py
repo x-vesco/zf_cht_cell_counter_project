@@ -16,7 +16,7 @@ def build_parser():
                         help='''Model directory: Where state-path of fine-tuned model will be saved alongside the associated .json for each model
                                 - If you are looking to reuse this model, the paths of these models will need to reflect this .json
                                 - Please use a model directory where models can stay permenantly if planning to reuse''')
-    parser.add_argument('--cht_starting_model', metavar='cht_image_type', type=str, de.efault="keyence",  # nargs='+',
+    parser.add_argument('--cht_starting_model', metavar='cht_image_type', type=str, default="keyence",  # nargs='+',
                         help="""Currently supported CHT foundational models by training images:
                                 "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                                   - denser HSPCs in CHT region / consistent orientation
@@ -248,7 +248,12 @@ def cli(args):
     ### THIS IS WHERE WE NEED TO OPEN LABELME
     ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
     
-    utils.copy_new_dir(img_dir, inf_dir, needed_exts = ("_seg.npy", ".json"))
+    if cht_nd2_chan is not None:
+        needed_exts = ("_seg.npy", ".json", "_full.png")
+    else:
+        needed_exts = ("_seg.npy", ".json")
+
+    utils.copy_new_dir(img_dir, inf_dir, needed_exts = needed_exts)
     
     print("First: Training for the CHT region")
     prp.png_train_test_part(Path(inf_dir),
@@ -256,7 +261,7 @@ def cli(args):
                             perc_test = args.perc_test,
                             perc_val = args.perc_val,
                             max_dim = args.cutoff,
-                            cht_nd2_chan = cht_nd2_chan)
+                            nd2_chan = cht_nd2_chan)
                             
     retrained_cht_model_path=unf.train_unet(root_dir = inf_dir/ "full_img_split",
                                             model_path = model_dir,
@@ -355,8 +360,8 @@ def cli(args):
                                                     verbose = True,
                                                     save_color_img = True,
                                                     channel_color= hspc_nd2_chan_color)
-          cht_final_dim = max(poss_cht, cht)
-          print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
+        cht_final_dim = max(poss_cht, cht)
+        print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
               
     for t in ("train", "test", "validation"):
         patch_height, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,

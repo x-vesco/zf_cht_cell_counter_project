@@ -677,11 +677,11 @@ def train_unet(root_dir,
         print(f"Sucessful Metric AP csv {os.path.exists(ap_metrics_output_path)}")
     
     if nd2_chan is not None:
-        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".nd2") 
-        test_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".nd2")
+        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".nd2")})
+        test_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".nd2")})
     else:
-        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png")
-        test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png")
+        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png"))})
+        test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png"))})
 
     
     save_dict = {
