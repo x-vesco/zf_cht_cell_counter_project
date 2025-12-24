@@ -14,7 +14,7 @@ from tqdm import tqdm
 from PIL import Image
 import torchvision.transforms.functional as TF  # for rgb_to_grayscale
 import torch.nn.functional as F
-from typing import Optional
+from typing import Optional, Union
 
   ## my modules:
 from .a02_dataset_transformations import TailDataset, InferenceDataset
@@ -74,7 +74,9 @@ def train_unet(root_dir,
     mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
     starting_model(str): path to a previous model to start at those given weights 
-
+    post_proc_rescale(int): desired image dimension to rescale before model.eval
+        - allows for running larger/smaller patches while rescaling to original model's dim
+      
     output:
     saved_model(.pth): state dictionary of Pytorch model at diff checkpoints
     df_metrics(df, polar): polar df saved as csv that has loss, dcs for train test at each epoch
@@ -159,7 +161,22 @@ def train_unet(root_dir,
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
   
+    ## saving training image dimensions for model reloading
+    dims = []
+    for k in range(min(10, len(train_dataset))):
+        imgk, *_ = train_dataset[k]
+        dims.append((int(imgk.shape[-2]), int(imgk.shape[-1])))
 
+    # ensure all same + square
+    hws = set(dims)
+    if len(hws) != 1:
+        raise ValueError(f"Inconsistent train dims found in dataset: {sorted(hws)}")
+    H, W = next(iter(hws))
+    if H != W:
+        raise ValueError(f"Train images must be square, got H={H}, W={W}")
+    train_dim = int(H)
+
+    
     # using Adam optomizer 
     if implementation == "attention":
         model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
@@ -639,8 +656,7 @@ def train_unet(root_dir,
   
     ## unique_model_path
     model_path = os.path.join(output_path,save_pth)
-    json_path = os.path.join(output_path, save_pth.replace("_ckpt.pth", ".json"))
-    
+
     ## Saving the model
     torch.save(model.state_dict(), model_path)
     
@@ -698,6 +714,7 @@ def train_unet(root_dir,
         "mask_suffix": mask_suffix,
         "train_imgs": train_imgs, 
         "test_imgs": test_imgs,
+        "train_dim": int(train_dim),
         
         # model info
         "starting_model": str(starting_model) if starting_model else None,
@@ -740,15 +757,20 @@ def train_unet(root_dir,
              "med_cell_area": float(mca),
              "ninety_five_perc_area": float(p95) 
              })
+             
+    if os.path.exists(best_model_path):
+        save_path = best_model_path
+    elif os.path.exists(model_path):
+        save_path = model_path
+    else:
+        raise ValueError("Cannot find a saved model -- please check memory")
+    
+    json_path = save_path.removesuffix("_ckpt.pth") + ".json"
     with open(json_path, "w") as f:
         json.dump(save_dict, f, indent=2)
     print(f"Metadata saved to {json_path}")
-    
-    ## only want path to save if there is a saved model !!!
-    if os.path.exists(best_model_path):    
-        return best_model_path
-    elif  os.path.exists(model_path):
-        return model_path
+        
+    return save_path
       
 
 ##---------------------TRAIN UNET FUNCTION END --------------------------------
@@ -809,31 +831,6 @@ def test_unet(model_path,
     ## getting the model name
     model_name = os.path.basename(model_path)    
   
-    # model_name_list = model_name.split('_')
-    
-    # if model_name_list[0].startswith("attention") or model_name_list[0].startswith("r2unet") or model_name_list[0].startswith("small_UNet"):
-    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-    #         implementation, rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
-    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-    #             weighted_BCEWithLogitsLoss = True
-    #         else: 
-    #             weighted_BCEWithLogitsLoss = False
-    #     else:    
-    #         implementation, rgb_to_grey, aug_type, weight_string, month_train, day_train, year_train, *rest = model_name_list
-    # else:        
-    #     if "weight" in model_name_list or "noweight" in model_name_list or "noweights" in model_name_list or  "withweights" in model_name_list:
-    #         rgb_to_grey, aug_type, month_train, day_train, year_train, weighted_tf, *rest = model_name_list
-    #         if weighted_tf.startswith("with") or weighted_tf.startswith("weight"):
-    #             weighted_BCEWithLogitsLoss = True
-    #         else: 
-    #             weighted_BCEWithLogitsLoss = False
-    #     else:    
-    #         print(model_name_list)
-    #         rgb_to_grey, aug_type, month_train, day_train, year_train, *rest = model_name_list
-
-    # root_dir_with_pth = '_'.join(rest)
-    # root_dir_clean = root_dir_with_pth.rsplit('.', 1)[0]
-    
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
@@ -899,7 +896,12 @@ def test_unet(model_path,
     all_weights = []
     root_dir_terms = os.listdir(root_dir)
     threshold = 128 # You can adjust this threshold as needed
-    
+
+    ## for counting hspcs
+    epoch_counts = None
+    if mask_type == "hspc":
+        epoch_counts = {t: {"tp": 0, "fp": 0, "fn": 0} for t in cellprob_thresholds}
+
     if mask_type == "tail":
       for filename in root_dir_terms:
           if filename.endswith(mask_suffix):
@@ -1034,6 +1036,22 @@ def test_unet(model_path,
                                       save_fps_dir = None)
 
                 ap_dfs.append(ap_metrics_df)
+                
+                for t in cellprob_thresholds:
+                    rows = ap_metrics_df.loc[
+                        (ap_metrics_df["cellprob_threshold"] == t) &
+                        (np.isclose(ap_metrics_df["threshold"], 0.5)) &
+                        (ap_metrics_df["inst_seg_type"] == "fps"),
+                        :
+                    ]
+                    tp_col = "tp"
+                    fp_col = "fp"
+                    fn_col = "fn"
+            
+                    epoch_counts[t]["tp"] += int(rows[tp_col].sum())
+                    epoch_counts[t]["fp"] += int(rows[fp_col].sum())
+                    epoch_counts[t]["fn"] += int(rows[fn_col].sum())
+
     
             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
             lefts = padding[0]
@@ -1116,18 +1134,37 @@ def test_unet(model_path,
       
         best_t, best_score = max(avg_dice.items(), key=lambda x: x[1])
         print(f"Best threshold: {best_t:.2f}  (Dice = {best_score:.4f})")
-
+    elif mask_type == "hspc":
+        avg_f1 = {}
+        for t, c in epoch_counts.items():
+            denom = 2 * c["tp"] + c["fp"] + c["fn"]
+            avg_f1[t] = 0.0 if denom == 0 else (2.0 * c["tp"]) / denom
     
+        best_t, best_score = max(avg_f1.items(), key=lambda kv: kv[1])
+        print("\nAverage F1 Scores by Threshold:")
+        print("-" * 35)
+        print(f"{'Threshold':<12}{'F1 Score':>12}")
+        print("-" * 35)
+        for t in sorted(avg_f1):
+            print(f"{t:<12.2f}{avg_f1[t]:>12.4f}")
+        print("-" * 35)
+        print(f"Best threshold: {best_t:.2f}  (F1 = {best_score:.4f})")
+    
+    scores = {} ## named field to merge with dict
+    if mask_type == "tail":
+        scores.update({"best_threshold": best_t, "best_score": best_score})
+    elif mask_type == "hspc":
+        scores.update({"best_threshold": best_t, "best_score": best_score})
+
         # creating polar structure 
     test_export_df = pl.DataFrame({
-        "img_source": model_dir,
+        "img_source": root_dir,
         "aug_type": aug_type,
-        "color_transform": rgb_to_grey,
-        "month_train": month_train, 
-        "day_train": day_train, 
-        "year_train": year_train,
+        "rgb_to_grey": rgb_to_grey,
+        "model_path": model_path, 
         "test_loss": test_loss,
         "test_dc": test_dc,
+        **scores
     })
     # save the polars df as a csv
     test_export_df.write_csv(spec_output_csv)
@@ -1136,6 +1173,8 @@ def test_unet(model_path,
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(metric_output_csv, index=False)
+        
+    return float(best_t)    
   
 
 ##---------------------=TEST UNET FUNCTION START -------------------------------
@@ -1152,7 +1191,8 @@ def run_unet(model_path,
              cellprob_threshold = 0.5,
              post_proc_rescale: Optional[int] = None, 
              nd2_chan: Optional[int] = None,
-             nd2_chan_color: Optional[str] = None):
+             nd2_chan_color: Optional[str] = None,
+             ):
     """
     Function to load in datasets created by Torchvision transformations,
     And test already trained UNET model and print out metrics
@@ -1224,8 +1264,37 @@ def run_unet(model_path,
     if mask_type == "hspc":
         ap_dfs = []
         for idx, (img, path, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
-            img = img.float().to(device)
-            y_pred = model(img)
+
+            img = img.float().to(device) ## (B, C, H_orig, W_orig)
+            B, C, H_before, W_before = img.shape ## getting old dimensions
+            assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
+            
+            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                assert isinstance(post_proc_rescale, int)
+                og_size = (post_proc_rescale, post_proc_rescale)
+        
+                img_in = F.interpolate(
+                    img,
+                    size=og_size,    # (H_model, W_model)
+                    mode="bilinear",
+                    align_corners=False,
+                )
+            else:
+                img_in = img
+        
+            y_pred_small = model(img_in)  ## run model on "adjusted" images
+            
+            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                ## bilinear bc logits probs
+                y_pred = F.interpolate(
+                    y_pred_small,
+                    size=(H_before, W_before),
+                    mode="bilinear",
+                    align_corners=False,
+                )
+            else:
+                y_pred = y_pred_small
+
             ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
                                   img=img, 
                                   mask=None, 
@@ -1242,6 +1311,7 @@ def run_unet(model_path,
             ap_dfs.append(ap_metrics_df)   
         metrics_df = pd.concat(ap_dfs)    
         metrics_df.to_csv(metric_output_csv, index=False)
+        
     elif mask_type == "tail":
         for idx, (img, paths, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
           
@@ -1305,11 +1375,12 @@ def run_split_cht_unet(root_dir,
                       between_model_aug_type = None,
                       split_between_dir = None,
                       between_implementation = None,
-                      between_cellprob_threshold = None):
+                      between_cellprob_threshold = None,
+                      small_post_proc_rescale: Optional[int] = None, 
+                      between_post_proc_rescale: Optional[int] = None, 
+                      large_post_proc_rescale: Optional[int] = None):
     """
-    load in datasets created by Torchvision transformations,
-    based on sizes of images 
-
+    Running multiple CHT models for many splits
     input:
     root_dir (str): file locations for images 
     model_path (str):
@@ -1354,12 +1425,18 @@ def run_split_cht_unet(root_dir,
 
     ## class function to run so we have each model seperately 
     class ModelRunner:
-        def __init__(self, model_path, implementation, rgb_to_grey, device="cuda"):
+        def __init__( self, 
+                      model_path, 
+                      implementation,
+                      rgb_to_grey, 
+                      post_proc_rescale: Optional[int] = None, 
+                      device="cuda"):
+            ## create self for loading model         
             self.device = device if torch.cuda.is_available() else "cpu"
             self.implementation = implementation
             self.rgb_to_grey = rgb_to_grey
-            self.model = self._load_model(model_path)
-    
+            self.post_proc_rescale = post_proc_rescale
+
         def _load_model(self, path):
             if self.implementation == "attention":
                 model = model_arch.Attention_Unet(3, 1, rgb_to_grey=self.rgb_to_grey)
@@ -1370,12 +1447,34 @@ def run_split_cht_unet(root_dir,
             else:
                 model = model_arch.UNet(3, 1, rgb_to_grey=self.rgb_to_grey)
     
+            self.model = self._load_model(model_path)
             model.load_state_dict(torch.load(path, map_location=self.device))
             return model.to(self.device).eval()
     
-        def __call__(self, img_tensor):
+        def __call__(self, img_tensor: torch.Tensor) -> torch.Tensor:
+            """
+            put in img_tensor
+            """
+            B, C, H_before, W_before = img_tensor.shape
+            assert H_before == W_before, f"Expected square input, got H={H_before}, W={W_before}"
+    
+            # optionally resize input to model's expected dim
+            if self.post_proc_rescale is not None and int(self.post_proc_rescale) != int(H_before):
+                target = (int(self.post_proc_rescale), int(self.post_proc_rescale))
+                img_in = F.interpolate(img_tensor, size=target, mode="bilinear", align_corners=False)
+            else:
+                img_in = img_tensor
+    
             with torch.no_grad():
-                return self.model(img_tensor.to(self.device))
+                y_small = self.model(img_in)
+    
+            # resize logits back to original dim
+            if self.post_proc_rescale is not None and int(self.post_proc_rescale) != int(H_before):
+                y = F.interpolate(y_small, size=(H_before, W_before), mode="bilinear", align_corners=False)
+            else:
+                y = y_small
+    
+            return y
 
     small_dataset = InferenceDataset(image_dir=root_dir,
                                          aug_type = small_model_aug_type, 
@@ -1404,6 +1503,7 @@ def run_split_cht_unet(root_dir,
         small_runner = ModelRunner(model_path = small_model_path, 
                                   implementation = small_implementation, 
                                   rgb_to_grey = small_model_rgb_to_grey, 
+                                  post_proc_rescale = small_post_proc_rescale,
                                   device=device)
           ## small model interference
         for img, path, padding, hw_og_dim in small_loader:
@@ -1424,6 +1524,7 @@ def run_split_cht_unet(root_dir,
         large_runner = ModelRunner(model_path = large_model_path, 
                                                 implementation = large_implementation, 
                                                 rgb_to_grey = large_model_rgb_to_grey, 
+                                                post_proc_rescale = large_post_proc_rescale,
                                                 device=device)
           ## large model inference
         for img, path, padding, hw_og_dim in large_loader:
@@ -1446,6 +1547,7 @@ def run_split_cht_unet(root_dir,
         between_runner = ModelRunner(model_path = between_model_path, 
                                                   implementation = between_implementation, 
                                                   rgb_to_grey = between_model_rgb_to_grey, 
+                                                  post_proc_rescale = between_post_proc_rescale,
                                                   device=device)
           ## large model inference
         for img, path, padding, hw_og_dim in between_loader:

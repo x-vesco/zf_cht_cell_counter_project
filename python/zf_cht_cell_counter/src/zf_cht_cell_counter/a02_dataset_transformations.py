@@ -313,7 +313,8 @@ class TailDataset(Dataset):
                 mask_type: str ="tail", 
                 train_aug_multiply=5,
                 nd2_chan: Optional[int] = None,
-                nd2_chan_color: Optional[str] = None):
+                nd2_chan_color: Optional[str] = None,
+                ):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
         https://pytorch.org/tutorials/beginner/basics/data_tutorial.html
@@ -342,7 +343,7 @@ class TailDataset(Dataset):
         self.nd2_chan = nd2_chan
         self.nd2_chan_color = nd2_chan_color
         
-        if nd2_chan is not None: ## load in nd2 if needed 
+        if self.nd2_chan is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
 
         # proccess directory to find input and mask file pairs
@@ -354,7 +355,7 @@ class TailDataset(Dataset):
             img_path = str(img_path)
             if self.nd2_chan is not None and img_path.lower().endswith(".nd2"):
                 nd2 = utils._require_nd2()
-                arr = nd2.imread(path_str)   
+                arr = nd2.imread(img_path)   
                 h, w = arr.shape[-2:]     
             else:
                 with Image.open(img_path) as img:
@@ -495,7 +496,7 @@ class TailDataset(Dataset):
         hw_og_dim = (H, W)
         
         ## converting to tensor
-        image_patch = TF.to_tensor(image_patch)
+        image_patch = TF.to_tensor(image_patch).float()
         mask_patch = TF.to_tensor(mask_patch)
         wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
         
@@ -636,7 +637,7 @@ class TailDataset(Dataset):
         H, W = image_patch.shape[:2]
         hw_og_dim = (H, W)
 
-        image_patch = TF.to_tensor(image_patch)
+        image_patch = TF.to_tensor(image_patch).float()
         mask_patch = TF.to_tensor(mask_patch)
         wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
         
@@ -684,14 +685,16 @@ class TailDataset(Dataset):
         img_path, mask_path = self.file_pairs[original_idx]
         mask_type = self.mask_type ## getting mask_type from class
         
-        if self.nd2_chan is not None and path.lower().endswith(".nd2"):
-          img_arr = utils.one_channel_mip_nd2(file=img_path, 
-                                              channel=self.nd2_chan,
-                                              normalize = False,
-                                              channel_color = self.nd2_chan_color)
+        if self.nd2_chan is not None and img_path.lower().endswith(".nd2"):
+            img_arr = utils.one_channel_mip_nd2(file=img_path, 
+                                                channel=self.nd2_chan,
+                                                normalize = False,
+                                                channel_color = self.nd2_chan_color)
+            ref_ext = ".nd2"
         else:    
-          image = Image.open(img_path)
-          img_arr = np.array(image)
+            image = Image.open(img_path)
+            img_arr = np.array(image)
+            ref_ext = ".png"
         
         if mask_type == "tail":
             mask_pil = Image.open(mask_path).convert("L")
@@ -706,7 +709,7 @@ class TailDataset(Dataset):
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
         
-        wgt_npy_path = img_path.replace(".png", "_weight.npy")
+        wgt_npy_path = img_path.replace(ref_ext, "_weight.npy")
         if os.path.exists(wgt_npy_path):
             wgt_map = np.load(wgt_npy_path, allow_pickle=True)
         else:

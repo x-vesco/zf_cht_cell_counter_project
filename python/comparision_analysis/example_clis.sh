@@ -63,6 +63,9 @@ python run_SAM.py --test_dir  "~/network/X/Labs/Blaser/share/shared_projects/AI_
 python create_inlab_mip.py --iter_dir "~/network/X/Labs/Blaser/staff/keyence imaging data/Konur/d_drive/AI Manuscript Images/06172024/runx_mCherry_inX_06172024" --basename "runx_mcherry_inX_mtd_72hpf_06242024_red" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" --annotation_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
 python create_inlab_mip.py --iter_dir "~/network/X/Labs/Blaser/staff/keyence imaging data/Konur/d_drive/AI Manuscript Images/07022024/runx_mCherry_inX_07022024" --basename "runx_mcherry_inX_mtd_96hpf_07022024_red" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" --annotation_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
 
+  ## now for 40X images
+python create_inlab_mip.py --iter_dir "~/network/X/Labs/Blaser/staff/keyence imaging data/Konur/d_drive/AI Manuscript Images/06172024/runx_mCherry_inX_06172024" --basename "runx_mcherry_inX_mtd_72hpf_06242024_red" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" --annotation_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
+
 ### now to get the .roi agreemenet with Annika's counts
 run_count \
   --img_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" \
@@ -80,3 +83,27 @@ run_count \
   --batch_size 2 \
   --hspc_nd2_chan 0 \
   --cht_nd2_chan 1
+
+
+## TRAINING ON KEYENCE IMAGES
+train_count \
+  --img_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images" \
+  --inf_dir "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_split" \
+  --mode full \
+  --model_dir "/workspace/ai_imaging_models/models" \
+  --cht_starting_model none \
+  --hspc_starting_model none \
+  --cht_model_architecture Unet \
+  --hspc_model_architecture Unet \
+  --rgb_to_grey stdgreyconv \
+  --cht_aug_type normalize_original \
+  --hspc_aug_type normalize_original \
+  --cutoff 2048 \
+  --cht_lr 2e-4 \
+  --hspc_lr 2e-4 \
+  --cht_number_non_improve 10 \
+  --hspc_number_non_improve 20 \
+  --cht_batch_size 16 \
+  --hspc_batch_size 32 \
+  --perc_test 0.10 \
+  --perc_val 0.10

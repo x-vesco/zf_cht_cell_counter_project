@@ -242,11 +242,21 @@ def dir_image_proc_cht(root_dir,
             bw = area_closing(bw, area_threshold = 100) ## closing
             bw = remove_small_objects(bw, min_size = 20) ## removing any small images
             labels_fish = label(bw)
+            
+            ## to calculate centoid to rotate w/ fish comparision
             regions_fish = regionprops(labels_fish)
-            poss_fish_body = max(regions_fish, key=lambda r: r.area) ## getting object with largest area
-        
-            ## calculate centroid of fish 
-            y_fish, x_fish = poss_fish_body.centroid
+            h, w = img_np_grey.shape[:2]
+            
+            if len(regions_fish) == 0:
+                y_fish, x_fish = (h / 2.0, w / 2.0)
+                fish_found = False
+            else:
+                ## getting object with largest area
+                poss_fish_body = max(regions_fish, key=lambda r: r.area) 
+                ## calculate centroid of fish 
+                y_fish, x_fish = poss_fish_body.centroid
+                fish_found = True
+                
             ## find the largest region of cht 
             largest_region = max(regions, key=lambda r: r.area)
             ## calculate centroid of cht mask
@@ -749,8 +759,8 @@ def assemble_probs_per_dir(image_dir: str,
                            cht_final_dim: Union[int, Tuple[int, int]],
                            validation: bool = True,
                            cellprob_thresholds: list = [0.5],
-                           med_cell_area = 10,
-                           ninety_five_perc_area = 15,
+                           med_cell_area: float = 10,
+                           ninety_five_perc_area: float = 15,
                            thesholds: list = [0.25, 0.50, 0.75], 
                            metric_save_name = None,
                            target_sub_dir = None,
@@ -856,18 +866,5 @@ def assemble_probs_per_dir(image_dir: str,
     print(f"Saving {term} to:", metric_output_csv)
     print(f"{term} DataFrame shape:", ap_metrics_df.shape)
     ap_metrics_df.to_csv(metric_output_csv, index=False)
-    ## so we can save it in the finetune.py
+
     return metric_output_csv 
-                           
-# # add this import so we can explicitly display figures
-# from IPython.display import display
-
-## example training setup if using masks truths that are from inference 
-# root_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_test_images_original_size_masks'
-# cht_train_dir = '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_images_rotated_padded_by_predictions'
-# patch_dir  =  '~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/cht_hspcs_patches_all'
-# dir_image_proc_cht(root_dir = root_dir, cht_train_dir = cht_train_dir, patch_dir = patch_dir, print_img = False)
-
-
-
-

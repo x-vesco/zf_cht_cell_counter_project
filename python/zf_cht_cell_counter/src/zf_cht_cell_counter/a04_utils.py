@@ -14,7 +14,7 @@ import torch
 import torch.nn.functional as F
 import torchvision.transforms.functional as TF
 from torchvision.transforms import Resize, InterpolationMode, Grayscale
-from typing import Optional
+from typing import Optional, Union, Any, Dict
 import shutil
 from pathlib import Path
 
@@ -182,76 +182,102 @@ def _true_positive(iou, th):
     tp = match_ok.sum()
     return tp
 ####---------------------END OF CELLPOSE METRICS--------------------------######
+   
+def compute_pos_weight(
+    dir,
+    mask_type="hspc",
+    mask_suffix="_seg.npy",
+    squareroot=True,
+    threshold=124,
+):
+    """
+    Computes a positive class weight for imbalanced segmentation.
 
-def compute_pos_weight(dir, 
-                      mask_type = "hspc", 
-                      mask_suffix = "_seg.npy", 
-                      squareroot = True):
-    '''
-    Computes the positive weight for a given directory -- allows for appropiate
-    penalty for false negatives
-    args:
-      directory (where all training images/masks are)
-      mask_type (str): hspc or tail -- semantic segmenation ROI
-      sqrt (take square-root of pos_weight) False = neg/(pos*2)
-    '''
-    # calculating average weight for class imbalence
-    if not os.path.exists(dir):
-      dir = os.path.expanduser(dir)
+    For HSPC:
+      - If a corresponding CHT mask exists (*_mask.png), negatives are computed within the CHT region.
+      - Otherwise negatives are computed over the whole image/mask array.
 
-    all_weights = []
-    dir_terms = os.listdir(dir)
-    threshold = 124 
-    for filename in dir_terms:
-      if filename.endswith(mask_suffix):
-          mask_path = os.path.join(dir, filename)
-          cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
-          if mask_type == "tail":
-              mask = Image.open(mask_path).convert("L")
-              mask_array = np.array(mask)
-              mask_np_binary = (mask_array > threshold).astype(np.uint8)
-              pos_pixels = np.count_nonzero(mask_np_binary)
-              neg_pixels = (np.size(mask_np_binary))-pos_pixels
-          elif mask_type == "hspc" and os.path.exists(cht_region_path):
-              cht = Image.open(cht_region_path).convert("L")
-              cht_array = np.array(cht)
-              cht_np_binary = (cht_array > 0).astype(np.uint8)
-              hspc_np = np.load(mask_path, allow_pickle=True)
-              if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
-                  hspc_np = hspc_np.item()
-              if isinstance(hspc_np, dict):
-                  hspc_np = hspc_np["masks"]
-              hspc_np_binary = (hspc_np > 0).astype(int)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = np.count_nonzero(cht_np_binary)-pos_pixels
-          elif mask_type == "hspc" and not os.path.exists(cht_region_path):
-              hspc_np = np.load(mask_path, allow_pickle=True)
-              if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
-                  hspc_np = hspc_np.item()
-              if isinstance(hspc_np, dict):
-                  hspc_np = hspc_np["masks"]
-              hspc_np_binary = (hspc_np > 0).astype(int)
-              pos_pixels = np.count_nonzero(hspc_np_binary)
-              neg_pixels = (np.size(hspc_np_binary))-pos_pixels
-          else:
-              raise ValueError('mask_type: {mask_type} must be either "tail" or "hspc"')
-          if pos_pixels == 0:
-              print(f"No positive pixels in {filename}")
-          else:    
-              all_weights.append(neg_pixels/(pos_pixels*2))
+    Returns:
+      float pos_weight (>= 1.0)
+    """
+    dir = Path(os.path.expanduser(str(dir)))
+    if not dir.exists():
+        raise FileNotFoundError(f"Directory not found: {dir}")
+    if not dir.is_dir():
+        raise NotADirectoryError(f"Not a directory: {dir}")
+
+    pos_pix_count = 0
+    neg_pix_count = 0
+    n_masks = 0
+
+    for p in dir.iterdir():
+        if not p.name.endswith(mask_suffix):
+            continue
+
+        cht_region_path = Path(str(p).replace("_seg.npy", "_mask.png"))
+
+        # --- tail masks stored as images ---
+        if mask_type == "tail":
+            mask = Image.open(p).convert("L")
+            mask_array = np.array(mask)
+            mask_np_binary = (mask_array > threshold).astype(np.uint8)
+
+            pos_pixels = int(np.count_nonzero(mask_np_binary))
+            neg_pixels = int(mask_np_binary.size - pos_pixels)
+
+        # --- hspc masks stored as npy ---
+        elif mask_type == "hspc":
+            hspc_np = np.load(p, allow_pickle=True)
+
+            # unwrap { "masks": ... } if present
+            if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
+                hspc_np = hspc_np.item()
+            if isinstance(hspc_np, dict):
+                hspc_np = hspc_np["masks"]
+
+            hspc_np_binary = (hspc_np > 0).astype(np.uint8)
+            pos_pixels = int(np.count_nonzero(hspc_np_binary))
+
+            if cht_region_path.exists():
+                cht = Image.open(cht_region_path).convert("L")
+                cht_np_binary = (np.array(cht) > 0).astype(np.uint8)
+                cht_pos = int(np.count_nonzero(cht_np_binary))
+
+                neg_pixels = max(cht_pos - pos_pixels, 0)
+            else:
+                neg_pixels = int(hspc_np_binary.size - pos_pixels)
+
+        else:
+            raise ValueError(f'mask_type must be "tail" or "hspc", got: {mask_type!r}')
+
+        # skip empty/unreadable cases
+        if pos_pixels < 0 or neg_pixels < 0:
+            continue
+
+        pos_pix_count += pos_pixels
+        neg_pix_count += neg_pixels
+        n_masks += 1
+
+    if n_masks == 0:
+        print("No masks found — using pos_weight = 1.0")
+        return 1.0
+
+    if pos_pix_count < 1 or neg_pix_count < 1:
+        print(f"pos pix count: {pos_pix_count} neg pix count: {neg_pix_count} — using pos_weight = 1.0")
+        return 1.0
+
+    chosen_weight = neg_pix_count / pos_pix_count
+
+    form_str = "Neg/Pos"
+    if squareroot:
+        chosen_weight = math.sqrt(max(chosen_weight, 1e-12))
+        form_str = f"sqrt({form_str})"
+
+    print(f"Positive Weight Calculated as {form_str} = {chosen_weight} "
+          f"(pos={pos_pix_count}, neg={neg_pix_count}, n_masks={n_masks})")
           
-    if all_weights:
-        if squareroot:
-            chosen_weight = sqrt(sum(all_weights) / len(all_weights))
-            print(f"The weight of the is Sqrt(Neg/(Pos*2)) or {chosen_weight}")
-        if not squareroot:
-            chosen_weight = sum(all_weights) / len(all_weights)
-            print(f"The weight of the is Neg/(Pos*2) or {chosen_weight}")
-    else:
-        print("No valid masks found — using pos_weight = 1")
-        chosen_weight = float(1)
-        
-    return(chosen_weight)    
+    return float(chosen_weight)
+
 
 def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     '''
@@ -293,6 +319,65 @@ def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     
     return float(avg_max_feret), max_feret_min_ax_ratio
     
+def resize_patch_height_by_cell(
+    train_dir: Union[str, os.PathLike, Path],
+    original_ph: int,
+    original_cell_area: float,
+    min_ph: int = 64,
+    max_ph: int | None = None,
+    comp_area: int | None = None) -> int:
+    """
+    Scale patch height based on (median) cell area.
+    """
+
+    ## calculate cell areas 
+    if comp_area is None:
+        
+        train_dir = Path(train_dir).expanduser()
+        seg_files = list(train_dir.rglob("*_seg.npy"))
+        
+        cell_areas: list[float] = []
+        for pth in seg_files:
+            if not pth.exists():
+                continue
+            hspc_np = np.load(pth, allow_pickle=True) ## load in hspcs masks numpy obj
+            
+            if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
+                hspc_np = hspc_np.item()
+            if isinstance(hspc_np, dict):
+                hspc_np = hspc_np["masks"]
+            
+            if hspc_np is None or np.size(hspc_np) == 0:
+                continue ## skip meaningless 
+        
+            cell_areas.extend(r.area for r in regionprops(hspc_np))
+        
+        if len(cell_areas) < 1:
+            print(f"NO CELL AREAS FOUND:Patches keep original dimension {original_ph}x{original_ph}")
+            return original_ph
+          
+        comp_area = float(np.median(cell_areas))
+        p95_area = float(np.percentile(cell_areas, 95))
+    else:
+        p95_area = comp_area * 1.75 ## for run_unet where they cannot reasonably estimate p95
+
+    ## guarding against non-finite values
+    if not np.isfinite(comp_area) or not np.isfinite(original_cell_area) or comp_area <= 0 or original_cell_area <= 0:
+        return original_ph
+
+    linear_scale = round(math.sqrt(comp_area / original_cell_area))
+    if linear_scale == 1:
+        print(f"Patches keep original dimension {original_ph}x{original_ph}")
+        return original_ph
+    
+    new_ph = int(original_ph * linear_scale)
+    new_ph = max(min_ph, new_ph)
+    if max_ph is not None:
+        new_ph = min(max_ph, new_ph)
+    
+    ## our new patch height that reflects greater size
+    print(f"Patches will be {new_ph}x{new_ph}: New cell area {comp_area} pix compared to {original_cell_area} pix")
+    return new_ph, comp_area, p95_area
 
   
 ### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
@@ -543,6 +628,92 @@ def map_rois_full_to_canvas_simple(  # (N,2) as [[x,y],...] in ORIGINAL full ima
     print(y,x)
     return np.column_stack([y, x])
 
+def segment_cells_watershed_from_probs_rel(
+    *,
+    img_np: np.ndarray,
+    y_probs: np.ndarray,
+    cell_prob: float,
+    med_cell_area: float,
+    ninety_five_perc_area: float,
+    cht_binary_np: Optional[np.ndarray] = None,
+    thr_percentile: float = 50.0, ## percentile to 50th 
+    minsize_frac_area: float = 0.25, ## minimal fraction area
+    min_distance_frac_radius: float = 0.5, ## minimum frac of cell radius to count as diff points in watershed
+    niter: int = 20,
+    eps: float = 1e-12,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if img_np.ndim != 2:
+        raise ValueError(f"img_np must be 2D, got shape {img_np.shape}")
+    if y_probs.shape != img_np.shape:
+        raise ValueError(f"y_probs shape {y_probs.shape} must match img_np {img_np.shape}")
+
+    ## binary mask from probs -- restrict to CHT, if possible
+    yb = (y_probs >= float(cell_prob))
+    if cht_binary_np is not None:
+        if cht_binary_np.shape != img_np.shape:
+            raise ValueError("cht_binary_np must match img_np shape")
+        yb = yb & cht_binary_np.astype(bool)
+
+    ## remove small objects
+    min_size_px = max(4, int(round(minsize_frac_area * float(med_cell_area))))
+    yb = remove_small_objects(yb, min_size=min_size_px)
+
+    if not np.any(yb):
+        empty = np.zeros_like(img_np, dtype=np.int32)
+        fps_mask = fps_whole_one_img(
+            wshd_mask=empty,
+            img_np=img_np,
+            med_cell_area=med_cell_area,
+            ninety_five_perc_area=ninety_five_perc_area,
+            niter=niter,
+        )
+
+        return empty, fps_mask, empty
+
+    # 3) connected components for label-wise peak selection
+    cc_label_mask = sk_label(yb)
+    n_cc = int(cc_label_mask.max())
+
+    # 4) min_distance from fraction of cell radius
+    cell_radius = float(np.sqrt(float(med_cell_area) / np.pi))
+    min_distance = max(1, int(round(min_distance_frac_radius * cell_radius)))
+
+    # 5) convert percentile intensity -> threshold_rel (0..1)
+    vals = img_np[yb]
+    vmax = float(np.max(vals)) if vals.size else 0.0
+    vperc = float(np.percentile(vals, thr_percentile)) if vals.size else 0.0
+    thr_rel = 0.0 if vmax <= eps else float(np.clip(vperc / (vmax + eps), 0.0, 1.0))
+
+    coords = peak_local_max(
+        img_np,
+        labels=cc_label_mask,
+        threshold_rel=thr_rel,
+        min_distance=min_distance,
+        exclude_border=False,
+    )
+
+    local_max = np.zeros_like(yb, dtype=bool)
+    if coords.size:
+        local_max[tuple(coords.T)] = True
+    markers = ndi_label(local_max)[0]
+
+    # if no peaks found
+    if markers.max() == 0:
+        markers = cc_label_mask.copy()
+
+    watershed_mask = watershed(-img_np, markers=markers, mask=yb)
+    watershed_mask, _, _ = relabel_sequential(watershed_mask)
+
+    fps_mask = fps_whole_one_img(
+        wshd_mask=watershed_mask,
+        img_np=img_np,
+        med_cell_area=med_cell_area,
+        ninety_five_perc_area=ninety_five_perc_area,
+        niter=niter,
+    )
+
+    return cc_label_mask, watershed_mask.astype(np.int32), fps_mask
+
 
 def compute_annot_agreement_hungarian(roi_dir: str, 
                                       root_dir: str, 
@@ -550,6 +721,9 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                       name_of_annotator = "johndoe",
                                       print_overlap_img = True, 
                                       min_pos_dis:int = 3,
+                                      cellprob_threshold: float = 0.5, 
+                                      med_cell_area: float = 9.5, 
+                                      ninety_five_perc_area: float = 15.0,
                                       cht_rot_df: Optional[pd.DataFrame] = None,
                                       ground_truth: str = "roi_dir",
                                       save_dir: str = "roi_dir",
@@ -642,49 +816,16 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                     ig = imread(img_path)
                     img_np = rgb2gray(ig)
                     y_probs = np.load(npy_path, allow_pickle=True)
-                    yb = (y_probs >= 0.50).astype(np.uint8)
-                    if os.path.exists(cht_path):
-                        cht_binary_np = imread(cht_path)
-                        if cht_binary_np.max() > 1:
-                            cht_binary_np = (cht_binary_np > 127).astype(np.uint8)
-                            cht_binary_np = cht_binary_np.squeeze()
-                        yb = yb * cht_binary_np.astype(np.uint8)
-        
-                    ## baseline connected components 
-                    cc_label_mask, n_cells = sk_label(yb, return_num = True)
-                    ## do not want cc_label_mask with many 1-pixel peaks
-                    if np.max(cc_label_mask) > 1:
-                        cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
-                        cc_label_mask, _, _ = relabel_sequential(cc_label_mask_no_smalls)
-            
-                    # intensity-based peaks per component
-                    coords = peak_local_max(
-                        image = img_np,
-                        labels=cc_label_mask, 
-                        threshold_rel = 0.3,
-                        min_distance=2, 
-                        num_peaks_per_label=5)
-                    
-                    # coords to marker image
-                    local_max = np.zeros_like(img_np, dtype=bool)
-                    local_max[tuple(coords.T)] = True
-                    markers = ndi_label(local_max)[0]
-                    
-                    # apply watershed (only inside mask)
-                    watershed_mask = watershed(-img_np, markers=markers, mask=yb)
-                    watershed_mask, _, _ = relabel_sequential(watershed_mask)
-        
-                    ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
-                    if np.max(watershed_mask) > 1:
-                        watershed_mask = remove_small_objects(watershed_mask, min_size=4)
-                    watershed_min = watershed_mask.astype(np.int32) * ((yb > 0).astype(np.int32))
-                    watershed_min, _, _ = relabel_sequential(watershed_min)
 
-                    cell_seg = fps_whole_one_img(wshd_mask=watershed_min, 
-                                                img_np=img_np,
-                                                med_cell_area=9.5, 
-                                                ninety_five_perc_area=18,
-                                                niter = 20)            
+                    ## FPS after watershed here is cell_seg!!!!
+                    cc_label_mask, watershed_mask, cell_seg = segment_cells_watershed_from_probs_rel(
+                                                              img_np=img_np,
+                                                              y_probs=y_probs,
+                                                              cell_prob=cellprob_threshold,
+                                                              med_cell_area=med_cell_area,
+                                                              ninety_five_perc_area=ninety_five_perc_area
+                                                              )
+                                                              
                 else:
                     cell_seg = np.load(npy_path, allow_pickle=True)
                     if not simp_npy:
@@ -1048,34 +1189,62 @@ def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
     if np.issubdtype(arr.dtype, np.floating):
         return False
 
-def check_sigmoid(x, threshold = 0.95):
+def check_sigmoid(x, threshold: float = 0.95):
     """
-    applies sigmoid only if input doesn't appear already sigmoid-transformed.
-    args:
-        x (np.ndarray or torch.Tensor): Input data.
-        threshold (flt): Proportion of values in (0.01, 0.99) required to assume sigmoid was already applied.
-        
-    returns:
-        sigmoid - transformed value if <threshold of values are b/w 0-1
-            in original provided format
+    Apply sigmoid only if x does NOT already look like probabilities.
+
+    - If x is integer/bool: return as-is.
+    - If x is float and all finite and in [0,1]:
+        - If it looks like a *mask* (mostly exactly 0/1), return as-is.
+        - Else if enough values are strictly inside (0.01,0.99), assume already sigmoid and return.
+    - Otherwise apply sigmoid.
     """
-    if isinstance(x, torch.Tensor): # tensor
+    if isinstance(x, torch.Tensor):
+        if x.dtype in (torch.bool, torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8):
+            return x
+
+        # sigmoid for all non-finite
+        if not torch.isfinite(x).all():
+            return torch.sigmoid(x)
+
         in_range = (x >= 0) & (x <= 1)
         if torch.all(in_range):
+            # checking if binary mask
+            prop_binary = ((x == 0) | (x == 1)).float().mean()
+            if prop_binary > 0.98:
+                return x
+
             prop_midrange = ((x > 0.01) & (x < 0.99)).float().mean()
             if prop_midrange > threshold:
                 return x
-        return F.sigmoid(x)
-    elif isinstance(x, np.ndarray): # np array
-          ## skip integer labelled values
+
+        return torch.sigmoid(x)
+
+    elif isinstance(x, np.ndarray):
+        # integer/bool arrays: leave alone
+        if np.issubdtype(x.dtype, np.integer) or x.dtype == np.bool_:
+            return x
+
+        # only should be float arrays if need transformation
         if not np.issubdtype(x.dtype, np.floating):
             return x
+
+        if not np.isfinite(x).all():
+            return 1.0 / (1.0 + np.exp(-x))
+
         in_range = (x >= 0) & (x <= 1)
         if np.all(in_range):
+            prop_binary = np.mean((x == 0) | (x == 1))
+            if prop_binary > 0.98:
+                return x
+
             prop_midrange = np.mean((x > 0.01) & (x < 0.99))
             if prop_midrange > threshold:
                 return x
-        return 1 / (1 + np.exp(-x))
+
+        # sigmoid (simple; can swap for stable sigmoid if needed)
+        return 1.0 / (1.0 + np.exp(-x))
+
     else:
         raise TypeError("Input must be a torch.Tensor or numpy.ndarray")
 
@@ -1322,47 +1491,15 @@ def compare_instance_seg(y_pred,
         else:  
             ## make sure only predicted cells are in cht  
             for cell_prob in cellprob_thresholds:
-                print(f"Analyzing {cell_prob} Cell Probability")
-                yb = (y_probs >= cell_prob).astype(np.uint8)
-                if cht_bin is not None:
-                    yb = yb * cht_binary_np.astype(np.uint8)
-    
-                ## baseline connected components 
-                cc_label = sk_label(yb, return_num = True)
-                cc_label_mask, n_cells = cc_label
-                ## do not want cc_label_mask with many 1-pixel peaks
-                if np.max(cc_label_mask) > 1:
-                    cc_label_mask_no_smalls = remove_small_objects(cc_label_mask, min_size=4)
-                    cc_label_mask, _, _ = relabel_sequential(cc_label_mask_no_smalls)
-        
-                # intensity-based peaks per component
-                coords = peak_local_max(
-                    img_np,
-                    labels=cc_label_mask, 
-                    threshold_rel = 0.3,
-                    min_distance=2, 
-                    num_peaks_per_label=5)
-                
-                # coords to marker image
-                local_max = np.zeros_like(img_np, dtype=bool)
-                local_max[tuple(coords.T)] = True
-                markers = ndi_label(local_max)[0]
-                
-                # apply watershed (only inside mask)
-                watershed_mask = watershed(-img_np, markers=markers, mask=yb)
-                watershed_mask, _, _ = relabel_sequential(watershed_mask)
-    
-                ## make sure watershed mask inside ypd_cpy, which means only in cht_binary_np
-                if np.max(watershed_mask) > 1:
-                    watershed_mask = remove_small_objects(watershed_mask, min_size=4)
-                watershed_min = watershed_mask.astype(np.int32) * ((yb > 0).astype(np.int32))
-                watershed_min, _, _ = relabel_sequential(watershed_min)
-    
-                fps_mask =fps_whole_one_img(wshd_mask = watershed_min, 
-                                            img_np = img_np,
-                                            med_cell_area = med_cell_area, 
-                                            ninety_five_perc_area= ninety_five_perc_area,
-                                            niter = 20)
+
+                cc_label_mask, watershed_mask, fps_mask = segment_cells_watershed_from_probs_rel(
+                                                          img_np=img_np,
+                                                          y_probs=y_probs,
+                                                          cell_prob=cell_prob, ##iterate thru
+                                                          med_cell_area=med_cell_area,
+                                                          ninety_five_perc_area=ninety_five_perc_area
+                                                          )
+
                 if save_fps_dir is not None:  
                     dpi = 300  #put to 600 depending if need for pub
                     splatter_img = randomized_label_map(fps_mask)
@@ -1386,54 +1523,54 @@ def compare_instance_seg(y_pred,
                     ig_pil.close()
                     splatter_img.close()
 
-            if mk is None:
-                fps_cellseg = regionprops(fps_mask)
-                
-                all_max_feret_diams = []
-                all_min_ax_lens = []
-                for f in fps_cellseg:
-                    all_max_feret_diams.append(f.feret_diameter_max) 
-                    all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
-                sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
-                sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
-                avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
-                avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
-                cell_count = len(np.unique(fps_mask)) - 1 
-                cell_max = np.max(fps_mask)
-                metric_dict = {
-                  "file": img_name,
-                  "method": "connected_comp_fps",
-                  "cellprob_threshold": cell_prob,
-                  "cell_count": cell_count,
-                  "sd_max_feret": sd_max_feret,
-                  "sd_min_ax_len": sd_min_ax_len,
-                  "avg_max_feret": avg_max_feret,
-                  "avg_min_ax_len": avg_min_ax_len,
-                }
-                all_metrics.append(metric_dict)
-  
-            else:    
-                inst_masks =  {
-                "connected_comp": cc_label_mask,
-                "watershed_min_4": watershed_min,
-                "fps": fps_mask,
-                }
-                
-                for name, array in inst_masks.items(): 
-                    for thresh in thresholds:
-                        ap, tp, fp, fn = map(float, average_precision(mask_np, array, threshold=thresh))
-                        all_metrics.append({
-                            "file": img_name,
-                            "threshold": float(thresh),
-                            "cellprob_threshold": float(cell_prob),
-                            "epoch": int(epoch),
-                            "inst_seg_type": name,
-                            "train_test": train_test,
-                            "ap": ap,
-                            "tp": tp,
-                            "fp": fp,
-                            "fn": fn,
-                        })
+                if mk is None:
+                    fps_cellseg = regionprops(fps_mask)
+                    
+                    all_max_feret_diams = []
+                    all_min_ax_lens = []
+                    for f in fps_cellseg:
+                        all_max_feret_diams.append(f.feret_diameter_max) 
+                        all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
+                    sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
+                    sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
+                    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
+                    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
+                    cell_count = len(np.unique(fps_mask)) - 1 
+                    cell_max = np.max(fps_mask)
+                    metric_dict = {
+                      "file": img_name,
+                      "method": "connected_comp_fps",
+                      "cellprob_threshold": cell_prob,
+                      "cell_count": cell_count,
+                      "sd_max_feret": sd_max_feret,
+                      "sd_min_ax_len": sd_min_ax_len,
+                      "avg_max_feret": avg_max_feret,
+                      "avg_min_ax_len": avg_min_ax_len,
+                    }
+                    all_metrics.append(metric_dict)
+      
+                else:    
+                    inst_masks =  {
+                    "connected_comp": cc_label_mask,
+                    "watershed_min_4": watershed_mask,
+                    "fps": fps_mask,
+                    }
+                    
+                    for name, array in inst_masks.items(): 
+                        for thresh in thresholds:
+                            ap, tp, fp, fn = map(float, average_precision(mask_np, array, threshold=thresh))
+                            all_metrics.append({
+                                "file": img_name,
+                                "threshold": float(thresh),
+                                "cellprob_threshold": float(cell_prob),
+                                "epoch": int(epoch),
+                                "inst_seg_type": name,
+                                "train_test": train_test,
+                                "ap": ap,
+                                "tp": tp,
+                                "fp": fp,
+                                "fn": fn,
+                            })
 
                         
     metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
@@ -1721,34 +1858,15 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     ## now generate _mask.png images from .json for CHT annotations
     prp.gen_all_labelme(str(new_dir))          
 
-# root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
-# roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
-# compute_annot_agreement_hungarian(roi_dir = roi_dir,
-#                             root_dir = root_dir,
-#                             simp_npy = False,
-#                             name_of_annotator = "johndoe",
-#                             print_overlap_img = True,
-#                             min_pos_dis = 5)
-
-# dir = ("/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/wgt_stch_hspcs_patch")
-
-# chosen_weight = compute_pos_weight(dir, mask_type = "hspc", mask_suffix = "_seg.npy", squareroot = True)
-# cell_diam, ratio =  calc_average_cell_diameter(dir, cell_ext = "_seg.npy")
-# 
-# make_and_save_weights(dir,
-#                       sigma=cell_diam,
-#                       maximum=chosen_weight,
-#                       print_img=False,
-#                       cell_ext = "_seg.npy",
-#                       new_ext = "_weight.npy")
-
 def get_model_path(model_pth, model_root, hf_id, hf_repo):
     ## for loading models 
     from huggingface_hub import hf_hub_download
     from pathlib import Path
     
+      ## default for 'none' arg in finetune_unet
     if model_pth is None:
         return None
+      
     if (Path(model_root) / model_pth).exists():
         ph = Path(model_root / model_pth)
     else:
@@ -1889,7 +2007,7 @@ def export_nd2_channel_mips(
             rgb_u8 = (np.clip(rgb_mip, 0, 1) * 255).astype(np.uint8)
             Image.fromarray(rgb_u8).save(out_dir / f"{f.stem}_full.png")
                 
-    new_cht_final_dim = np.percentile(widths, 95)   
+    new_cht_final_dim = int(np.percentile(widths, 95)) 
     print(f"Changing CHT final dimension to {new_cht_final_dim} reflecting directory")  
-    return int(new_cht_final_dim)
+    return new_cht_final_dim
 

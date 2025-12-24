@@ -3,7 +3,60 @@ from pathlib import Path
 import subprocess
 import os 
 from textwrap import dedent
+from typing import Iterable, Union, List
 
+def count_imgs(d, ext: str):
+    d = Path(d)
+    if not d.is_dir():
+        return 0
+    ext = ext.lower()
+    return sum(
+        1
+        for p in d.iterdir()
+        if p.is_file()
+        and p.suffix.lower() == ext
+        and not p.name.lower().endswith(("_mask" + ext, "_cellseg" + ext, "_full" + ext))
+    )
+
+def list_images(
+    path: Union[str, Path],
+    extensions: Iterable[str] = (".png",),
+    mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full"),
+) -> List[str]:
+    """
+    Return a sorted list of full filepaths.
+      - If `path` is a dir: list files with specified extensions (non-recursive),
+        excluding files ending with any of {mask_suffix}{ext}.
+      - If `path` is a file: include only if it matches the filters.
+      - If `path` doesn't exist: return [].
+    """
+    p = Path(path)
+    exts = {e.lower() for e in extensions}
+
+    # Normalize mask suffixes to a tuple of lowercase strings
+    if isinstance(mask_suffixes, (str, bytes)):
+        suffixes = (mask_suffixes.lower(),)
+    else:
+        suffixes = tuple(s.lower() for s in mask_suffixes)
+
+    def ok_file(fp: Path) -> bool:
+        if not fp.is_file():
+            return False
+        ext = fp.suffix.lower()
+        if ext not in exts:
+            return False
+        name = fp.name.lower()
+        # exclude e.g. *_mask.png or *_cellseg.png or *_full.png
+        if any(name.endswith(s + ext) for s in suffixes):
+            return False
+        return True
+
+    if p.is_file():
+        return [str(p.resolve())] if ok_file(p) else []
+    if p.is_dir():
+        files = [fp for fp in p.glob("*") if ok_file(fp)]
+        files.sort(key=lambda x: x.name.lower())
+        return [str(fp.resolve()) for fp in files]
 
 def build_parser():
     parser = argparse.ArgumentParser(description='Finetuning a pre-trained model to quantify the number of HSPCs in a given CHT image by providing ground truth labels')
@@ -164,12 +217,6 @@ def cli(args):
     if args.hspc_starting_model == "none":
         args.hspc_starting_model = None
     
-     ## nd2-specific channels
-    cht_nd2_chan = args.cht_nd2_chan
-    hspc_nd2_chan = args.hspc_nd2_chan
-    cht_nd2_chan_color = args.cht_nd2_chan_color
-    hspc_nd2_chan_color = args.hspc_nd2_chan_color
-
     model_root = Path('/workspace/ai_imaging_models/models')
     
     hspc_model_name = None
@@ -193,13 +240,14 @@ def cli(args):
         large_cht_model_name = None
     else:    
         raise ValueError(f"Arguement --cht_starting_model is needed: currently {args.cht_starting_model}")        
+    
     if args.hspc_starting_model == "keyence":
         hspc_model_name = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
         args.hspc_aug_type = "original"
         args.hspc_rgb_to_grey = "stdgreyconv" 
         args.cht_model_architecture = "Unet"
-        patch_height = 96
-        cht_final_dim = 640
+        patch_height = int(96)
+        cht_final_dim = int(640)
         med_cell_area = 9.239933101762512
         ninety_five_perc_area = 14.0
     elif args.hspc_starting_model == "chem_screen":
@@ -207,8 +255,8 @@ def cli(args):
         hspc_aug_type = "original"
         hspc_rgb_to_grey = "stdgreyconv"
         args.hspc_model_architecture = "Unet"
-        patch_height = 128
-        cht_final_dim = 1286
+        patch_height = int(128)
+        cht_final_dim = int(1286)
         med_cell_area = 10.580242861831309
         ninety_five_perc_area = 18.0
     elif args.hspc_starting_model == "combined":
@@ -216,7 +264,7 @@ def cli(args):
         args.hspc_aug_type = "original"
         args.hspc_rgb_to_grey = "stdgreyconv"
         args.hspc_model_architecture = "Unet"        
-        patch_height = 128
+        patch_height = int(128)
         cht_final_dim = None
         med_cell_area = 9.910088
         ninety_five_perc_area = 16.0   
@@ -227,10 +275,8 @@ def cli(args):
         med_cell_area = None
         ninety_five_perc_area = None   
     else:
-        raise ValueError(f"Arguement --hspc_img_type is needed: currently {args.hspc_img_type}")
+        raise ValueError(f"Arguement --hspc_starting_model is needed: currently {args.hspc_starting_model}")
     
-
-        
     img_dir = Path(args.img_dir).expanduser().resolve()
     inf_dir = Path(args.inf_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
@@ -248,7 +294,7 @@ def cli(args):
     ### THIS IS WHERE WE NEED TO OPEN LABELME
     ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
     
-    if cht_nd2_chan is not None:
+    if args.cht_nd2_chan is not None:
         needed_exts = ("_seg.npy", ".json", "_full.png")
     else:
         needed_exts = ("_seg.npy", ".json")
@@ -261,7 +307,7 @@ def cli(args):
                             perc_test = args.perc_test,
                             perc_val = args.perc_val,
                             max_dim = args.cutoff,
-                            nd2_chan = cht_nd2_chan)
+                            nd2_chan = args.cht_nd2_chan)
                             
     retrained_cht_model_path=unf.train_unet(root_dir = inf_dir/ "full_img_split",
                                             model_path = model_dir,
@@ -275,11 +321,12 @@ def cli(args):
                                             fract_cell_threshold=0.7,
                                             needs_interpol = False,
                                             mask_type = "tail",
+                                            implementation = args.cht_model_architecture,
                                             weighted_BCEWithLogitsLoss = True,
                                             starting_model = cht_model_path,
                                             number_non_improve = args.cht_number_non_improve,
-                                            nd2_chan = cht_nd2_chan,
-                                            nd2_chan_color = cht_nd2_chan_color)
+                                            nd2_chan = args.cht_nd2_chan,
+                                            nd2_chan_color = args.cht_nd2_chan_color)
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
     ## test UNET and prints out and saves highest threshold for CHT model
@@ -297,8 +344,8 @@ def cli(args):
                                       save_prob_maps = False, 
                                       cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
                                       validation = False,
-                                      nd2_chan = cht_nd2_chan,
-                                      nd2_chan_color = cht_nd2_chan_color)
+                                      nd2_chan = args.cht_nd2_chan,
+                                      nd2_chan_color = args.cht_nd2_chan_color)
                                       
     if (Path(inf_dir) / "full_img_split" / "large_imgs").is_dir() and any((Path(inf_dir) / "full_img_split" / "large_imgs").glob("*.png")):
         if nd2_chan is not None:
@@ -322,6 +369,7 @@ def cli(args):
                                                       fract_cell_threshold=0.7,
                                                       needs_interpol = False,
                                                       mask_type = "tail",
+                                                      implementation = args.cht_model_architecture,
                                                       weighted_BCEWithLogitsLoss = True,
                                                       starting_model = large_cht_model_path,
                                                       number_non_improve = args.cht_number_non_improve)
@@ -337,7 +385,7 @@ def cli(args):
                                                               needs_interpol = False,
                                                               mask_type = "tail",
                                                               weighted_BCEWithLogitsLoss = True, 
-                                                              implementation = "Unet", 
+                                                              implementation = args.cht_model_architecture, 
                                                               save_prob_maps = False, 
                                                               cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
                                                               validation = False)
@@ -347,23 +395,51 @@ def cli(args):
             if large_img_group.exists() and all_img_group.exists():
                 shutil.copytree(large_img_group, all_img_group, dirs_exist_ok=True) 
             print(f"Processing: {t} images")
-    if hspc_nd2_chan is not None:         
+    if args.hspc_nd2_chan is not None:         
         print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
         
-    if hspc_nd2_chan is not None:
+    if args.hspc_nd2_chan is not None:
         poss_cht = 0
         for t in ("train", "test", "validation"):
             cht = utils.export_nd2_channel_mips(nd2_dir = inf_dir / "full_img_split" / t,
-                                                    channel = hspc_nd2_chan,
+                                                    channel = args.hspc_nd2_chan,
                                                     out_dir = None,
                                                     normalize = True,
                                                     verbose = True,
                                                     save_color_img = True,
-                                                    channel_color= hspc_nd2_chan_color)
+                                                    channel_color= args.hspc_nd2_chan_color)
         cht_final_dim = max(poss_cht, cht)
-        print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
-              
+    
+    comp_area = None
+    p95_area = None
+    original_ph = patch_height
     for t in ("train", "test", "validation"):
+        if t == "train" and args.hspc_starting_model is not None: ## cannot run when no base comparision 
+            resize_output =utils.resize_patch_height_by_cell(train_dir = inf_dir / "full_img_split" / t,
+                                                 original_ph = original_ph,
+                                                 original_cell_area = float(med_cell_area),
+                                                 min_ph = int(patch_height),
+                                                 max_ph = cht_final_dim,
+                                                 comp_area = None)
+            ## handling multiple outputs
+            if isinstance(resize_output, int):
+                patch_height = resize_output
+            elif isinstance(resize_output, (tuple, list)):
+                if len(resize_output) == 3:
+                    patch_height, comp_area, p95_area = resize_output
+            else:
+                raise ValueError(
+                    f"Resizing calc must return an int, or a tuple/list of length 1 or 3; "
+                    f"got length {len(resize_output)}: {resize_output!r}"
+                )
+            
+            ## making sure it is integer 
+            if isinstance(new_ph, int):
+                patch_height = new_ph
+            else: 
+                raise ValueError(f"Output from resizing calc for new patch height must be integer")
+                
+        print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
         patch_height, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
                                                                   cht_train_dir = inf_dir / "crop_and_rotated" / t,
                                                                   patch_dir =  inf_dir / "patches" / t,
@@ -374,6 +450,12 @@ def cli(args):
                      
     print("Now retraining HSPC image directory")  
     
+    ## model must run on original dimensions
+    if original_ph != patch_height:
+        hspc_post_proc_rescale = original_ph
+    else:
+        hspc_post_proc_rescale = None
+      
     retrained_hspc_model_path=unf.train_unet(root_dir = inf_dir / "patches",
                                             model_path = model_dir,
                                             output_path = inf_dir,
@@ -386,10 +468,32 @@ def cli(args):
                                             fract_cell_threshold=0.7,
                                             needs_interpol = False,
                                             mask_type = "hspc",
+                                            implementation = args.hspc_model_architecture,
                                             weighted_BCEWithLogitsLoss = True,
                                             starting_model = hspc_model_path,
-                                            number_non_improve = args.hspc_number_non_improve)
-                                            
+                                            number_non_improve = args.hspc_number_non_improve,
+                                            post_proc_rescale = hspc_post_proc_rescale)
+    
+    ## finding best HSPC threshold by IOU 0.5 F1                                        
+    hspc_high_threshold = unf.test_unet(model_path=retrained_hspc_model_path,
+                                        root_dir=inf_dir / "patches",  
+                                        output_path=inf_dir,
+                                        aug_type=args.hspc_aug_type,
+                                        rgb_to_grey=args.hspc_rgb_to_grey, 
+                                        batch_size=args.hspc_batch_size,
+                                        fract_cell_threshold=0.7,
+                                        needs_interpol=False,
+                                        mask_type="hspc",
+                                        weighted_BCEWithLogitsLoss=True, 
+                                        implementation=args.hspc_model_architecture,
+                                        save_prob_maps=False, 
+                                        cellprob_thresholds=np.arange(0.2, 1.00, 0.05).round(2).tolist(),
+                                        validation=False,
+                                        nd2_chan=args.hspc_nd2_chan,
+                                        nd2_chan_color=args.hspc_nd2_chan_color,
+                                        post_proc_rescale=hspc_post_proc_rescale
+                                        )        
+    
     ## Now validating this new model  
     print("Running full-image validation")
     unf.run_unet(model_path = retrained_hspc_model_path,
@@ -401,81 +505,63 @@ def cli(args):
                   fract_cell_threshold = 0.7,
                   mask_type = "hspc",
                   implementation = args.hspc_model_architecture,
-                  save_prob_maps = True)
+                  save_prob_maps = True, ## _probs.npy used in assembling
+                  post_proc_rescale = hspc_post_proc_rescale)
                   
     retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")
-        
-    if med_cell_area is None:
-        with open(retrained_hspc_json_path, 'r') as hspc_json:
-            hspc_json_dict = json.load(hspc_json)
-        med_cell_area = hspc_json_dict['med_cell_area']
-        ninety_five_perc_area = hspc_json_dict['ninety_five_perc_area']
-        
+    
+    ## all code for assembling cell size images
+    ## -- median cell area to use ---
+    if comp_area is not None:
+        use_cell_med = comp_area
+    elif med_cell_area:
+        use_cell_med = med_cell_area
+    else: 
+        with open(retrained_hspc_json_path, "r") as f:
+            hspc_json_dict = json.load(f)
+        use_cell_med = hspc_json_dict["med_cell_area"]
+    
+    ## --- 95th percentile cell area to use ---
+    if p95_area is not None:
+        use_cell_p95 = p95_area
+    elif ninety_five_perc_area:
+        use_cell_p95 = ninety_five_perc_area
+    else:
+        if hspc_json_dict is None:  # only load if we didn't already
+            with open(retrained_hspc_json_path, "r") as f:
+                hspc_json_dict = json.load(f)
+        use_cell_p95 = hspc_json_dict["ninety_five_perc_area"]
+    
     validation_met_path = cht_proc.assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
                                                            patch_dir =  inf_dir / "patches" / "validation", 
                                                            cht_final_dim = cht_final_dim,                           
                                                            validation = True,
-                                                           cellprob_thresholds = [0.5],
-                                                           med_cell_area = med_cell_area,
-                                                           ninety_five_perc_area = ninety_five_perc_area)
-                                        
-    def count_imgs(d, ext: str):
-        d = Path(d)
-        if not d.is_dir():
-            return 0
-        ext = ext.lower()
-        return sum(
-            1
-            for p in d.iterdir()
-            if p.is_file()
-            and p.suffix.lower() == ext
-            and not p.name.lower().endswith(("_mask" + ext, "_cellseg" + ext, "_full" + ext))
-        )
-    
-    def list_images(
-        path: Union[str, Path],
-        extensions: Iterable[str] = (".png",),
-        mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full"),
-    ) -> List[str]:
-        """
-        Return a sorted list of full filepaths.
-          - If `path` is a dir: list files with specified extensions (non-recursive),
-            excluding files ending with any of {mask_suffix}{ext}.
-          - If `path` is a file: include only if it matches the filters.
-          - If `path` doesn't exist: return [].
-        """
-        p = Path(path)
-        exts = {e.lower() for e in extensions}
-
-        # Normalize mask suffixes to a tuple of lowercase strings
-        if isinstance(mask_suffixes, (str, bytes)):
-            suffixes = (mask_suffixes.lower(),)
-        else:
-            suffixes = tuple(s.lower() for s in mask_suffixes)
-    
-        def ok_file(fp: Path) -> bool:
-            if not fp.is_file():
-                return False
-            ext = fp.suffix.lower()
-            if ext not in exts:
-                return False
-            name = fp.name.lower()
-            # exclude e.g. *_mask.png or *_cellseg.png or *_full.png
-            if any(name.endswith(s + ext) for s in suffixes):
-                return False
-            return True
-    
-        if p.is_file():
-            return [str(p.resolve())] if ok_file(p) else []
-        if p.is_dir():
-            files = [fp for fp in p.glob("*") if ok_file(fp)]
-            files.sort(key=lambda x: x.name.lower())
-            return [str(fp.resolve()) for fp in files]
-
-    if cht_nd2_chan is not None:
+                                                           cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
+                                                           med_cell_area = use_cell_med,
+                                                           ninety_five_perc_area = use_cell_p95)
+    if args.cht_nd2_chan is not None:
         cht_ext = ".nd2"
     else:
         cht_ext = ".png"
+
+    ## loading all variables for train_dims for each model
+    retrained_cht_json_path = str(retrained_cht_model_path).replace("_ckpt.pth", ".json")
+    with open(retrained_cht_json_path, "r") as f:
+        retrained_cht_meta = json.load(f)
+    cht_train_dim = int(retrained_cht_meta.get("train_dim")) 
+      ## if we have a large cht model trained   
+    large_cht_train_dim = None
+    if globals().get("retrained_large_cht_model_path"):
+        retrained_large_cht_json = str(retrained_large_cht_model_path).replace("_ckpt.pth", ".json")
+        with open(retrained_large_cht_json, "r") as f:
+            retrained_large_meta = json.load(f)
+        large_cht_train_dim = int(retrained_large_meta.get("train_dim"))
+      ## for hspc model
+    retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")
+    with open(retrained_hspc_json_path, "r") as f:
+        retrained_hspc_meta = json.load(f)
+    hspc_train_dim = int(retrained_hspc_meta.get("train_dim"))
+
 
     global_dict = {
         "date":  datetime.now().strftime("%m_%d_%Y"),
@@ -497,7 +583,8 @@ def cli(args):
         "ninety_five_perc_area": float(ninety_five_perc_area),
         "validation_ap_metrics_csv": validation_met_path,
         "cht_model": {
-            "image_type": getattr(args, "cht_img_type", None),
+            "train_dim": cht_train_dim,
+            "image_type": args.cht_starting_model,
             "architecture": getattr(args, "cht_model_architecture", "Unet"),
             "aug_type": getattr(args, "cht_aug_type", None),
             "rgb_to_grey": getattr(args, "cht_rgb_to_grey", None),
@@ -511,6 +598,7 @@ def cli(args):
             "json_path": (str(retrained_cht_model_path)).replace("_ckpt.pth", ".json")
         }, 
         "cht_model_large": {
+            "train_dim": large_cht_train_dim,
             "used": bool(globals().get("retrained_large_cht_model_path")),
             "starting_model": str(large_cht_model_path) if large_cht_model_path is not None else None,
             "architecture": getattr(args, "cht_model_architecture", "Unet"),
@@ -524,7 +612,9 @@ def cli(args):
                 str(globals().get("retrained_large_cht_model_path")).replace("_ckpt.pth", ".json")
                 if globals().get("retrained_large_cht_model_path") else None)},
         "hspc_model": {
-            "image_type": getattr(args, "hspc_img_type", None),
+            "train_dim": hspc_train_dim,
+            "cellprob_threshold": hspc_high_threshold,
+            "image_type": args.hspc_starting_model,
             "architecture": getattr(args, "hspc_model_architecture", "Unet"),
             "aug_type": getattr(args, "hspc_aug_type", None),
             "rgb_to_grey": getattr(args, "hspc_rgb_to_grey", None),
@@ -538,7 +628,7 @@ def cli(args):
     }    
     }
 
-    # Save JSON
+    ## save JSON
     mdy = datetime.now().strftime("%m_%d_%Y")
     out_json = Path(inf_dir) / f"train_zebrafish_counter_{mdy}.json"
     with open(out_json, "w") as f:
