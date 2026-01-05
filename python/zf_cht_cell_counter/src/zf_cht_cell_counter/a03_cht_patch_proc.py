@@ -54,6 +54,39 @@ def find_img_strides(img_width,
 
     return list(zip(starts, ends))
 
+
+def to_uint8_for_pil(x: np.ndarray) -> np.ndarray:
+    """
+    Returns a numpy array ready for PIL.Image.fromarray:
+      - grayscale: (H, W) uint8
+      - RGB:       (H, W, 3) uint8
+    Accepts:
+      - (H,W), (H,W,1), (H,W,3)
+      - float in 0..1 OR values already in 0..255
+    """
+
+    # squeeze 1 dim
+    if x.ndim == 3 and x.shape[-1] == 1:
+        x = x[..., 0]
+
+    if x.ndim not in (2, 3):
+        raise ValueError(f"Expected 2D or 3D array, got {x.shape}")
+
+    # convert to uint8 -- based on highest dimension
+    if x.dtype != np.uint8:
+        x = x.astype(np.float32, copy=False)
+        mx = float(x.max()) if x.size else 0.0
+        if mx <= 1.5:          # assume 0-1, converting
+            x = np.clip(x, 0.0, 1.0) * 255.0
+        else:                  # assume 0-255, stay
+            x = np.clip(x, 0.0, 255.0)
+        x = x.astype(np.uint8)
+
+    if x.ndim == 3:
+        if x.shape[-1] != 3:
+            raise ValueError(f"Expected last dim 3 for RGB, got {x.shape}")
+    return x
+
 def create_crops(img, 
                  mask, 
                  seg_npy, 
@@ -105,15 +138,11 @@ def create_crops(img,
     ## now actually pad
     crop_and_pad_img = np.pad(crop_img, pad_width, mode="constant")
 
-    shape_crop_pad_mask = crop_and_pad_mask.shape
-    shape_crop_pad_img = crop_and_pad_img.shape
-
     if seg_npy is not None:
         crop_cell_seg =  seg_npy[bb_minr:bb_maxr, bb_minc:bb_maxc]
         crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
-        shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
-        assert shape_crop_pad_mask == shape_crop_and_pad_cell_seg, \
-            f"Shape mismatch: mask {shape_crop_pad_mask} vs seg {shape_crop_and_pad_cell_seg}"
+        assert crop_and_pad_mask.shape == crop_and_pad_cell_seg.shape, \
+            f"Shape mismatch: mask {crop_and_pad_mask.shape} vs seg {crop_and_pad_cell_seg.shape}"
 
     for idx, p in enumerate(stride_pairs):
         patch_suffix = f"_p{idx:02d}"
@@ -145,17 +174,15 @@ def create_crops(img,
             new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
             np.save(new_seg_npy_path, patch_seg_npy)
 
-        if patch_img.dtype == np.uint8:
-            patch_img_uint8 = patch_img
-        else:
-            patch_img_uint8 = (np.clip(patch_img, 0, 1) * 255).astype(np.uint8)
 
         new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
         new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
         ## saving mask, image, and seg_npy to new, specified directory
         
+        patch_img_uint8 = to_uint8_for_pil(patch_img) 
+        patch_mask_uint8 = to_uint8_for_pil(patch_mask) 
         patch_img_png = Image.fromarray(patch_img_uint8)
-        patch_mask_png = Image.fromarray(patch_mask, mode="L")
+        patch_mask_png = Image.fromarray(patch_mask_uint8, mode="L")
         patch_img_png.save(new_image_path)
         patch_mask_png.save(new_mask_path)
         
@@ -436,12 +463,12 @@ def dir_image_proc_cht(root_dir,
       bb_maxc = min(width_img, bb_maxc)
 
       # see if we flipped it
+      rot_angle = float(root_name_spec["rot_angle"])
       flip_lr = (
-        rotation_marigin is not None
-        and (180 - rotation_marigin) < root_name_spec["full_width"] < (180 + rotation_marigin)
+          rotation_marigin is not None
+          and (180 - rotation_marigin) < rot_angle < (180 + rotation_marigin)
       )
-      # we consider "used angle" only if not flipped; if you flipped, you didn’t rotate
-      rot_angle_true = 0.0 if flip_lr else float(root_name_spec["rot_angle"])
+      rot_angle_true = 0.0 if flip_lr else rot_angle
 
       roi_meta_rows.append({
                   "root_name": root_name,
@@ -459,7 +486,6 @@ def dir_image_proc_cht(root_dir,
       if cell_seg_rot is not None:
           crop_cell_seg =  cell_seg_rot[bb_minr:bb_maxr, bb_minc:bb_maxc]
           crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
-          shape_crop_and_pad_cell_seg = crop_and_pad_cell_seg.shape
           new_seg_npy_path = os.path.join(cht_train_dir,root_name+'_seg.npy')
           np.save(new_seg_npy_path, crop_and_pad_cell_seg)
 
@@ -484,25 +510,23 @@ def dir_image_proc_cht(root_dir,
       ## now actually pad
       crop_and_pad_img = np.pad(crop_img, pad_width, mode="constant")
 
-      shape_crop_pad_mask = crop_and_pad_mask.shape
-      shape_crop_pad_img = crop_and_pad_img.shape
-      crop_and_pad_img_uint8 = (crop_and_pad_img * 255).astype(np.uint8)
-      if np.max(crop_and_pad_mask) < 1.00001:
-          crop_and_pad_mask = (crop_and_pad_mask * 255).astype(np.uint8)
-  
       new_mask_path = os.path.join(cht_train_dir,root_name+'_mask.png')
       new_image_path = os.path.join(cht_train_dir,root_name+'.png')
   
       ## saving mask, image, and seg_npy to new, specified directory
+      crop_and_pad_img_uint8 = to_uint8_for_pil(crop_and_pad_img) 
+      crop_and_pad_mask_uint8 = to_uint8_for_pil(crop_and_pad_mask) 
+      
       new_image_png = Image.fromarray(crop_and_pad_img_uint8)
-      new_mask_png = Image.fromarray(crop_and_pad_mask, mode="L")
+      new_mask_png = Image.fromarray(crop_and_pad_mask_uint8, mode="L")
       new_image_png.save(new_image_path)
       new_mask_png.save(new_image_path.replace(".png", "_mask.png"))
       
       if print_img:
           fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)
       
-          # 1) Original image
+          # reloading original image
+          img = Image.open(img_path)
           axes[0].imshow(img_np)
           axes[0].set_title("Original Image")
           axes[0].axis('off')

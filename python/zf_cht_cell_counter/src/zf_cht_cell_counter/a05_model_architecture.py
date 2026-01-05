@@ -49,12 +49,15 @@ class UNet(nn.Module):
         self.rgb_to_grey = rgb_to_grey
         # Handle the two grayscale modes:
         if self.rgb_to_grey == 'learn_grey':
-            # Learned grayscale
-            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1) # learned gsl
             in_channels = 1  # after conversion, the network sees only 1 channel
-        elif self.rgb_to_grey == 'stdgreyconv':
-            # no learnable layer, but we will do a fixed grayscale in forward()
+        elif self.rgb_to_grey in {"none", "rgb"}:
+            in_channels = 3
+        elif self.rgb_to_grey in {"stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
             in_channels = 1
+            print(f"USING {in_channels} CHANNELS")
+        else:
+            raise ValueError(f"Unknown rgb_to_grey mode: {self.rgb_to_grey}")
             
         self.down_convolution_1 = DownSample(in_channels, 64)
         self.down_convolution_2 = DownSample(64, 128)
@@ -77,7 +80,7 @@ class UNet(nn.Module):
             if x.size(1) != int(1):
                 x = self.conv_rgb_fluid(x)
         # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
-        elif self.rgb_to_grey == 'stdgreyconv':
+        elif self.rgb_to_grey in {"stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
             if x.size(1) != int(1):
               x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
           
@@ -103,12 +106,15 @@ class small_UNet(nn.Module):
         self.rgb_to_grey = rgb_to_grey
         # Handle the two grayscale modes:
         if self.rgb_to_grey == 'learn_grey':
-            # Learned grayscale
-            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1) # learned gsl
             in_channels = 1  # after conversion, the network sees only 1 channel
-        elif self.rgb_to_grey == 'stdgreyconv':
-            # no learnable layer, but we will do a fixed grayscale in forward()
+        elif self.rgb_to_grey in {"none", "rgb"}:
+            in_channels = 3
+        elif self.rgb_to_grey in {
+            "stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
             in_channels = 1
+        else:
+            raise ValueError(f"Unknown rgb_to_grey mode: {self.rgb_to_grey}")
             
         self.down_convolution_1 = DownSample(in_channels, 64)
         self.down_convolution_2 = DownSample(64, 128)
@@ -128,11 +134,7 @@ class small_UNet(nn.Module):
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
                 x = self.conv_rgb_fluid(x)
-        # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
-        elif self.rgb_to_grey == 'stdgreyconv':
-            if x.size(1) != int(1):
-              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
-          
+
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
         down_3, p3 = self.down_convolution_3(p2)
@@ -200,12 +202,15 @@ class Attention_Unet(nn.Module):
         self.rgb_to_grey = rgb_to_grey
         # Handle the two grayscale modes:
         if self.rgb_to_grey == 'learn_grey':
-            # Learned grayscale
-            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1) # learned gsl
             in_channels = 1  # after conversion, the network sees only 1 channel
-        elif self.rgb_to_grey == 'stdgreyconv':
-            # no learnable layer, but we will do a fixed grayscale in forward()
+        elif self.rgb_to_grey in {"none", "rgb"}:
+            in_channels = 3
+        elif self.rgb_to_grey in {
+            "stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
             in_channels = 1
+        else:
+            raise ValueError(f"Unknown rgb_to_grey mode: {self.rgb_to_grey}")
             
         self.down_convolution_1 = DownSample(in_channels, 64)
         self.down_convolution_2 = DownSample(64, 128)
@@ -227,11 +232,7 @@ class Attention_Unet(nn.Module):
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
                 x = self.conv_rgb_fluid(x)
-        # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
-        elif self.rgb_to_grey == 'stdgreyconv':
-            if x.size(1) != int(1):
-              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
-          
+
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
         down_3, p3 = self.down_convolution_3(p2)
@@ -337,12 +338,15 @@ class R2U_Net(nn.Module):
         self.rgb_to_grey = rgb_to_grey
         # Handle the two grayscale modes:
         if self.rgb_to_grey == 'learn_grey':
-            # Learned grayscale
-            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1) # learned gsl
             in_channels = 1  # after conversion, the network sees only 1 channel
-        elif self.rgb_to_grey == 'stdgreyconv':
-            # no learnable layer, but we will do a fixed grayscale in forward()
+        elif self.rgb_to_grey in {"none", "rgb"}:
+            in_channels = 3
+        elif self.rgb_to_grey in {
+            "stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
             in_channels = 1
+        else:
+            raise ValueError(f"Unknown rgb_to_grey mode: {self.rgb_to_grey}")
 
         self.RRCNN1 = RRCNN_block(ch_in=in_channels, ch_out=64,t=t)
 
@@ -376,10 +380,6 @@ class R2U_Net(nn.Module):
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
                 x = self.conv_rgb_fluid(x)
-        # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
-        elif self.rgb_to_grey == 'stdgreyconv':
-            if x.size(1) != int(1):
-              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
 
         # encoding path
         x1 = self.RRCNN1(x)

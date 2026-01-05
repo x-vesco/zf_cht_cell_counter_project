@@ -124,7 +124,7 @@ def build_parser():
             (Color, brightness, and intensity jitter always on)
         """)
     )
-    parser.add_argument('--hspc_aug_type', choices=['original','normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs'],
+    parser.add_argument('--hspc_aug_type', choices=['original','normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs', "normalize_hspcs"],
         default='original',
         help=dedent("""\
             HSPC Augmentations:
@@ -139,14 +139,14 @@ def build_parser():
     )
     parser.add_argument(
         '--rgb_to_grey',
-        choices=['rgb', 'stdgreyconv', 'learn_grey'],
+        choices=['rgb', 'none','stdgreyconv', 'learn_grey', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
         default='stdgreyconv',
         help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; learn_grey=1x1 conv.'
     )
     
-    parser.add_argument('--cht_rgb_to_grey',  choices=['rgb','stdgreyconv','learn_grey'],
+    parser.add_argument('--cht_rgb_to_grey',  choices=['rgb', 'none','stdgreyconv', 'learn_grey', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
                         help='Override CHT color handling; falls back to --rgb_to_grey.')
-    parser.add_argument('--hspc_rgb_to_grey', choices=['rgb','stdgreyconv','learn_grey'],
+    parser.add_argument('--hspc_rgb_to_grey', choices=['rgb', 'none','stdgreyconv', 'learn_grey', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
                         help='Override HSPC color handling; falls back to --rgb_to_grey.')
     parser.add_argument('--cht_model_architecture', metavar='cht_implementation', type=str, default="Unet",
                         help="""Chosen model archetecture -- default U-Net
@@ -578,9 +578,9 @@ def cli(args):
         "validation_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "validation", extensions = (cht_ext,)),
         "cht_final_dim": int(cht_final_dim),
         "patch_height": int(patch_height),
-        "med_cell_area": float(med_cell_area),
+        "med_cell_area": float(use_cell_med),
         "cutoff": int(args.cutoff),
-        "ninety_five_perc_area": float(ninety_five_perc_area),
+        "ninety_five_perc_area": float(use_cell_p95),
         "validation_ap_metrics_csv": validation_met_path,
         "cht_model": {
             "train_dim": cht_train_dim,

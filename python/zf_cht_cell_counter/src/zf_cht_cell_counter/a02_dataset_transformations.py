@@ -2,6 +2,7 @@
 import torch
 import torchvision.transforms.functional as TF
 import torchvision.transforms as T
+from torchvision.io import decode_image, ImageReadMode
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 import numpy as np
@@ -40,7 +41,6 @@ def normalize9999(
     need_move = (arr.ndim == 3 and channel_axis != -1)
     if need_move:
         arr = np.moveaxis(arr, channel_axis, -1) 
-
     # Determine scale regime
     xmin = float(np.nanmin(arr))
     xmax = float(np.nanmax(arr))
@@ -97,11 +97,41 @@ def normalize9999(
     if need_move:
         out = np.moveaxis(out, -1, channel_axis)
 
-    # Return same type/shape
     if is_torch:
         return torch.from_numpy(out).to(device=device, dtype=torch.float32)
     else:
         return out.astype(np.float32, copy=False)
+
+## to get rgb conversion before augmentations      
+def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
+    if x.ndim != 3:
+        raise ValueError(f"Expected CxHxW, got {tuple(x.shape)}")
+
+    if x.shape[0] == 1:
+        return x  # already 1-channel
+    if x.shape[0] != 3:
+        max_t = x[0].max().item()  
+        print(f"Not 3 channels (C={x.shape[0]}). Returning 1st chan: max={max_t:.4f}")
+        return x[:1]
+
+    if rgb_to_grey == "stdgreyconv":
+        r, g, b = x[0], x[1], x[2]
+        y = 0.2989*r + 0.5870*g + 0.1140*b
+        return y.unsqueeze(0)
+
+    if rgb_to_grey == "pick_red":
+        return x[0:1]
+    if rgb_to_grey == "pick_green":
+        return x[1:2]
+    if rgb_to_grey == "pick_blue":
+        return x[2:3]
+
+    if rgb_to_grey == "auto": ## from CHAT-GPT
+        v = x.flatten(1).var(dim=1)
+        k = int(torch.argmax(v))
+        return x[k:k+1]
+      
+    raise ValueError(f"Unknown rgb_to_grey for 1ch conversion: {rgb_to_grey}")
 
    
 def size_filter(path, cutoff_small, cutoff_large, direction):
@@ -147,12 +177,13 @@ class InferenceDataset(Dataset):
                 cutoff_large, 
                 direction = "below",
                 nd2_chan: Optional[int] = None,
-                nd2_chan_color: Optional[str] = None):
+                nd2_chan_color: Optional[str] = None,
+                rgb_to_grey: str = "rgb"):
       
         self.image_dir = image_dir
         self.nd2_chan = nd2_chan
         self.nd2_chan_color = nd2_chan_color
-        
+        self.rgb_to_grey = rgb_to_grey
         if nd2_chan is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
             
@@ -187,27 +218,39 @@ class InferenceDataset(Dataset):
         print(f"Inference images will be padded to: {self.limiting_dim_16}x{self.limiting_dim_16}")
     
     def correcting_dimensions(self, image):
-        # either input np.ndarray or PIL.Image
-        if isinstance(image, Image.Image):
+          ## either input np.ndarray, tensor, or PIL.Image
+        if torch.is_tensor(image):
+            if image.ndim == 3:
+                _, height, width = image.shape # assume CxHxW
+            elif image.ndim == 2:
+                height, width = image.shape
+            else:
+                raise ValueError(f"Expected torch tensor 2D/3D, got shape {tuple(image.shape)}")
+    
+        elif isinstance(image, Image.Image):
             width, height = image.size
+    
         else:
             arr = np.asarray(image)
             if arr.ndim == 2:
                 height, width = arr.shape
             elif arr.ndim == 3:
-                height, width = arr.shape[:2]
+                height, width = arr.shape[:2]  # HWC
             else:
                 raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
     
+        # --- compute padding ---
         add_height = self.limiting_dim_16 - height
         add_width  = self.limiting_dim_16 - width
-        top    = add_height // 2
-        left   = add_width  // 2
+    
+        top  = add_height // 2
+        left = add_width  // 2
         bottom = add_height - top if add_height > 0 else 0
         right  = add_width  - left if add_width  > 0 else 0
+    
         return (left, top, right, bottom)
 
-    def segmentation_transform(self, image_patch):
+    def segmentation_transform(self, img_tens):
         """
         creates uniform shape and size for these images 
         args:
@@ -216,21 +259,23 @@ class InferenceDataset(Dataset):
             set of float 32 tensors: input patch (each keyence::640x640 pixels)
         """
         ## running function to find correct padding -- see above
-        arr = np.asarray(image_patch)
-        if arr.ndim == 2:
-            height, width = arr.shape
-        elif arr.ndim == 3:
-            height, width = arr.shape[:2] ## last two dimensions
+        if img_tens.ndim == 3:
+            _, height, width = img_tens.shape # assume CxHxW
+        elif img_tens.ndim == 2:
+            height, width = img_tens.shape
         else:
-            raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
+            raise ValueError(f"Expected torch tensor 2D/3D, got shape {tuple(img_tens.shape)}")
           
-        hw_og_dim = (width, height)
-        padding   = self.correcting_dimensions(arr)
+        wh_og_dim = (width, height)
+        padding   = self.correcting_dimensions(img_tens)
         
-        image_tensor = TF.to_tensor(image_patch)
         ## adds even # of pixels on each test image + mask
         ## saving padding later to use compute_cell_percentage function
-        image_tensor = TF.pad(image_tensor, padding=padding, fill=0)  # [L, T, R, B]
+        ## image patch channel conversion
+        if self.rgb_to_grey not in ("none", "rgb"):
+            img_tens = rgb_to_one_channel(img_tens, self.rgb_to_grey)
+      
+        img_tensor = TF.pad(img_tens, padding=padding, fill=0)  # [L, T, R, B]
 
         if self.limiting_dim_16 >= 1056:
             #  compute the new height/width
@@ -238,10 +283,12 @@ class InferenceDataset(Dataset):
             # defining  resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
             # image_tensor is already a Tensor (C,H,W) in [0..1]:
-            image_tensor = resize_img(image_tensor)
-        if self.aug_type in ("normalize_rotation", "normalize_original"):
-            image_tensor = normalize9999(image_tensor, channel_axis=0) # CHW tensor in, CHW tensor out
-        return image_tensor, padding, hw_og_dim
+            img_tensor = resize_img(img_tensor)
+            
+        if "normalize" in self.aug_type:
+            img_tensor = normalize9999(img_tensor, channel_axis=0) # CHW tensor in, CHW tensor out
+        
+        return img_tensor, padding, wh_og_dim
 
     def _collect_image_paths(self):
         nd2_chan  = self.nd2_chan
@@ -285,14 +332,15 @@ class InferenceDataset(Dataset):
                                                 channel=self.nd2_chan,
                                                 normalize = False,
                                                 channel_color = self.nd2_chan_color)
+            img_tensor = TF.to_tensor(img_arr)                                    
+                                                
         else:    
-            image = Image.open(path)
-            img_arr = np.array(image)
-            
-        img, padding, hw_og_dim = self.segmentation_transform(img_arr)
+            img_tensor = decode_image(path)
+
+        img, padding, wh_og_dim = self.segmentation_transform(img_tensor)
         padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
-        hw_og_dim = torch.tensor(hw_og_dim, dtype=torch.int64)  # shape (2,)
-        return img, path, padding, hw_og_dim
+        wh_og_dim = torch.tensor(wh_og_dim, dtype=torch.int64)  # shape (2,)
+        return img, path, padding, wh_og_dim
       
 class TailDataset(Dataset):
     """ 
@@ -310,7 +358,8 @@ class TailDataset(Dataset):
                 aug_type: str,
                 dataset_type: str, 
                 train_transform = None, 
-                mask_type: str ="tail", 
+                mask_type:str="tail", 
+                rgb_to_grey:str="rgb",
                 train_aug_multiply=5,
                 nd2_chan: Optional[int] = None,
                 nd2_chan_color: Optional[str] = None,
@@ -342,6 +391,7 @@ class TailDataset(Dataset):
         self.train_aug_multiply = train_aug_multiply
         self.nd2_chan = nd2_chan
         self.nd2_chan_color = nd2_chan_color
+        self.rgb_to_grey = rgb_to_grey
         
         if self.nd2_chan is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
@@ -451,173 +501,173 @@ class TailDataset(Dataset):
         """ Returns the adjusted dataset length for training. """
         return self.dataset_size
 
-
     def correcting_dimensions(self, image, type_data):
-      # either input np.ndarray or PIL.Image
-      if isinstance(image, Image.Image):
-          width, height = image.size
-      else:
-          arr = np.asarray(image)
-          if arr.ndim == 2:
-            height, width = arr.shape
-          elif arr.ndim == 3:
-            height, width = arr.shape[:2]
-          else:
-            raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
-  
-      add_height = self.limiting_dim_16 - height
-      add_width  = self.limiting_dim_16 - width
-  
-      if type_data == "train":
-          top = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
-          left = int(random.uniform(0.25, 0.75) * add_width) if add_width > 0 else 0
-      elif type_data == "test":
-          top = add_height // 2
-          left = add_width // 2
-      else:
-          raise ValueError("type_data must be 'train' or 'test'")
-  
-      bottom = add_height - top if add_height > 0 else 0
-      right = add_width - left if add_width > 0 else 0
-  
-      return (left, top, right, bottom)
+          ## either input np.ndarray, tensor, or PIL.Image
+        if torch.is_tensor(image):
+            if image.ndim == 3:
+                _, height, width = image.shape # assume CxHxW
+            elif image.ndim == 2:
+                height, width = image.shape
+            else:
+                raise ValueError(f"Expected torch tensor 2D/3D, got shape {tuple(image.shape)}")
+        elif isinstance(image, Image.Image):
+            width, height = image.size
+        else:
+            arr = np.asarray(image)
+            if arr.ndim == 2:
+                height, width = arr.shape
+            elif arr.ndim == 3:
+                height, width = arr.shape[:2]  # HWC
+            else:
+                raise ValueError(f"Expected 2D or 3D image, got shape {arr.shape}")
     
+        # --- compute padding ---
+        add_height = self.limiting_dim_16 - height
+        add_width  = self.limiting_dim_16 - width
     
-    def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map): 
+        if type_data == "train":
+            top  = int(random.uniform(0.25, 0.75) * add_height) if add_height > 0 else 0
+            left = int(random.uniform(0.25, 0.75) * add_width)  if add_width  > 0 else 0
+        elif type_data == "test":
+            top  = add_height // 2
+            left = add_width  // 2
+        else:
+            raise ValueError("type_data must be 'train' or 'test'")
+    
+        bottom = add_height - top if add_height > 0 else 0
+        right  = add_width  - left if add_width  > 0 else 0
+    
+        return (left, top, right, bottom)
+
+    def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map):
         """
         Applies specific transformations to paired images/masks during training.
         """
- 
-        ## running function to find correct padding -- see above
-        padding = self.correcting_dimensions(image_patch, type_data = "train")
-        
-        ## finding (HeightxWidth for previous )
-        H, W = image_patch.shape[:2]
-        hw_og_dim = (H, W)
-        
-        ## converting to tensor
-        image_patch = TF.to_tensor(image_patch).float()
-        mask_patch = TF.to_tensor(mask_patch)
-        wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
-        
-        if wgt_patch.ndim == 2:
-            wgt_patch = wgt_patch.unsqueeze(0)
+        padding = self.correcting_dimensions(image_patch, type_data="train")
 
-        ## adds necessary # of pixels -- # [left, top, right, bottom]
-        image_patch = TF.pad(image_patch, padding=padding, fill=0)  
-        mask_patch = TF.pad(mask_patch, padding=padding, fill=0)
-        cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
-        wgt_patch = TF.pad(wgt_patch, padding=padding, fill=1)
+        if image_patch.ndim == 3:
+            _, H,W = image_patch.shape # assume CxHxW
+        elif image_patch.ndim == 2:
+            H,W = image_patch.shape
+        else:
+            raise ValueError(f"Expected torch tensor 2D/3D, got shape {tuple(image.shape)}")
+    
+        wh_og_dim = (W, H)
+    
+        ## image patch channel conversion
+        if self.rgb_to_grey not in ("none", "rgb"):
+            image_patch = rgb_to_one_channel(image_patch, self.rgb_to_grey)
 
+        ## needs to be CxHxW
+        if mask_patch.ndim == 2:
+            mask_patch = mask_patch.unsqueeze(0)
+        if wgt_map.ndim == 2:
+            wgt_map = wgt_map.unsqueeze(0)
+    
+        # ensure cht_binary is tensor and has channel dim
+        if not torch.is_tensor(cht_binary):
+            cht_binary = torch.as_tensor(cht_binary)
+        if cht_binary.ndim == 2:
+            cht_binary = cht_binary.unsqueeze(0)
+    
+        # ---- pad ----
+        image_patch = TF.pad(image_patch, padding=padding, fill=0)
+        mask_patch  = TF.pad(mask_patch,  padding=padding, fill=0)
+        cht_binary  = TF.pad(cht_binary,  padding=padding, fill=0)
+        wgt_patch   = TF.pad(wgt_map,   padding=padding, fill=1)
+    
+        # ---- optional resize down ----
         if self.limiting_dim_16 > 1024:
-            # 1) compute the new height/width
             target = min(1024, math.ceil(self.limiting_dim_16 / 32) * 16)
-            
-            # at top‐level, define your resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
             resize_mask = T.Resize((target, target), interpolation=InterpolationMode.NEAREST)
-
-            # if image_patch is already a Tensor (C,H,W) in [0..1]:
+    
             image_patch = resize_img(image_patch)
             mask_patch  = resize_mask(mask_patch)
-            cht_binary = resize_mask(cht_binary)
-            wgt_patch = resize_mask(wgt_patch)
-            # print("  image:", image_patch.shape, 
-            #       "  mask:", mask_patch.shape)
-        
-
-        if aug_type == "just_rotation":
-                    ## adding in random rotations
-            rot_angle = random.randint(-30, 30)
-            image_patch = TF.rotate(image_patch, rot_angle)
-            mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-            wgt_patch = TF.rotate(wgt_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-            if torch.any(cht_binary > 0):
-                cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
-        elif aug_type == "normalize_rotation":
-                    ## adding in random rotations
-            rot_angle = random.randint(-30, 30)
-            image_patch = TF.rotate(image_patch, rot_angle)
-            mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-            wgt_patch = TF.rotate(wgt_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-            if torch.any(cht_binary > 0):
-                  cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
-            ## apply above rotation function -- taken from cellpose normalize99
-            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
-        elif aug_type == "normalize_original":
-            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
+            cht_binary  = resize_mask(cht_binary)
+            wgt_patch   = resize_mask(wgt_patch)
+    
+        # ---- augmentation flags ----
+        do_norm   = "normalize" in aug_type
+        do_v_flip = "original" in aug_type
+        do_h_flip = ("hspcs" in aug_type) or ("original" in aug_type)
+        do_rot30  = "rotation" in aug_type
+        is_fliprot= (aug_type == "flip_rotate")
+    
+        did_geom = False
+    
+        # ---- special mode: flip_rotate (handled exclusively to avoid double-applying) ----
+        if is_fliprot:
+            # flips
             if random.random() > 0.50:
                 image_patch = TF.hflip(image_patch)
-                mask_patch = TF.hflip(mask_patch)
-                wgt_patch = TF.hflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                  cht_binary = TF.hflip(cht_binary)
+                mask_patch  = TF.hflip(mask_patch)
+                wgt_patch   = TF.hflip(wgt_patch)
+                cht_binary  = TF.hflip(cht_binary)
+                did_geom = True
+    
             if random.random() > 0.50:
                 image_patch = TF.vflip(image_patch)
-                mask_patch = TF.vflip(mask_patch)
-                wgt_patch = TF.vflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                    cht_binary = TF.vflip(cht_binary)                
-            ## apply above rotation function -- taken from cellpose normalize99
-            image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
-        elif aug_type == "original":
-            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
-            if random.random() > 0.50:
-                image_patch = TF.hflip(image_patch)
-                mask_patch = TF.hflip(mask_patch)
-                wgt_patch = TF.hflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                    cht_binary = TF.hflip(cht_binary)                
-            if random.random() > 0.50:
-                image_patch = TF.vflip(image_patch)
-                mask_patch = TF.vflip(mask_patch)
-                wgt_patch = TF.vflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                    cht_binary = TF.vflip(cht_binary)
-        elif aug_type == "flip_rotate":
-            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
-            if random.random() > 0.50:
-                image_patch = TF.hflip(image_patch)
-                mask_patch = TF.hflip(mask_patch)
-                wgt_patch = TF.hflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                    cht_binary = TF.hflip(cht_binary)                
-            if random.random() > 0.50:
-                image_patch = TF.vflip(image_patch)
-                mask_patch = TF.vflip(mask_patch)
-                wgt_patch = TF.vflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                    cht_binary = TF.vflip(cht_binary)  
-            rot_angle = random.randint(-45, 45)
-            image_patch = TF.rotate(image_patch, rot_angle)
-            mask_patch = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-            wgt_patch = TF.rotate(wgt_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-            if torch.any(cht_binary > 0):
-                cht_binary = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
+                mask_patch  = TF.vflip(mask_patch)
+                wgt_patch   = TF.vflip(wgt_patch)
+                cht_binary  = TF.vflip(cht_binary)
+                did_geom = True
+    
+            # rotation
+            rot_angle  = random.randint(-45, 45)
+            image_patch = TF.rotate(image_patch, rot_angle, interpolation=InterpolationMode.BILINEAR)
+            mask_patch  = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+            wgt_patch   = TF.rotate(wgt_patch,  rot_angle, interpolation=InterpolationMode.NEAREST)
+            cht_binary  = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
+            did_geom = True
+    
+            # blur
             if random.random() > 0.5:
                 image_patch = GaussianBlur(kernel_size=3, sigma=(0.3, 1.5))(image_patch)
-        elif aug_type == "original_hspcs":
-            # chose 1/2 of time as train data should reflect common data structure where there is a certain orientation
-            if random.random() > 0.50:
-                image_patch = TF.vflip(image_patch)
-                mask_patch = TF.vflip(mask_patch)
-                wgt_patch = TF.vflip(wgt_patch)
-                if torch.any(cht_binary > 0):
-                    cht_binary = TF.vflip(cht_binary)                
-        else: 
-            print("No rotations of horizontal / vertical flips chosen: only brightness/contrast/sat variation on training images")
-
-        # Random color jitter (applied only to input image)
-        image_patch = TF.adjust_brightness(image_patch, brightness_factor=random.uniform(0.8, 1.2))
-        image_patch = TF.adjust_contrast(image_patch, contrast_factor=random.uniform(0.8, 1.2))
-        image_patch = TF.adjust_saturation(image_patch, saturation_factor=random.uniform(0.8, 1.2))
-
-        ## if i go back in change the automatic cell counting paper used these ranges:
-            # brightness (0.65, 1.35),  contrast (0.5, 1.5),  saturation factor: (0,2)
-
-        return image_patch, mask_patch, padding, hw_og_dim, cht_binary, wgt_patch
+    
+        else:
+            # ---- rotation (±30) ----
+            if do_rot30:
+                rot_angle  = random.randint(-30, 30)
+                image_patch = TF.rotate(image_patch, rot_angle, interpolation=InterpolationMode.BILINEAR)
+                mask_patch  = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+                wgt_patch   = TF.rotate(wgt_patch,  rot_angle, interpolation=InterpolationMode.NEAREST)
+                cht_binary  = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
+                did_geom = True
+    
+            # ---- flips ----
+            if do_h_flip:
+                if random.random() > 0.50:
+                    image_patch = TF.hflip(image_patch)
+                    mask_patch  = TF.hflip(mask_patch)
+                    wgt_patch   = TF.hflip(wgt_patch)
+                    cht_binary  = TF.hflip(cht_binary)
+                    did_geom = True
+    
+            if do_v_flip:
+                if random.random() > 0.50:
+                    image_patch = TF.vflip(image_patch)
+                    mask_patch  = TF.vflip(mask_patch)
+                    wgt_patch   = TF.vflip(wgt_patch)
+                    cht_binary  = TF.vflip(cht_binary)
+                    did_geom = True
+    
+        if random.random() < 0.8:
+            image_patch = TF.adjust_brightness(image_patch, random.uniform(0.8, 1.2))
+        if random.random() < 0.8:
+            image_patch = TF.adjust_contrast(image_patch, random.uniform(0.8, 1.2))
+        if image_patch.shape[0] == 3 and random.random() < 0.3:
+            image_patch = TF.adjust_saturation(image_patch, random.uniform(0.95, 1.05))
         
-
+        ## normalize
+        if do_norm:
+            image_patch = normalize9999(image_patch, channel_axis=0)
+        
+        if not any([do_norm, do_h_flip, do_v_flip, do_rot30, is_fliprot]):
+            print("No rotations of horizontal / vertical flips or normalization: only brightness/contrast/sat variation on training images")    
+        
+        return image_patch, mask_patch, padding, wh_og_dim, cht_binary, wgt_patch
+        
     def my_test_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map):
         """
         In testing, there is no specific need to transform the data, rotate or flip it. 
@@ -629,27 +679,40 @@ class TailDataset(Dataset):
         Returns:
             set of float 32 tensors: input and target patch (each 640x640 pixels)
         """
+        padding = self.correcting_dimensions(image_patch, type_data="train")
 
         ## running function to find correct padding -- see above
-        padding = self.correcting_dimensions(image_patch, type_data = "test")
+        if image_patch.ndim == 3:
+            _, H,W = image_patch.shape # assume CxHxW
+        elif image_patch.ndim == 2:
+            H,W = image_patch.shape
+        else:
+            raise ValueError(f"Expected torch tensor 2D/3D, got shape {tuple(image.shape)}")
+    
+        wh_og_dim = (W, H)
+    
+        ## image patch channel conversion
+        if self.rgb_to_grey not in ("none", "rgb"):
+            image_patch = rgb_to_one_channel(image_patch, self.rgb_to_grey)
         
-        ## finding (HeightxWidth for previous )
-        H, W = image_patch.shape[:2]
-        hw_og_dim = (H, W)
+        ## needs to be CxHxW
+        if mask_patch.ndim == 2:
+            mask_patch = mask_patch.unsqueeze(0)
+        if wgt_map.ndim == 2:
+            wgt_map = wgt_map.unsqueeze(0)
+    
+        # ensure cht_binary is tensor and has channel dim
+        if not torch.is_tensor(cht_binary):
+            cht_binary = torch.as_tensor(cht_binary)
+        if cht_binary.ndim == 2:
+            cht_binary = cht_binary.unsqueeze(0)
 
-        image_patch = TF.to_tensor(image_patch).float()
-        mask_patch = TF.to_tensor(mask_patch)
-        wgt_patch = torch.tensor(wgt_map, dtype=torch.float32)
-        
-        if wgt_patch.ndim == 2:
-            wgt_patch = wgt_patch.unsqueeze(0)
-            
         ## adds even # of pixels  on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         image_patch = TF.pad(image_patch, padding=padding, fill=0)  # [left, top, right, bottom]
         mask_patch = TF.pad(mask_patch, padding=padding, fill=0)  # masks are greyscale 
         cht_binary = TF.pad(cht_binary, padding=padding, fill=0)
-        wgt_patch  = TF.pad(wgt_patch, padding=padding, fill=1)
+        wgt_patch  = TF.pad(wgt_map, padding=padding, fill=1)
 
         if self.limiting_dim_16 >= 1024:
             # 1) compute the new height/width
@@ -664,13 +727,11 @@ class TailDataset(Dataset):
             mask_patch  = resize_mask(mask_patch)
             wgt_patch  = resize_mask(wgt_patch)
             cht_binary  = resize_mask(cht_binary)
-            
-            # print("  image:", image_patch.shape, 
-            #       "  mask:", mask_patch.shape)
 
         if aug_type in ("normalize_rotation", "normalize_original"):
             image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
-        return image_patch, mask_patch, padding, hw_og_dim, cht_binary, wgt_patch
+            
+        return image_patch, mask_patch, padding, wh_og_dim, cht_binary, wgt_patch
 
     def __getitem__(self, idx):
         """
@@ -691,37 +752,49 @@ class TailDataset(Dataset):
                                                 normalize = False,
                                                 channel_color = self.nd2_chan_color)
             ref_ext = ".nd2"
+            img_t =  torch.from_numpy(img_arr)
+            ## ensure that it is CHW
+            if img_t.ndim == 2:
+                img_t = img_t.unsqueeze(0)          # 1xHxW
+            
+            if img_t.ndim == 3 and img_t.shape[-1] in (1, 3):
+                img_t = img_t.permute(2, 0, 1)      # HWC -> CHW
+            elif img_t.ndim != 3:
+                raise ValueError(f"Unexpected ND2 image shape: {tuple(img_t.shape)}")
         else:    
-            image = Image.open(img_path)
-            img_arr = np.array(image)
+            img_t = decode_image(img_path)
             ref_ext = ".png"
         
+        img_t = TF.convert_image_dtype(img_t, torch.float32)
+        
         if mask_type == "tail":
-            mask_pil = Image.open(mask_path).convert("L")
-            mask = np.array(mask_pil)
-            cht_binary = torch.zeros((1, mask.shape[0], mask.shape[1]), dtype=torch.int8)
+            mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
+            mask = (mask > 0).long()
+            cht_binary = torch.zeros_like(mask, dtype=torch.int8)
         elif mask_type == "hspc":
-            mask = np.load(mask_path, allow_pickle=True).astype(np.int32)
-            cht_path = img_path.replace(".png", "_mask.png")
-            cht_pil = Image.open(cht_path).convert("L")
-            cht_np = np.array(cht_pil)
-            cht_binary = torch.from_numpy((cht_np > 0).astype(int))
+            mask_np = np.load(mask_path, allow_pickle=True).astype(np.int32)
+            mask = torch.from_numpy(mask_np)
+            cht_tensor = decode_image(img_path.replace(".png", "_mask.png"), mode=ImageReadMode.GRAY) 
+            cht_binary = (cht_tensor > 0).long()    
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
         
-        wgt_npy_path = img_path.replace(ref_ext, "_weight.npy")
+        wgt_npy_path = str(img_path).replace(ref_ext, "_weight.npy")
         if os.path.exists(wgt_npy_path):
-            wgt_map = np.load(wgt_npy_path, allow_pickle=True)
+            wgt_np = np.load(wgt_npy_path, allow_pickle=True).astype(np.float32)
+            wgt_t = torch.from_numpy(wgt_np).to(torch.float32)  # HxW (or 1xHxW depending on file)
         else:
-            wgt_map = np.ones_like(mask, dtype=np.float32)
+            if mask_type == "tail":
+                wgt_t = torch.ones((mask.shape[-2], mask.shape[-1]), dtype=torch.float32)
+            else:  # hspc mask is HxW
+                wgt_t = torch.ones_like(mask, dtype=torch.float32)
 
         # Apply transformations
         if self.dataset_type == "train":
-            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, img_arr, mask, cht_binary, wgt_map)
-        elif self.dataset_type == "test":
-            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, img_arr, mask, cht_binary, wgt_map)
-        elif self.dataset_type == "validation":
-            image, mask, padding_values, hw_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, img_arr, mask, cht_binary, wgt_map)
-        return image, mask, img_path, padding_values, hw_og_dim, cht_binary, wgt_patch
-
+            image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, img_t, mask, cht_binary, wgt_t)
+        elif self.dataset_type == "test" or self.dataset_type == "validation":
+            image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, img_t, mask, cht_binary, wgt_t)
+        else:
+            raise ValueError(f'self.dataset_type must be "train","test", or "validation": {self.dataset_type}')
+        return image, mask, img_path, padding_values, wh_og_dim, cht_binary, wgt_patch
 

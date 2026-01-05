@@ -325,7 +325,7 @@ def resize_patch_height_by_cell(
     original_cell_area: float,
     min_ph: int = 64,
     max_ph: int | None = None,
-    comp_area: int | None = None) -> int:
+    comp_area: int | None = None):
     """
     Scale patch height based on (median) cell area.
     """
@@ -623,7 +623,7 @@ def map_rois_full_to_canvas_simple(  # (N,2) as [[x,y],...] in ORIGINAL full ima
     y_round = np.rint(y_original).astype(np.intp, copy=False)
     x_round = np.rint(x_original).astype(np.intp, copy=False)
 
-    y = np.clip(y_round, 0, patch_height)
+    y = np.clip(y_round, 0, patch_height - 1)
     x = np.clip(x_round, 0, cht_final_dim - 1)
     print(y,x)
     return np.column_stack([y, x])
@@ -638,9 +638,8 @@ def segment_cells_watershed_from_probs_rel(
     cht_binary_np: Optional[np.ndarray] = None,
     thr_percentile: float = 50.0, ## percentile to 50th 
     minsize_frac_area: float = 0.25, ## minimal fraction area
-    min_distance_frac_radius: float = 0.5, ## minimum frac of cell radius to count as diff points in watershed
+    min_distance_frac_radius: float = 0.25, ## minimum frac of cell radius to count as diff points in watershed
     niter: int = 20,
-    eps: float = 1e-12,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     if img_np.ndim != 2:
         raise ValueError(f"img_np must be 2D, got shape {img_np.shape}")
@@ -671,7 +670,7 @@ def segment_cells_watershed_from_probs_rel(
         return empty, fps_mask, empty
 
     # 3) connected components for label-wise peak selection
-    cc_label_mask = sk_label(yb)
+    cc_label_mask = sk_label(yb, return_num=False)
     n_cc = int(cc_label_mask.max())
 
     # 4) min_distance from fraction of cell radius
@@ -682,12 +681,11 @@ def segment_cells_watershed_from_probs_rel(
     vals = img_np[yb]
     vmax = float(np.max(vals)) if vals.size else 0.0
     vperc = float(np.percentile(vals, thr_percentile)) if vals.size else 0.0
-    thr_rel = 0.0 if vmax <= eps else float(np.clip(vperc / (vmax + eps), 0.0, 1.0))
+    thr_rel = 0.0 if vmax <= 1e-12 else float(np.clip(vperc / (vmax + 1e-12), 0.0, 1.0))
 
     coords = peak_local_max(
         img_np,
         labels=cc_label_mask,
-        threshold_rel=thr_rel,
         min_distance=min_distance,
         exclude_border=False,
     )
@@ -1289,8 +1287,8 @@ def compare_instance_seg(y_pred,
                          epoch, 
                          train_test,
                          cellprob_thresholds: list  = [0.5],
-                         med_cell_area = 9, 
-                         ninety_five_perc_area = 14, 
+                         med_cell_area: float = 9, 
+                         ninety_five_perc_area: float = 14, 
                          save_prob_maps = False,
                          save_fps_dir = None):
     '''
@@ -1316,28 +1314,41 @@ def compare_instance_seg(y_pred,
     '''
     
     all_metrics = [] ## where all dictionaries will be appended to
-
-    if mask is not None:
-        if train_test == "train":
-            cell_areas = []
-            for sigmask in mask:
-                if isinstance(sigmask, torch.Tensor):
-                    mask_np = sigmask.cpu().numpy()
-                elif isinstance(sigmask, np.ndarray):
-                    mask_np = sigmask
-                mask_np, n_labels = sk_label(mask_np, return_num = True)
-                np_seg_props = regionprops(mask_np)
-                for n in np_seg_props:
-                      cell_areas.append(n.area)
-            if len(cell_areas) > 1:
-                med_cell_area = np.median(cell_areas)
-                ninety_five_perc_area = np.percentile(cell_areas, 95)
+    cell_areas = [] ## all cell areas
+    if mask is not None and train_test == "train":
+        if isinstance(mask, np.ndarray) and mask.ndim == 2: ## to iterate
+            mask_iter = [mask.squeeze()]
+        elif isinstance(mask, torch.Tensor) and mask.ndim == 2:
+            mask_iter = [mask.squeeze()]
+        else:
+            mask_iter = mask.squeeze()  # assumes list/tuple or (N,H,W)
+    
+        for sigmask in mask_iter:
+            if isinstance(sigmask, torch.Tensor):
+                mask_np = sigmask.detach().cpu().numpy()
             else:
+                mask_np = np.asarray(sigmask)
+            
+            mask_np = mask_np.squeeze()
+            if mask_np.ndim != 2:
+                continue
+            # label binary mask 
+            mask_lab = sk_label(mask_np > 0, return_num=False)
+    
+            for r in regionprops(mask_lab):
+                cell_areas.append(r.area)
+    
+        if len(cell_areas) > 0:
+            med_cell_area = float(np.median(cell_areas))
+            ninety_five_perc_area = float(np.percentile(cell_areas, 95))
+        elif isinstance(med_cell_area, float) and  isinstance(ninety_five_perc_area, float):
                 med_cell_area = med_cell_area
                 ninety_five_perc_area = ninety_five_perc_area
         else:
-            med_cell_area = med_cell_area
-            ninety_five_perc_area = ninety_five_perc_area
+            print(f"med_cell_area passed as {med_cell_area}, which is not float")
+    else:
+        med_cell_area = med_cell_area
+        ninety_five_perc_area = ninety_five_perc_area
             
     # iteration
     if mask is not None and cht_binary is not None:
@@ -1399,9 +1410,8 @@ def compare_instance_seg(y_pred,
             else:
                 raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
             
-            if cht_binary_np.max() > 1:
-                cht_binary_np = (cht_binary_np > 127).astype(np.uint8)
-                cht_binary_np = cht_binary_np.squeeze()
+            cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
+            cht_binary_np = cht_binary_np.squeeze()
 
         if isinstance(ypd, torch.Tensor):
             y_probs = check_sigmoid(ypd)
@@ -1730,7 +1740,7 @@ def gen_original_dimension_mask_batchwise(
     y_pred, 
     paths, 
     padding, 
-    hw_og_dim, 
+    wh_og_dim, 
     cellprob_threshold=0.5,
     down_path=None,
 ):
@@ -1738,11 +1748,11 @@ def gen_original_dimension_mask_batchwise(
     y_pred (Tensor[B,...]): model outputs for B images
     paths (List[str] length B): original image filepaths
     padding (Tensor[B,4]): per-sample (left,top,right,bottom)
-    hw_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
+    wh_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
     down_path (str or None): optional subdirectory name under each image dir
                              where outputs (and copied originals) are written.
     """
-    for pred, pad, og, path in zip(y_pred, padding, hw_og_dim, paths):
+    for pred, pad, og, path in zip(y_pred, padding, wh_og_dim, paths):
         left, top, right, bottom = pad.tolist()
         orig_w, orig_h = og.tolist()
         # generate mask from prediction
@@ -1793,7 +1803,7 @@ def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", fla
             and not dst_pth.exists()
             and pth.suffix.lower() in (".png", ".nd2")
         ):
-            shutil.copy2(dst_pth)
+            shutil.copy2(pth, dst_pth)
         elif pth.exists() and pth.suffix.lower() in (".tif", ".tiff", ".jpg", ".jpeg"): 
             with Image.open(pth) as im:
                 if im.mode != "RGB":

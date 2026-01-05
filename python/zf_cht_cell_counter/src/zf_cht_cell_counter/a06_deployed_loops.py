@@ -139,6 +139,7 @@ def train_unet(root_dir,
         mask_type = mask_type,
         train_transform=True,  # Use training transformations
         train_aug_multiply=train_aug_multiply,   # Multiply dataset size with augmentations
+        rgb_to_grey=rgb_to_grey,
         nd2_chan = nd2_chan,
         nd2_chan_color = nd2_chan_color,
         )
@@ -150,6 +151,7 @@ def train_unet(root_dir,
         dataset_type="test",
         mask_type = mask_type,
         train_transform=False, # No augmentations for test set
+        rgb_to_grey=rgb_to_grey,
         nd2_chan = nd2_chan,
         nd2_chan_color = nd2_chan_color,
     )
@@ -606,13 +608,15 @@ def train_unet(root_dir,
             avg_dice = {t: (dice_sum[t] / dice_n[t]) if dice_n[t] else float("nan")
                         for t in poss_thresh}
             best_t, best_score = max(avg_dice.items(), key=lambda x: x[1])
+            score_name = "DICE"
         elif mask_type == "hspc":
             avg_f1 = {}
             for t, c in epoch_counts.items():
                 denom = 2 * c["tp"] + c["fp"] + c["fn"]
                 avg_f1[t] = 0.0 if denom == 0 else (2.0 * c["tp"]) / denom
             best_t, best_score = max(avg_f1.items(), key=lambda kv: kv[1])
-        print(f"Best threshold: {best_t:.2f}  (Dice = {best_score:.4f})")
+            score_name = "F1 at 0.5"
+        print(f"Best threshold: {best_t:.2f}  ({score_name} = {best_score:.4f})")
 
         ## NEEDS TO BE LAST -- IF NOT WILL BREAK PREMATRUALY 
         ## counts the number of times -- has not improved
@@ -863,6 +867,7 @@ def test_unet(model_path,
         dataset_type=dataset_type,  
         mask_type = mask_type, # specifically for test data
         train_transform=False,  # no augmentations for test
+        rgb_to_grey=rgb_to_grey,
         nd2_chan = nd2_chan,
         nd2_chan_color = nd2_chan_color,
         )
@@ -1182,7 +1187,6 @@ def run_unet(model_path,
              root_dir,  
              output_path,
              aug_type,
-             rgb_to_grey='rgb', 
              batch_size = 16,
              fract_cell_threshold = 0.7,
              mask_type = "hspc",
@@ -1192,6 +1196,7 @@ def run_unet(model_path,
              post_proc_rescale: Optional[int] = None, 
              nd2_chan: Optional[int] = None,
              nd2_chan_color: Optional[str] = None,
+             rgb_to_grey: str = "rgb",
              ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -1241,7 +1246,8 @@ def run_unet(model_path,
                                   cutoff_small = None, 
                                   cutoff_large = None,
                                   nd2_chan = nd2_chan,
-                                  nd2_chan_color = nd2_chan_color)
+                                  nd2_chan_color = nd2_chan_color, 
+                                  rgb_to_grey = rgb_to_grey)
                                   
     inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=True)
 
@@ -1480,18 +1486,21 @@ def run_split_cht_unet(root_dir,
                                          aug_type = small_model_aug_type, 
                                          cutoff_small = cutoff_small,
                                          cutoff_large = cutoff_large,
-                                         direction = "below")
+                                         direction = "below",
+                                         rgb_to_grey = small_model_rgb_to_grey)
     large_dataset = InferenceDataset(image_dir=root_dir,
                                          aug_type = large_model_aug_type, 
                                          cutoff_small = cutoff_small,
                                          cutoff_large = cutoff_large,
-                                         direction = "above")    
+                                         direction = "above",
+                                         rgb_to_grey = large_model_rgb_to_grey)
     if cutoff_large is not None:
         assert between_model_rgb_to_grey is not None, "Between rgb_to_grey {between_model_rgb_to_grey} needs to be defined"
         between_dataset = InferenceDataset(image_dir=root_dir, aug_type = between_model_rgb_to_grey, 
                                                cutoff_small = cutoff_small,
                                                cutoff_large = cutoff_large,
-                                               direction = "between")
+                                               direction = "between",
+                                               rgb_to_grey = between_model_rgb_to_grey)
                                          
     # device hould be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
