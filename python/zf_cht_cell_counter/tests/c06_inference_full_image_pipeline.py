@@ -18,6 +18,8 @@ root_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_
 model_path = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stdgreyconv_original_07_30_2025_full_img_cs_patches_weight_ckpt.pth")
 
 patch_height = 128
+hspc_aug_type='original'
+hspc_rgb_to_grey='stdgreyconv'
 patch_height, cfd, _ = cht_proc.dir_image_proc_cht(root_dir = root_dir,
                             cht_train_dir = os.path.join(root_dir, "crop_and_rotated"),
                             patch_dir =  os.path.join(root_dir, "patches"),
@@ -30,8 +32,8 @@ patch_height, cfd, _ = cht_proc.dir_image_proc_cht(root_dir = root_dir,
 unf.run_unet(model_path = model_path,
               root_dir = os.path.join(root_dir, "patches"),
               output_path = root_dir,
-              aug_type = 'original',
-              rgb_to_grey='stdgreyconv',
+              aug_type=hspc_aug_type,
+              rgb_to_grey=hspc_rgb_to_grey,
               batch_size = 16,
               fract_cell_threshold = 0.7,
               needs_interpol = False,
@@ -42,6 +44,7 @@ unf.run_unet(model_path = model_path,
 cht_proc.assemble_probs_per_dir(image_dir = os.path.join(root_dir, "crop_and_rotated"), 
                                 patch_dir = os.path.join(root_dir, "patches"), 
                                 cht_final_dim = cfd,
+                                rgb_to_grey=hspc_rgb_to_grey,
                                 validation = False)
 
 

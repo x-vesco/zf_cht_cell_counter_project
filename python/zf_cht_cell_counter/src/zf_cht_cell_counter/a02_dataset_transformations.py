@@ -13,7 +13,7 @@ import math
 import cv2
 import matplotlib.pyplot as plt
 from torchvision.transforms import InterpolationMode, GaussianBlur
-from typing import Optional
+from typing import Optional, Union
 
 from . import a04_utils as utils
 
@@ -132,6 +132,29 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
         return x[k:k+1]
       
     raise ValueError(f"Unknown rgb_to_grey for 1ch conversion: {rgb_to_grey}")
+
+  ## in-loop way of converting to correct channel -> dtype -> normalization (if applicable)
+
+def path_to_np_rgbconv(
+    path: str,
+    rgb_to_grey: str = "stdgreyconv",
+    aug_type: str = "original",
+) -> np.ndarray:
+
+    img_tensor = decode_image(str(path)) # CHW, uint8
+    img_tensor = TF.convert_image_dtype(img_tensor, torch.float32) # CHW, float32 in [0,1]
+
+    if rgb_to_grey not in ("none", "rgb"):
+        img_tensor = rgb_to_one_channel(img_tensor, rgb_to_grey) # likely 1HW
+
+    if "normalize" in aug_type:
+        img_tensor = normalize9999(img_tensor, channel_axis=0) # CHW in/out
+
+    img_np = img_tensor.detach().cpu().numpy()
+    if img_np.ndim == 3 and img_np.shape[0] == 1:
+        img_np = img_np.squeeze(0) # drop channel only
+
+    return img_np
 
    
 def size_filter(path, cutoff_small, cutoff_large, direction):
@@ -336,6 +359,8 @@ class InferenceDataset(Dataset):
                                                 
         else:    
             img_tensor = decode_image(path)
+
+        img_tensor = TF.convert_image_dtype(img_tensor, torch.float32)
 
         img, padding, wh_og_dim = self.segmentation_transform(img_tensor)
         padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)

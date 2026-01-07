@@ -773,6 +773,7 @@ def cli(args: argparse.Namespace) -> int:
                 cht_rot_df=roi_df,
                 ground_truth="roi_dir",
                 save_dir="root_dir",
+                rgb_to_grey=hspc_rgb_to_grey
             )
 
     return 0 ## ensures ran               

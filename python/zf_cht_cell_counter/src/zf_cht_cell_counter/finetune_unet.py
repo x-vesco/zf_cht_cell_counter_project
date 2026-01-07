@@ -486,7 +486,7 @@ def cli(args):
                                         mask_type="hspc",
                                         weighted_BCEWithLogitsLoss=True, 
                                         implementation=args.hspc_model_architecture,
-                                        save_prob_maps=False, 
+                                        save_prob_maps=True, 
                                         cellprob_thresholds=np.arange(0.2, 1.00, 0.05).round(2).tolist(),
                                         validation=False,
                                         nd2_chan=args.hspc_nd2_chan,
@@ -538,6 +538,8 @@ def cli(args):
                                                            validation = True,
                                                            cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
                                                            med_cell_area = use_cell_med,
+                                                           rgb_to_grey = args.hspc_rgb_to_grey,
+                                                           aug_type = args.hspc_aug_type,
                                                            ninety_five_perc_area = use_cell_p95)
     if args.cht_nd2_chan is not None:
         cht_ext = ".nd2"

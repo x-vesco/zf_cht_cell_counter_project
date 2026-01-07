@@ -33,6 +33,7 @@ from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
 from . import a01_img_mask_preproc as prp
+from .a02_dataset_transformations import path_to_np_rgbconv
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -638,36 +639,35 @@ def segment_cells_watershed_from_probs_rel(
     cht_binary_np: Optional[np.ndarray] = None,
     thr_percentile: float = 50.0, ## percentile to 50th 
     minsize_frac_area: float = 0.25, ## minimal fraction area
-    min_distance_frac_radius: float = 0.25, ## minimum frac of cell radius to count as diff points in watershed
+    min_distance_frac_radius: float = 0.33333333, ## minimum frac of cell radius to count as diff points in watershed
     niter: int = 20,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    if img_np.ndim != 2:
-        raise ValueError(f"img_np must be 2D, got shape {img_np.shape}")
+
+    if img_np.ndim == 3 and img_np.shape[-1] == 3:  # HWC 
+        img_np = (0.2989 * img_np[..., 0] + 0.5870 * img_np[..., 1] + 0.1140 * img_np[..., 2]).astype(np.float32, copy=False)
+    elif img_np.ndim == 3 and img_np.shape[0] == 3:  # CHW 
+        img_np = (0.2989 * img_np[0] + 0.5870 * img_np[1] + 0.1140 * img_np[2]).astype(np.float32, copy=False)
+    elif img_np.ndim != 2:
+        raise ValueError(f"img_np must be 2D (or RGB 3-channel), got shape {img_np.shape}")
+      
     if y_probs.shape != img_np.shape:
         raise ValueError(f"y_probs shape {y_probs.shape} must match img_np {img_np.shape}")
 
     ## binary mask from probs -- restrict to CHT, if possible
     yb = (y_probs >= float(cell_prob))
     if cht_binary_np is not None:
-        if cht_binary_np.shape != img_np.shape:
-            raise ValueError("cht_binary_np must match img_np shape")
-        yb = yb & cht_binary_np.astype(bool)
+        if cht_binary_np.shape != yb.shape:
+            raise ValueError("cht_binary_np must match probabilty shape")
+        yb &= (cht_binary_np > 0)
 
     ## remove small objects
     min_size_px = max(4, int(round(minsize_frac_area * float(med_cell_area))))
     yb = remove_small_objects(yb, min_size=min_size_px)
 
     if not np.any(yb):
-        empty = np.zeros_like(img_np, dtype=np.int32)
-        fps_mask = fps_whole_one_img(
-            wshd_mask=empty,
-            img_np=img_np,
-            med_cell_area=med_cell_area,
-            ninety_five_perc_area=ninety_five_perc_area,
-            niter=niter,
-        )
+        empty = np.zeros_like(yb, dtype=np.int32)
 
-        return empty, fps_mask, empty
+        return empty, empty, empty
 
     # 3) connected components for label-wise peak selection
     cc_label_mask = sk_label(yb, return_num=False)
@@ -723,6 +723,7 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                       med_cell_area: float = 9.5, 
                                       ninety_five_perc_area: float = 15.0,
                                       cht_rot_df: Optional[pd.DataFrame] = None,
+                                      rgb_to_grey: str = "stdgreyconv",
                                       ground_truth: str = "roi_dir",
                                       save_dir: str = "roi_dir",
                                       comp_ext: str = "_probs.npy"):
@@ -811,8 +812,7 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                 img_path = npy_path.replace(comp_ext, ".png")
                 if comp_ext == "_probs.npy": ## need to now take _probs.npy
                     assert os.path.exists(img_path), f"{img_path} path does not exist"
-                    ig = imread(img_path)
-                    img_np = rgb2gray(ig)
+                    
                     y_probs = np.load(npy_path, allow_pickle=True)
 
                     ## FPS after watershed here is cell_seg!!!!
@@ -1289,6 +1289,7 @@ def compare_instance_seg(y_pred,
                          cellprob_thresholds: list  = [0.5],
                          med_cell_area: float = 9, 
                          ninety_five_perc_area: float = 14, 
+                         rgb_to_grey: str = "stdgreyconv",
                          save_prob_maps = False,
                          save_fps_dir = None):
     '''
@@ -1312,7 +1313,6 @@ def compare_instance_seg(y_pred,
         metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
             3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
     '''
-    
     all_metrics = [] ## where all dictionaries will be appended to
     cell_areas = [] ## all cell areas
     if mask is not None and train_test == "train":
@@ -1353,11 +1353,13 @@ def compare_instance_seg(y_pred,
     # iteration
     if mask is not None and cht_binary is not None:
         iterator = zip(y_pred, img, mask, image_path, cht_binary)
+
     elif mask is None and cht_binary is not None:    
           iterator = zip(y_pred, img, image_path, cht_binary)
     else:
         iterator = zip(y_pred, img, image_path)
-
+        
+    
     # iterate
     for items in iterator:
         if mask is not None and cht_binary is not None:
@@ -1374,44 +1376,42 @@ def compare_instance_seg(y_pred,
             
         ## img/mask/cht_binary vars must be np.arrays
         if isinstance(ig, torch.Tensor):
-            grayscale_transform = Grayscale(num_output_channels=1)
-            img_grey = grayscale_transform(ig)
-            img_np = img_grey.cpu().numpy()
-            img_np = img_np.squeeze() ## squeeze so no (1,1024,1024)
+            img_np = ig.cpu().numpy().squeeze() ## squeeze so no (1,1024,1024)
         elif isinstance(ig, np.ndarray):
-            ig = ig.squeeze()
-            if ig.ndim > 2:
-                img_np = rgb2gray(ig)
-            else:
-                img_np = ig
+            img_np = ig.squeeze()
         else:
             raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
         
         if mk is not None:
             if isinstance(mk, torch.Tensor):
-                mask_np = mk.cpu().numpy()
-                mask_np = mask_np.squeeze()
+                mask_np = mk.cpu().numpy().squeeze()
             elif isinstance(mk, np.ndarray):
-                mask_np = mk
-                mask_np = mask_np.squeeze()
+                mask_np = mk.squeeze()
             else:
                 raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
                   ## since cropping -- need to relabel the crops
             if not np.issubdtype(mask_np.dtype, np.integer):
                 mask_np = mask_np.astype(np.int32)
             mask_np, _, _ = relabel_sequential(mask_np)
-  
-        
+
         if cht_bin is not None:
             if isinstance(cht_bin, torch.Tensor):
-                cht_binary_np = cht_bin.cpu().numpy()
+                cht_binary_np = cht_bin.cpu().numpy().squeeze()
             elif isinstance(cht_bin, np.ndarray):
                 cht_binary_np = cht_bin
             else:
                 raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
-            
-            cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
             cht_binary_np = cht_binary_np.squeeze()
+            if cht_binary_np.ndim == 3:
+                if cht_binary_np.shape[0] == 1:      # (1,H,W)
+                    cht_binary_np = cht_binary_np[0]
+                elif cht_binary_np.shape[-1] == 1:   # (H,W,1)
+                    cht_binary_np = cht_binary_np[..., 0]
+                else:
+                    raise ValueError(f"Expected single-channel mask, got shape {x.shape}")
+            if cht_binary_np.ndim != 2:
+                raise ValueError(f"Expected 2D mask after squeezing, got shape {x.shape}")
+            cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
 
         if isinstance(ypd, torch.Tensor):
             y_probs = check_sigmoid(ypd)
@@ -1423,7 +1423,7 @@ def compare_instance_seg(y_pred,
             raise TypeError("y_probs map type is {type(ypd)} not np.ndarray or .Tensor")   
         
         if save_prob_maps:
-            probs_path = im_pth.replace(".png","_probs.npy")
+            probs_path = str(Path(im_pth).with_suffix("")) + "_probs.npy"
             np.save(probs_path, y_probs)
             assert os.path.exists(probs_path), f"probs_path {probs_path} did not save"
 
@@ -1432,29 +1432,7 @@ def compare_instance_seg(y_pred,
         
         if is_instance_labeled(y_probs):
             inst_seg = y_probs
-            if save_fps_dir is not None:  
-                dpi = 300  #put to 600 depending if need for pub
-                splatter_img = randomized_label_map(inst_seg)
-                
-                if isinstance(ig, torch.Tensor):
-                    ig_col = ig.cpu().numpy()
-                else:
-                    ig_col = ig
-                ig_pil = Image.fromarray((ig_col).astype(np.uint8))
-                
-                save_path = os.path.join(save_fps_dir, f"{os.path.splitext(im_pth)[0]}_cellseg.png")
-                # finding correct dimensions
-                w = max(ig_pil.width, splatter_img.width)
-                h = ig_pil.height + splatter_img.height
-                
-                canvas = Image.new('RGB', (w, h), (0, 0, 0))  # black background
-                canvas.paste(ig_pil, (0, 0))
-                canvas.paste(splatter_img.convert('RGB'), (0, ig_pil.height))
-                canvas.save(save_path)
-                canvas.close()
-                ig_pil.close()
-                splatter_img.close()
-
+            
             if mk is None:
                 print(f"min: {np.min(inst_seg)} max: {np.min(inst_seg)}")
 
@@ -1497,11 +1475,9 @@ def compare_instance_seg(y_pred,
                         }
                     all_metrics.append(metric_dict)
             metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
-        
         else:  
             ## make sure only predicted cells are in cht  
             for cell_prob in cellprob_thresholds:
-
                 cc_label_mask, watershed_mask, fps_mask = segment_cells_watershed_from_probs_rel(
                                                           img_np=img_np,
                                                           y_probs=y_probs,
@@ -1509,29 +1485,6 @@ def compare_instance_seg(y_pred,
                                                           med_cell_area=med_cell_area,
                                                           ninety_five_perc_area=ninety_five_perc_area
                                                           )
-
-                if save_fps_dir is not None:  
-                    dpi = 300  #put to 600 depending if need for pub
-                    splatter_img = randomized_label_map(fps_mask)
-                    
-                    if isinstance(ig, torch.Tensor):
-                        ig_col = ig.cpu().numpy()
-                    else:
-                        ig_col = ig
-                    ig_pil = Image.fromarray((ig_col).astype(np.uint8))
-                    
-                    save_path = os.path.join(save_fps_dir, f"{os.path.splitext(im_pth)[0]}_cellseg.png")
-                    # finding correct dimensions
-                    w = max(ig_pil.width, splatter_img.width)
-                    h = ig_pil.height + splatter_img.height
-                    
-                    canvas = Image.new('RGB', (w, h), (0, 0, 0))  # black background
-                    canvas.paste(ig_pil, (0, 0))
-                    canvas.paste(splatter_img.convert('RGB'), (0, ig_pil.height))
-                    canvas.save(save_path)
-                    canvas.close()
-                    ig_pil.close()
-                    splatter_img.close()
 
                 if mk is None:
                     fps_cellseg = regionprops(fps_mask)
@@ -1579,18 +1532,34 @@ def compare_instance_seg(y_pred,
                                 "ap": ap,
                                 "tp": tp,
                                 "fp": fp,
-                                "fn": fn,
-                            })
+                                "fn": fn,                            
+                                })
 
-                        
-    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
-  
-    if mask is not None and cht_binary is not None:
-        if len(cellprob_thresholds) > 1:
-            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold", "cellprob_threshold"])[["ap", "tp", "fp", "fn"]].mean()
-        else:
-            mean_by_method_thresh = metrics_df.groupby(["inst_seg_type", "threshold"])[["ap", "tp", "fp", "fn"]].mean()
+        if save_fps_dir is not None:
+            splatter_img = randomized_label_map(inst_seg if is_instance_labeled(y_probs) else fps_mask)  # PIL
         
+            base_img = Image.open(im_pth)
+            if base_img.mode != "RGB":
+                base_img = base_img.convert("RGB")
+            if splatter_img.mode != "RGB":
+                splatter_img = splatter_img.convert("RGB")
+        
+            base = os.path.splitext(os.path.basename(im_pth))[0]
+            save_path = os.path.join(save_fps_dir, f"{base}_cellseg.png")
+        
+            w = max(base_img.width, splatter_img.width)
+            h = base_img.height + splatter_img.height
+        
+            canvas = Image.new("RGB", (w, h), (0, 0, 0))
+            canvas.paste(base_img, (0, 0))
+            canvas.paste(splatter_img, (0, base_img.height))
+            canvas.save(save_path)
+        
+            canvas.close()
+            base_img.close()
+            splatter_img.close()
+                
+    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
     return metrics_df, med_cell_area, ninety_five_perc_area
 
 def dice_by_threshold(prob_map: torch.Tensor, 
@@ -1598,7 +1567,7 @@ def dice_by_threshold(prob_map: torch.Tensor,
                      thresholds = [0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9]):
     """
     args:
-        prob_map (tesnor): sigmoid probabilities (B, 1, H, W)
+        prob_map (tensor): sigmoid probabilities (B, 1, H, W)
         mask (tensor): ground truth binary masks (B, 1, H, W)
         thresholds (list): testing thresholds
     return:

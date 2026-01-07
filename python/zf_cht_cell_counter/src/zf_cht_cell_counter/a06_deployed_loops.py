@@ -31,6 +31,34 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
 
+    ## function for CHT class chosen_weight
+def calc_chosen_weight(loader, squareroot: bool=True, device="cuda") -> torch.Tensor:
+    pos = 0
+    neg = 0
+    for batch in loader:
+        # unpack like your loop
+        img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map = batch
+        m = (mask > 0).to(torch.long)  # [B,1,H,W] or [B,H,W]
+        if m.ndim == 4 and m.shape[1] == 1:
+            m = m[:, 0]
+        batch_pos = int(m.sum().item())
+        batch_total = int(m.numel())
+        batch_neg = batch_total - batch_pos
+        pos += batch_pos
+        neg += batch_neg
+    
+    if pos <= 0:
+        pos_weight = 1.0  # fallback: no reweighting
+        flag = "No positive pixels found; using pos_weight=1.0"
+    else:
+        ratio = neg / (pos + 1e-12)
+        pos_weight = sqrt(ratio) if squareroot else ratio
+        flag = "Using sqrt(Nneg/Npos)" if squareroot else "Using (Nneg/Npos)"
+
+    chosen_weight = torch.tensor([pos_weight], dtype=torch.float32, device=device)
+    print(f"{flag} {pos_weight} pix weight")
+    return chosen_weight
+
 ##---------------------TRAIN UNET FUNCTION START -------------------------------
 def train_unet(root_dir,
                model_path,
@@ -196,39 +224,13 @@ def train_unet(root_dir,
     
     optimizer = AdamW(model.parameters(), lr=learning_rate)
 
-    # calculating average weight for class imbalence
-    all_weights = []
-    train_dir = os.path.join(root_dir, "train")
-    train_dir_terms = os.listdir(train_dir)
-    threshold = 124 
-    
-    if mask_type == "tail":
-      for filename in train_dir_terms:
-          if filename.endswith(mask_suffix):
-              mask_path = os.path.join(train_dir, filename)
-              cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
-              mask = Image.open(mask_path).convert("L")
-              mask_array = np.array(mask)
-              mask_np_binary = (mask_array > threshold).astype(np.uint8)
-              pos_pixels = np.count_nonzero(mask_np_binary)
-              neg_pixels = (np.size(mask_np_binary))-pos_pixels
-              if pos_pixels == 0:
-                  continue
-              all_weights.append(neg_pixels/(pos_pixels*2))
-      if all_weights:
-          sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
-          print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
-          chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
-      else:
-          print("No valid masks found — using pos_weight = 1")
-          chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
-
-
 
     # i do not know if i need optomizer 
     if weighted_BCEWithLogitsLoss and mask_type == "hspc":
           criterion = nn.BCEWithLogitsLoss(reduction='none')
     elif weighted_BCEWithLogitsLoss and mask_type == "tail":
+          # calculating average weight for class imbalence
+          chosen_weight = calc_chosen_weight(loader=train_loader, squareroot = True, device=device)
           criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
     else:
           criterion = nn.BCEWithLogitsLoss()
@@ -318,6 +320,7 @@ def train_unet(root_dir,
                                       med_cell_area=None, 
                                       ninety_five_perc_area=None,
                                       save_prob_maps = False,
+                                      rgb_to_grey = rgb_to_grey,
                                       save_fps_dir = None)
                 ap_dfs.append(ap_metrics_df)
                 
@@ -341,10 +344,16 @@ def train_unet(root_dir,
                 print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
             
              # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-            lefts = padding[0]
-            tops = padding[1]
-            rights = padding[2]
-            bottoms = padding[3]
+            pad = padding
+            if torch.is_tensor(pad):
+                # accept [B,4] or [4,B]
+                if pad.shape[0] == 4:
+                    lefts, tops, rights, bottoms = pad[0], pad[1], pad[2], pad[3]
+                else:
+                    lefts, tops, rights, bottoms = pad[:,0], pad[:,1], pad[:,2], pad[:,3]
+            else:
+                lefts, tops, rights, bottoms = pad  # list/tuple of 4 tensors
+
             train_all_cell_perc = []
   
             for i in range(img.shape[0]):  # i in [0..batch_size-1]
@@ -487,10 +496,10 @@ def train_unet(root_dir,
                 if mask_type == "tail":
                     print(f"\n[Batch {idx}] Average Dice by threshold:")
                     dice_by_thresh = utils.dice_by_threshold(y_pred, mask, poss_thresh)
-                    for t, score in dice_by_thresh.items():
-                        dice_sum[t] += float(score) * len(dice_by_thresh)
-                        dice_n[t]   += len(dice_by_thresh)
-
+                    for t, score in dice_by_thresh.items(): ## multiply by batch size
+                        dice_sum[t] += score * mask.shape[0]
+                        dice_n[t]   += mask.shape[0]
+                        
                 if mask_type == "hspc":
                     ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
                                           img=img, 
@@ -503,10 +512,11 @@ def train_unet(root_dir,
                                           cellprob_thresholds = poss_thresh,
                                           med_cell_area=mca, 
                                           ninety_five_perc_area=p95, 
+                                          rgb_to_grey = rgb_to_grey,
                                           save_prob_maps = False,
                                           save_fps_dir = None)
                     ap_dfs.append(ap_metrics_df)
-  
+
                       ## for finding best F1
                     for t in poss_thresh:
                         rows = ap_metrics_df.loc[
@@ -655,7 +665,7 @@ def train_unet(root_dir,
     
     if test_cell_percs:  # only add these columns if they exist
       df_loss_dc_export = df_loss_dc_export.with_columns(
-          pl.Series("test_cell_perc", test_cell_perc)
+          pl.Series("test_cell_perc", test_cell_percs)
       )
   
     ## unique_model_path
@@ -898,51 +908,18 @@ def test_unet(model_path,
     model.load_state_dict(torch.load(model_path))
     
     ap_dfs = []
-    all_weights = []
-    root_dir_terms = os.listdir(root_dir)
-    threshold = 128 # You can adjust this threshold as needed
-
     ## for counting hspcs
     epoch_counts = None
     if mask_type == "hspc":
         epoch_counts = {t: {"tp": 0, "fp": 0, "fn": 0} for t in cellprob_thresholds}
 
-    if mask_type == "tail":
-      for filename in root_dir_terms:
-          if filename.endswith(mask_suffix):
-              mask_path = os.path.join(root_dir, filename)
-              cht_region_path = mask_path.replace("_seg.npy", "_mask.png") # needed for hspc
-              mask = Image.open(mask_path).convert("L")
-              mask_array = np.array(mask)
-              mask_np_binary = (mask_array > threshold).astype(np.uint8)
-              pos_pixels = np.count_nonzero(mask_np_binary)
-              neg_pixels = (np.size(mask_np_binary))-pos_pixels
-              if pos_pixels == 0:
-                  print(f"Warning: no positive pixels in {filename}")
-                  continue
-              all_weights.append(neg_pixels/(pos_pixels*2))
-      if all_weights:
-          sqrt_avg_weight_val = sqrt(sum(all_weights) / len(all_weights))
-          print(f"The weight of the is Sqrt(Neg/Pos*2) or {sqrt_avg_weight_val}")
-          chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
-      else:
-          print("No valid masks found — using pos_weight = 1")
-          chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
 
-          
-    if all_weights:
-        avg_weight_val = sum(all_weights) / len(all_weights)
-        chosen_weight = torch.tensor([sqrt_avg_weight_val], dtype=torch.float32, device=device)
-    else:
-        print("No valid masks found — using pos_weight = 1")
-        chosen_weight = torch.tensor([1.0], dtype=torch.float32, device=device)
-    
     # i do not know if i need optomizer 
     if weighted_BCEWithLogitsLoss and mask_type == "hspc":
           criterion = nn.BCEWithLogitsLoss(reduction='none')
     elif weighted_BCEWithLogitsLoss and mask_type == "tail":
+          chosen_weight = calc_chosen_weight(loader=test_loader, squareroot = True, device=device)
           criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
-          print(f"The weight is (Neg/Pos*2) or {chosen_weight}")
     else:
           criterion = nn.BCEWithLogitsLoss()
 
@@ -1021,9 +998,9 @@ def test_unet(model_path,
             if mask_type == "tail":
                 print(f"\n[Batch {idx}] Average Dice by threshold:")
                 dice_by_thresh = utils.dice_by_threshold(y_pred, mask, cellprob_thresholds)
-                for t, score in dice_by_thresh.items():
-                    dice_sum[t] += float(score) * len(dice_by_thresh)
-                    dice_n[t]   += len(dice_by_thresh)
+                for t, score in dice_by_thresh.items(): ## multiply by batch size
+                    dice_sum[t] += score * mask.shape[0]
+                    dice_n[t]   += mask.shape[0]
                     
             if mask_type == "hspc":
                 ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
@@ -1037,6 +1014,7 @@ def test_unet(model_path,
                                       cellprob_thresholds = cellprob_thresholds,
                                       med_cell_area=8.9980950365118, 
                                       ninety_five_perc_area=14.0, 
+                                      rgb_to_grey = rgb_to_grey,
                                       save_prob_maps = True,
                                       save_fps_dir = None)
 
@@ -1249,7 +1227,7 @@ def run_unet(model_path,
                                   nd2_chan_color = nd2_chan_color, 
                                   rgb_to_grey = rgb_to_grey)
                                   
-    inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=True)
+    inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)
 
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -1313,6 +1291,7 @@ def run_unet(model_path,
                                   med_cell_area=8.9980950365118, 
                                   ninety_five_perc_area=14.0, 
                                   save_prob_maps = save_prob_maps,
+                                  rgb_to_grey = rgb_to_grey,
                                   save_fps_dir = None)
             ap_dfs.append(ap_metrics_df)   
         metrics_df = pd.concat(ap_dfs)    
@@ -1508,7 +1487,7 @@ def run_split_cht_unet(root_dir,
     if len(small_dataset) > 0:
         small_loader = DataLoader(small_dataset,
                                   batch_size=batch_size,
-                                  shuffle=True)
+                                  shuffle=False)
         small_runner = ModelRunner(model_path = small_model_path, 
                                   implementation = small_implementation, 
                                   rgb_to_grey = small_model_rgb_to_grey, 
@@ -1528,7 +1507,7 @@ def run_split_cht_unet(root_dir,
     if len(large_dataset) > 0:
         large_loader = DataLoader(large_dataset,
                                   batch_size=batch_size,
-                                  shuffle=True)
+                                  shuffle=False)
                                         
         large_runner = ModelRunner(model_path = large_model_path, 
                                                 implementation = large_implementation, 
@@ -1548,7 +1527,7 @@ def run_split_cht_unet(root_dir,
     if cutoff_large is not None and len(between_dataset) > 0:       
         between_loader = DataLoader(between_dataset,
                                     batch_size=batch_size,
-                                    shuffle=True)
+                                    shuffle=False)
                                     
         assert between_implementation is not None, "Between implementation {between_implementation} needs to be defined"
         assert between_model_path is not None, "Between model path {between_model_path} needs to be defined"

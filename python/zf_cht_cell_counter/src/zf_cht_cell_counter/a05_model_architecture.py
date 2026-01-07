@@ -79,11 +79,7 @@ class UNet(nn.Module):
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
                 x = self.conv_rgb_fluid(x)
-        # If we have standard grayscale, apply fixed 0.299, 0.587, 0.114
-        elif self.rgb_to_grey in {"stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
-            if x.size(1) != int(1):
-              x = TF.rgb_to_grayscale(x,num_output_channels= int(1))
-          
+
         down_1, p1 = self.down_convolution_1(x)
         down_2, p2 = self.down_convolution_2(p1)
         down_3, p3 = self.down_convolution_3(p2)

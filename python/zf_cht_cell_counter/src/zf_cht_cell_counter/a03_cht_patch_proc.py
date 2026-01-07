@@ -13,8 +13,10 @@ from skimage.morphology import area_opening, area_closing, remove_small_objects
 from skimage.transform import rotate
 from skimage.io import imread
 from typing import Union, Tuple, Optional
+from torchvision.io import decode_image, ImageReadMode
 
 from . import a04_utils as utils
+from .a02_dataset_transformations import path_to_np_rgbconv
 
 def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
     y0 = (cht_final_dim - patch_height) // 2
@@ -580,7 +582,12 @@ def assemble_prob_maps(large_img_filepath: str,
                        patch_dir = None, 
                        validation = True,
                        ext_interest: str = "_probs.npy",
+                       rgb_to_grey: str = "stdgreyconv",
+                       aug_type: str = "original",
                        cutoff: Optional[int] = None):
+
+    if patch_dir is None:
+        raise ValueError("patch_dir must be provided")
 
     def max_dim_pad(arr):
         """
@@ -605,10 +612,12 @@ def assemble_prob_maps(large_img_filepath: str,
     
     patches = sorted(os.listdir(patch_dir))
     large_img_rootname = large_img_filepath.replace(".png", "")
-    large_img = Image.open(os.path.join(large_img_dir, large_img_filepath))
-    large_img_np = np.array(large_img)
-    
-    H_l, W_l = large_img_np.shape[:2]
+    ## loads in as the Inference should
+    large_img_np = path_to_np_rgbconv(path=os.path.join(large_img_dir, large_img_filepath), rgb_to_grey=rgb_to_grey, aug_type=aug_type)
+    ## getting height and width depending on arrangement
+    H_l, W_l = (large_img_np.shape[:2] if large_img_np.ndim == 2 or large_img_np.shape[0] not in (1,3)
+                else large_img_np.shape[1:3])
+        
     def _resolve_final_width(cht_final_dim, cutoff, H, W) -> int:
         # int -> fixed width
         if isinstance(cht_final_dim, int):
@@ -630,7 +639,8 @@ def assemble_prob_maps(large_img_filepath: str,
     patch_nps = []
     hspcs_mask_nps = []
     cht_seg_nps = []
-    img_nps = []
+    img_nps = [] ## for recreating .pngs
+    img_norm_nps = [] ## for loading in images for watershed + fps
     for pth in patches:
         if pth.startswith(large_img_rootname) and pth.endswith(ext_interest):
             patch_paths.append(pth)
@@ -639,7 +649,13 @@ def assemble_prob_maps(large_img_filepath: str,
             
             img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
             cht_seg_pth = pth.replace(ext_interest, "_mask.png")
-            cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)))
+            cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)).convert("L"))
+            cht_seg_np = (cht_seg_np > 127).astype(np.uint8) * 255
+            
+            ## image that is normalized according to model's augmentations
+            img_norm = path_to_np_rgbconv(path=os.path.join(patch_dir, img_pth), 
+                                          rgb_to_grey=rgb_to_grey, 
+                                          aug_type=aug_type)
             
             ## now adding in extra dim when doing this
             if img_np.ndim == 2:
@@ -649,12 +665,18 @@ def assemble_prob_maps(large_img_filepath: str,
             else:
                 raise ValueError(f"Expected 2D or 3D image patch, got shape {img_np.shape}")
 
+            # transposing if 3 dims off
+            if img_norm.ndim == 3 and img_norm.shape[0] in (1, 3):
+                img_norm = np.transpose(img_norm, (1, 2, 0))
+
             cht_seg_np =  max_dim_pad(cht_seg_np) ## make sure are HxW, where H=W
             patch_np = max_dim_pad(patch_np)
             img_np = max_dim_pad(img_np)
+            img_norm = max_dim_pad(img_norm)
             cht_seg_nps.append(cht_seg_np)
             patch_nps.append(patch_np)
             img_nps.append(img_np)
+            img_norm_nps.append(img_norm)
             patch_dims.append(patch_np.shape)
             if validation:
                 hspcs_mask_pth = pth.replace(ext_interest, "_seg.npy")
@@ -662,7 +684,7 @@ def assemble_prob_maps(large_img_filepath: str,
                 hspcs_mask_np = max_dim_pad(hspcs_mask_np)        
                 hspcs_mask_nps.append(hspcs_mask_np)
     
-    if not img_nps or not patch_nps: ## if there are no images/patches we cannot for this sample
+    if not img_nps or not patch_nps or not img_norm_nps: ## if there are no images/patches we cannot for this sample
         return None
       
     assert all(s == patch_dims[0] for s in patch_dims), "Not all patches have the same shape"
@@ -682,20 +704,26 @@ def assemble_prob_maps(large_img_filepath: str,
     reconfig_img_map = np.zeros((patch_dims[0][0], W_final, img_channels))
     reconfig_count_map = np.zeros((patch_dims[0][0], W_final))
     reconfig_cht_seg_map = np.zeros((patch_dims[0][0], W_final))
-
+    if img_norm_nps[0].ndim == 3:
+        reconfig_img_norm_map = np.zeros((patch_dims[0][0], W_final, img_norm_nps[0].shape[2]), dtype=img_norm_nps[0].dtype)
+    elif img_norm_nps[0].ndim == 2:  
+        reconfig_img_norm_map = np.zeros((patch_dims[0][0], W_final), dtype=img_norm_nps[0].dtype)
+    else:
+        print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
+      
     if validation:
         reconfig_hspcs_mask_map = np.zeros((patch_dims[0][0], W_final), dtype=np.uint16)
 
     if validation:
-        iterator = zip(patch_strides, patch_paths, patch_nps, cht_seg_nps, img_nps, hspcs_mask_nps)
+        iterator = zip(patch_strides, patch_paths, patch_nps, cht_seg_nps, img_nps, img_norm_nps, hspcs_mask_nps)
     else:
-        iterator = zip(patch_strides, patch_paths, patch_nps, cht_seg_nps, img_nps)
+        iterator = zip(patch_strides, patch_paths, patch_nps, cht_seg_nps, img_nps, img_norm_nps)
 
     for items in iterator:
         if validation:
-            stride, path, probs, cht, img, hspcs = items
+            stride, path, probs, cht, img, img_norm, hspcs = items
         else:
-            stride, path, probs, cht, img = items
+            stride, path, probs, cht, img, img_norm = items
 
         start_x, end_x = stride
         sl_x   = slice(start_x, end_x)
@@ -717,9 +745,7 @@ def assemble_prob_maps(large_img_filepath: str,
             tile_probs = np.asarray(probs).squeeze().astype(np.float32, copy=False)
             tile_probs = tile_probs[:, :diff_x]
             reconfig_probs_map[:, sl_x] += tile_probs
-        
-        ## instance segmentation -- left-to-right
-        elif ext_interest == "_inst.npy": 
+        elif ext_interest == "_inst.npy": ## instance segmentation -- left-to-right
             inst = np.asarray(probs)
             if inst.ndim == 3:
                 inst = inst.squeeze()
@@ -729,9 +755,10 @@ def assemble_prob_maps(large_img_filepath: str,
             n_uniq = np.unique(inst)
             n_uniq = n_uniq[n_uniq != 0]
             if n_uniq.size:
-                remap = {loc: gid for gid, loc in enumerate(n_uniq, start=next_id)}
+                remap = {loc_id: gid for gid, loc_id in enumerate(n_uniq, start=next_id)}
                 next_id += len(n_uniq)
                 ## iterating through slice-spec and global instance labels
+                
                 area_int = reconfig_probs_map[:, sl_x]  # view
                 for loc_id, gid in remap.items():
                     m = (inst == loc_id)
@@ -740,8 +767,15 @@ def assemble_prob_maps(large_img_filepath: str,
                         area_int[write] = gid
                 reconfig_probs_map[:, sl_x] = area_int
         
-        # always accumulate these; you average/binarize later
+        # always accumulate these; average/binarize later
         reconfig_img_map[:, sl_x, :] += np.asarray(img).astype(np.float32, copy=False)
+        if img_norm.ndim == 3:
+            reconfig_img_norm_map[:, sl_x, :] += np.asarray(img_norm)
+        if img_norm.ndim == 2:
+              reconfig_img_norm_map[:, sl_x] += np.asarray(img_norm)
+        else:
+            print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
+              
         reconfig_cht_seg_map[:, sl_x] += np.asarray(cht).squeeze().astype(np.float32, copy=False)
         reconfig_count_map[:, sl_x]   += 1.0
 
@@ -750,16 +784,21 @@ def assemble_prob_maps(large_img_filepath: str,
         reconfig_probs_map /= reconfig_count_map
     
     reconfig_img_map  /= reconfig_count_map[:, :, np.newaxis]
-    reconfig_cht_seg_map = (reconfig_cht_seg_map / reconfig_count_map > 127).astype(np.uint8) * 255
+    reconfig_cht_seg_map = (reconfig_cht_seg_map / reconfig_count_map > 127).astype(np.uint8)
+    if img_norm_nps[0].ndim == 3:
+        reconfig_img_norm_map  /= reconfig_count_map[:, :, np.newaxis]
+    if img_norm_nps[0].ndim == 2:
+        reconfig_img_norm_map /= reconfig_count_map
+    else:
+        print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
 
     ## saving images
-    img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8) # clamp and convert
-    img_uint8 = np.squeeze(img_uint8)
+    img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8).squeeze() # clamp and convert
     Image.fromarray(img_uint8).save(os.path.join(target_dir, f"{large_img_rootname}.png"))
     ## saving nps
     np.save(os.path.join(target_dir, f"{large_img_rootname}{ext_interest}"), reconfig_probs_map)
     # Save mask as PNG (assumes 2D or 3-channel)
-    mask_uint8 = (np.clip(reconfig_cht_seg_map, 0, 255)).astype(np.uint8)
+    mask_uint8 = (np.clip(reconfig_cht_seg_map * 255, 0, 255)).astype(np.uint8)
     Image.fromarray(mask_uint8).save(os.path.join(target_dir, f"{large_img_rootname}_mask.png"))
 
     if validation:
@@ -768,14 +807,14 @@ def assemble_prob_maps(large_img_filepath: str,
             
     if validation:
         return (reconfig_probs_map, 
-                reconfig_img_map, 
+                reconfig_img_norm_map, 
                 reconfig_hspcs_mask_map, 
-                large_img_filepath, 
+                os.path.join(target_dir, f"{large_img_rootname}.png"), 
                 reconfig_cht_seg_map)
     else:
         return (reconfig_probs_map, 
-                reconfig_img_map, 
-                large_img_filepath,
+                reconfig_img_norm_map, 
+                os.path.join(target_dir, f"{large_img_rootname}.png"),
                 reconfig_cht_seg_map)
 
 def assemble_probs_per_dir(image_dir: str, 
@@ -789,6 +828,8 @@ def assemble_probs_per_dir(image_dir: str,
                            metric_save_name = None,
                            target_sub_dir = None,
                            ext_interest: str = "_probs.npy",
+                           rgb_to_grey: str = "stdgreyconv",
+                           aug_type: str = "original",
                            cutoff: Optional[int] = None):
     '''
     args:
@@ -816,9 +857,9 @@ def assemble_probs_per_dir(image_dir: str,
 
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok = True)
-    
+
+    root_samples_name = os.path.basename(os.path.dirname(image_dir))
     if image_dir.endswith("validation") or image_dir.endswith("crop_and_rotated"):
-        root_samples_name = os.path.basename(os.path.dirname(image_dir))
         if metric_save_name is None:
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         else:
@@ -827,7 +868,7 @@ def assemble_probs_per_dir(image_dir: str,
     else:
         if metric_save_name is None:
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
-        metric_output_csv = os.path.join(root_dir,metric_save_name)
+        metric_output_csv = os.path.join(image_dir,metric_save_name)
           
     ## get images
     images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not (f.endswith("_mask.png") or f.endswith("_cellseg.png") or  f.endswith("_full.png"))]
@@ -845,6 +886,8 @@ def assemble_probs_per_dir(image_dir: str,
                                        cht_final_dim = cht_final_dim,
                                        validation = validation,
                                        ext_interest = ext_interest,
+                                       rgb_to_grey = rgb_to_grey,
+                                       aug_type = aug_type,
                                        cutoff = cutoff)
         if output is None:
             print(f"No patches for {img}")
@@ -868,7 +911,8 @@ def assemble_probs_per_dir(image_dir: str,
     if not validation:
         all_hspcs = None
         thesholds = [0.25, 0.50, 0.75]
-        
+    
+    print(f"Cell segmentation image found at {target_dir}")
     ap_metrics_df, _,_ = utils.compare_instance_seg(y_pred=all_probs, 
                                                     img=all_imgs, 
                                                     mask=all_hspcs, 

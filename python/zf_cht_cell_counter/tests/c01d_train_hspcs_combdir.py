@@ -119,7 +119,8 @@ for base_path in dirs:
                                     cht_final_dim = cfd,
                                     validation = True,
                                     cellprob_thresholds = [0.80],
-                                    thesholds = np.arange(0.20, 0.95, 0.05).tolist()
+                                    thesholds = np.arange(0.20, 0.95, 0.05).tolist(),
+                                    rgb_to_grey=rgb_to_grey,
                                     )
     shutil.copytree(
         os.path.join(base_path, "crop_and_rotated", "stitched"),
