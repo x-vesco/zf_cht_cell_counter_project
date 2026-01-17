@@ -74,6 +74,16 @@ def to_uint8_for_pil(x: np.ndarray) -> np.ndarray:
     if x.ndim not in (2, 3):
         raise ValueError(f"Expected 2D or 3D array, got {x.shape}")
 
+    if x.ndim == 3 and x.shape[-1] == 1:
+        x = x[..., 0]
+
+    if x.ndim not in (2, 3):
+        raise ValueError(f"Expected 2D or 3D array, got {x.shape}")
+
+    # If RGBA, drop alpha
+    if x.ndim == 3 and x.shape[-1] == 4:
+        x = x[..., :3]
+
     # convert to uint8 -- based on highest dimension
     if x.dtype != np.uint8:
         x = x.astype(np.float32, copy=False)
@@ -259,11 +269,10 @@ def dir_image_proc_cht(root_dir,
           regions = regionprops(labels)
         
           if regions:
-            img = Image.open(img_path)
-            img_np = np.array(img)
-            img_grey = img.convert('L')
-            img_np_grey = np.array(img_grey)
-          
+            img_t = decode_image(img_path, mode=ImageReadMode.RGB)
+            img_np = img_t.cpu().detach().permute(1, 2, 0).numpy()
+            img_np_grey = (0.299*img_np[...,0] + 0.587*img_np[...,1] + 0.114*img_np[...,2]).astype(np.uint8)
+
             ## basically, here we are first smoothing out image 
             z = gaussian(img_np_grey, sigma = 2) 
             x = threshold_otsu(z) ## applying thresholding

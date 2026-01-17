@@ -146,6 +146,9 @@ def stardist_epoch_loop(model_dir: str,
         ]
         
         ## comparing instance segmentation at I.O.U >= 0.5
+        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=test_labels,
+                                                                       med_cell_area=9,
+                                                                       ninety_five_perc_area=14)
         inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = test_preds, 
                                                            img = test_data, 
                                                            mask = test_labels, 
@@ -155,8 +158,8 @@ def stardist_epoch_loop(model_dir: str,
                                                            epoch = ep, 
                                                            train_test = "test",
                                                            cellprob_thresholds = None,
-                                                           med_cell_area = 9, 
-                                                           ninety_five_perc_area = 14, 
+                                                           med_cell_area=med_cell_area, 
+                                                           ninety_five_perc_area=ninety_five_perc_area, 
                                                            save_prob_maps = False,
                                                            save_fps_dir = None)
         inst_dfs.append(inst_df) ## add in stats from instance seg 

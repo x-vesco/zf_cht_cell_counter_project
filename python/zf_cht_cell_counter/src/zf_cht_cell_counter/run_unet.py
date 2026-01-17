@@ -52,17 +52,16 @@ def build_parser() -> argparse.ArgumentParser:
                                       note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
     parser.add_argument('--batch_size', type=int, default=1,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
-    parser.add_argument('--cht_nd2_chan', type=int, default=None,
-                        help='Channel dimension (as.int) for .nd2 files for CHT tissue reporting transgene')
-    parser.add_argument('--hspc_nd2_chan', type=int, default=None,
-                        help='Channel dimension (as.int) for .nd2 files for HPSC cell reporting transgene')
-    parser.add_argument('--cht_nd2_chan_color', metavar='cht_col', type=str, default=None,
-                        help='"red", "green", "blue":  color to save and train w/ RGB images for CHT tissue reporting transgene')
-    parser.add_argument('--hspc_nd2_chan_color', metavar='hspc_col', type=str, default=None,
-                        help='"red", "green", "blue":  color to save and train w/ RGB images for HPSC cell reporting transgene')
+    parser.add_argument('--cht_nd2_chan', type=int, default=None, choices = ["R", "G", "B", "GREY"], 
+                        help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for CHT tissue reporting transgene')
+    parser.add_argument('--hspc_nd2_chan', type=int, default=None, choices = ["R", "G", "B", "GREY"], 
+                        help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for HSPC reporting transgene')
+    parser.add_argument('--nd2_rgb_index', metavar='nd2_idx', type=str, default="GR",
+                        help=("ND2 channel-to-RGB mapping (R/G/B). String length must equal ND2 channel count. "
+                        "Typical 2-channel Nikon: 'GR' means GFP (ch0)→Green and mCherry (ch1)→Red."
+                        ))
     parser.add_argument('--auto_rescale_cell_area', type=float, default=None,
                         help='Auto-rescale of patches and CHT region to reflect this provided median cell area')
-
     return parser
 
 def load_cfg_from_img_type(
@@ -142,7 +141,6 @@ def load_cfg_from_img_type(
         chem_screen_json_name = "CHEM_SCREEN_CHANGE"
     else:
       raise ValueError('img_type arg {args.img_type} not supported: Supports {parser._option_string_actions["--img_type"]}')
-
 
     # -------------------- presets --------------------
     if args.img_type == "keyence":
@@ -281,7 +279,6 @@ def load_cfg_from_img_type(
   
 def resolve_image_selection(args, img_dir: Path, inf_dir: Path, utils, int_cli, gen_config):
 
-
     ## default as None for functions
     parse_var_df = None
     tf_df = None
@@ -367,7 +364,7 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg: dict[str, Any], unf) -> None
         cellprob_threshold=cfg["small_cht_cellprob_threshold"],
         post_proc_rescale=cfg["train_dim"],
         nd2_chan=args.cht_nd2_chan,
-        nd2_chan_color=args.cht_nd2_chan_color,
+        nd2_rgb_index=args.nd2_rgb_index,
     )
     
 
@@ -406,16 +403,12 @@ def preproc_hspc_wrapper(args, inf_dir: Path, cfg: dict[str, Any], utils: Any) -
     cfg["adj_p95_cell_area"] = float(adj_p95)
 
     # ---- compute adjusted CHT final dim ----
-    if args.cht_nd2_chan is not None and args.hspc_nd2_chan is not None:
-        cfg["adj_cht_final_dim"] = utils.export_nd2_channel_mips(
-            nd2_dir=inf_dir,
-            channel=args.hspc_nd2_chan,
-            out_dir=None,
-            normalize=True,
-            verbose=True,
-            save_color_img=True,
-            channel_color=args.hspc_nd2_chan_color,
-        )
+    if args.hspc_nd2_chan is not None:
+
+        cfg["adj_cht_final_dim"] = export_nd2_channel_mips(nd2_dir=inf_dir,
+                                                           out_dir=None,
+                                                           nd2_rgb_index=self.nd2_rgb_index
+                                                           )      
         return cfg
 
     # gather image 95th percentile dimensions
@@ -535,11 +528,15 @@ def run_hspc_for_split(
         output_path=inf_dir,
         aug_type=cfg["hspc_aug_type"],
         rgb_to_grey=cfg["hspc_rgb_to_grey"],
+        med_cell_area=cfg["adj_med_cell_area"],
+        ninety_five_perc_area=cfg["adj_p95_cell_area"],
         batch_size=args.batch_size,
         fract_cell_threshold=0.7,
         mask_type="hspc",
         implementation=cfg["hspc_model_arch"],
         save_prob_maps=True,
+        nd2_chan=args.hspc_nd2_chan,
+        nd2_rgb_index=None,
     )
     
     ## stitch + count
@@ -551,6 +548,8 @@ def run_hspc_for_split(
         cellprob_thresholds=[cfg["hspc_cellprob_threshold"]],
         med_cell_area=cfg["adj_med_cell_area"],
         ninety_five_perc_area=cfg["adj_p95_cell_area"],
+        aug_type=cfg["hspc_aug_type"],
+        rgb_to_grey=cfg["hspc_rgb_to_grey"]
     )
     
     return Path(cellcounts_csv)
@@ -762,7 +761,7 @@ def cli(args: argparse.Namespace) -> int:
         if args.roi_dir is not None:
             roi_dir = Path(args.roi_dir).expanduser().resolve()
             assert roi_dir.exists(), f".roi dir provided but not found: {roi_dir}"
-    
+
             utils.compute_annot_agreement_hungarian(
                 roi_dir=str(roi_dir),
                 root_dir=str(inf_dir / "stitched"),
@@ -770,10 +769,13 @@ def cli(args: argparse.Namespace) -> int:
                 name_of_annotator=args.name_of_annotator,
                 print_overlap_img=True,
                 min_pos_dis=3,
+                med_cell_area = cfg["adj_med_cell_area"], 
+                ninety_five_perc_area = cfg["adj_p95_cell_area"],
+                rgb_to_grey = cfg["hspc_rgb_to_grey"],
+                aug_type = cfg["hspc_aug_type"],
                 cht_rot_df=roi_df,
                 ground_truth="roi_dir",
-                save_dir="root_dir",
-                rgb_to_grey=hspc_rgb_to_grey
+                save_dir="root_dir"
             )
 
     return 0 ## ensures ran               

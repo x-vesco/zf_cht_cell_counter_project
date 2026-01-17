@@ -14,7 +14,7 @@ import torch
 import torch.nn.functional as F
 import torchvision.transforms.functional as TF
 from torchvision.transforms import Resize, InterpolationMode, Grayscale
-from typing import Optional, Union, Any, Dict
+from typing import Optional, Union, Any, Dict, Literal, Sequence
 import shutil
 from pathlib import Path
 
@@ -319,7 +319,62 @@ def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     print(f"Average cell MIN axis length: {avg_min_ax_len} sd: {sd_min_ax_len}")
     
     return float(avg_max_feret), max_feret_min_ax_ratio
-    
+
+
+
+def calc_med_cell_p95(
+    mask: Union[np.ndarray, torch.Tensor, str, Path, Sequence],
+    med_cell_area: Optional[float] = None,
+    ninety_five_perc_area: Optional[float] = None,
+) -> tuple[Optional[float], Optional[float]]:
+    cell_areas = []
+
+    # normalize into an iterable of items
+    if isinstance(mask, (np.ndarray, torch.Tensor)):
+        mask_iter = [mask]
+    elif isinstance(mask, (str, Path)):
+        mask_iter = [mask]
+    elif isinstance(mask, (list, tuple)):
+        mask_iter = list(mask)
+    else:
+        raise TypeError(f"`mask` must be ndarray/tensor/path/list/tuple, got {type(mask)}")
+
+    for sigmask in mask_iter:
+        # load/convert to numpy 2D
+        if isinstance(sigmask, torch.Tensor):
+            mask_np = sigmask.detach().cpu().numpy()
+        elif isinstance(sigmask, np.ndarray):
+            mask_np = sigmask
+        elif isinstance(sigmask, (str, Path)):
+            mask_np = np.load(str(sigmask), allow_pickle=True)
+        else:
+            raise ValueError(f"mask type must be torch, np.ndarray, or a path: {type(sigmask)}")
+
+        ## accounting for squeezeing so no (H,W,1) etc.
+        mask_np = np.asarray(mask_np).squeeze()
+        if mask_np.ndim != 2:
+            continue
+
+        mask_np = mask_np.astype(np.int32, copy=False) 
+        print(f"shape={mask_np.shape} dtype={mask_np.dtype}, max={np.max(mask_np)}")
+
+        # collect component areas
+        for r in regionprops(mask_np):
+            cell_areas.append(r.area)
+
+    if cell_areas:
+        med_cell_area = float(np.median(cell_areas))
+        ninety_five_perc_area = float(np.percentile(cell_areas, 95))
+        print(f"Med cell area {med_cell_area}: 95th cell area {ninety_five_perc_area}")
+    else:
+        # if nothing found, keep provided defaults (but ensure they are floats)
+        med_cell_area = med_cell_area
+        ninety_five_perc_area = ninety_five_perc_area
+        print(f"No found cell areas: Median cell area {med_cell_area}: 95th perc {ninety_five_perc_area}")
+
+    return med_cell_area, ninety_five_perc_area
+
+
 def resize_patch_height_by_cell(
     train_dir: Union[str, os.PathLike, Path],
     original_ph: int,
@@ -533,9 +588,6 @@ for _ in range(0, 1000, 1):
     ys.append(y)
 roi_pairs_np = np.column_stack([xs, ys])
 
-import numpy as np
-import math
-
 def rotate_points_like_skimage(pts_xy: np.ndarray, cx: float, cy: float, angle_deg: float) -> np.ndarray:
     """
     Rotate (x,y) points around (cx,cy) so they align with skimage.rotate(img, angle_deg, center=(cx,cy)).
@@ -659,9 +711,13 @@ def segment_cells_watershed_from_probs_rel(
         if cht_binary_np.shape != yb.shape:
             raise ValueError("cht_binary_np must match probabilty shape")
         yb &= (cht_binary_np > 0)
+        
+    if med_cell_area is not None and math.isfinite(float(med_cell_area)):
+        # remove small objects
+        min_size_px = max(4, int(round(minsize_frac_area * float(med_cell_area))))
+    else:
+        min_size_px = 4 
 
-    ## remove small objects
-    min_size_px = max(4, int(round(minsize_frac_area * float(med_cell_area))))
     yb = remove_small_objects(yb, min_size=min_size_px)
 
     if not np.any(yb):
@@ -724,6 +780,7 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                       ninety_five_perc_area: float = 15.0,
                                       cht_rot_df: Optional[pd.DataFrame] = None,
                                       rgb_to_grey: str = "stdgreyconv",
+                                      aug_type: str = "original",
                                       ground_truth: str = "roi_dir",
                                       save_dir: str = "roi_dir",
                                       comp_ext: str = "_probs.npy"):
@@ -812,7 +869,7 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                 img_path = npy_path.replace(comp_ext, ".png")
                 if comp_ext == "_probs.npy": ## need to now take _probs.npy
                     assert os.path.exists(img_path), f"{img_path} path does not exist"
-                    
+                    img_np = path_to_np_rgbconv(path=img_path, rgb_to_grey=rgb_to_grey, aug_type=aug_type)
                     y_probs = np.load(npy_path, allow_pickle=True)
 
                     ## FPS after watershed here is cell_seg!!!!
@@ -1316,36 +1373,9 @@ def compare_instance_seg(y_pred,
     all_metrics = [] ## where all dictionaries will be appended to
     cell_areas = [] ## all cell areas
     if mask is not None and train_test == "train":
-        if isinstance(mask, np.ndarray) and mask.ndim == 2: ## to iterate
-            mask_iter = [mask.squeeze()]
-        elif isinstance(mask, torch.Tensor) and mask.ndim == 2:
-            mask_iter = [mask.squeeze()]
-        else:
-            mask_iter = mask.squeeze()  # assumes list/tuple or (N,H,W)
-    
-        for sigmask in mask_iter:
-            if isinstance(sigmask, torch.Tensor):
-                mask_np = sigmask.detach().cpu().numpy()
-            else:
-                mask_np = np.asarray(sigmask)
-            
-            mask_np = mask_np.squeeze()
-            if mask_np.ndim != 2:
-                continue
-            # label binary mask 
-            mask_lab = sk_label(mask_np > 0, return_num=False)
-    
-            for r in regionprops(mask_lab):
-                cell_areas.append(r.area)
-    
-        if len(cell_areas) > 0:
-            med_cell_area = float(np.median(cell_areas))
-            ninety_five_perc_area = float(np.percentile(cell_areas, 95))
-        elif isinstance(med_cell_area, float) and  isinstance(ninety_five_perc_area, float):
-                med_cell_area = med_cell_area
-                ninety_five_perc_area = ninety_five_perc_area
-        else:
-            print(f"med_cell_area passed as {med_cell_area}, which is not float")
+        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=mask,
+                                                                 med_cell_area=med_cell_area,
+                                                                 ninety_five_perc_area=ninety_five_perc_area)
     else:
         med_cell_area = med_cell_area
         ninety_five_perc_area = ninety_five_perc_area
@@ -1867,126 +1897,102 @@ def _require_nd2():
     return nd2
   
 def normalize01(img: np.ndarray) -> np.ndarray:
-    img = img.astype(float)
-    vmin = img.min()
-    vmax = img.max()
-    if vmax == vmin:
-        return np.zeros_like(img)
+    img = img.astype(np.float32)
+    vmin = float(img.min())
+    vmax = float(img.max())
+    if vmax <= vmin:
+        return np.zeros_like(img, dtype=np.float32)
     return (img - vmin) / (vmax - vmin)
 
-def one_channel_mip_nd2(file: str, 
-                        channel: int,
-                        channel_color: str = None,
-                        normalize: bool = False
-                        ) -> np.ndarray:
-    """
-    Compute a z-stack maximum intensity projection for a given ND2 file by channel.
-    args:
-      file : str
-          Path to .nd2 file with shape (Z, C, Y, X).
-      channel : int
-          Channel index to use for the projection.
-    channel_color: str
-          ("red", "green", "blue"):  color to save chanel-wise images as rgb
-    return:
-      np.ndarray
-          2D array (Y, X) MIP for that channel.
-    """
+def one_channel_mip_nd2(
+    file: str,
+    nd2_rgb_index: str = "GR",
+    bit_depth: int = 12,
+    out_mode: Literal["float01", "uint16"] = "uint16",
+) -> np.ndarray:
     nd2 = _require_nd2()
     arr = nd2.imread(str(file))  # (Z, C, Y, X)
 
     if arr.ndim != 4:
         raise ValueError(f"Expected (Z, C, Y, X), got shape {arr.shape}")
-    if not (0 <= channel < arr.shape[1]):
-        raise ValueError(f"Channel {channel} is out of range for C={arr.shape[1]}")
+    Z, C, Y, X = arr.shape
+    if len(nd2_rgb_index) != C:
+        raise ValueError(f"nd2_rgb_index length {len(nd2_rgb_index)} must equal #channels C={C}")
 
-    arr_oc = np.squeeze(arr[:, channel, :, :])  # (Z, Y, X) or (Y, X)
-    mip = np.max(arr_oc, axis=0)                # (Y, X)
-      
-    if normalize:
-        mip_norm = normalize01(mip)
+    nd2_rgb_index = nd2_rgb_index.upper()
+    color_to_idx = {"R": 0, "G": 1, "B": 2}
+    for ch in nd2_rgb_index:
+        if ch not in color_to_idx:
+            raise ValueError(f"nd2_rgb_index can only contain R/G/B, got {nd2_rgb_index!r}")
+
+    maxv = (1 << bit_depth) - 1      # 4095 for 12-bit
+    shift = 16 - bit_depth           # 4 for 12-bit
+
+    if out_mode == "float01":
+        rgb = np.zeros((Y, X, 3), dtype=np.float32)
     else:
-        mip_norm = mip
+        rgb = np.zeros((Y, X, 3), dtype=np.uint16)
 
-    if channel_color is None:
-        return mip_norm
-    
-    color_to_idx = {"red": 0, "green": 1, "blue": 2}
-    if channel_color not in color_to_idx:
-        raise ValueError(f"channel_color must be one of {list(color_to_idx.keys())}, "
-                         f"got {channel_color!r}")
-    idx = color_to_idx[channel_color]
+    for nd2_chan_i, letter in enumerate(rgb_index):
+        rgb_chan = color_to_idx[letter]
+        mip = np.max(arr[:, nd2_chan_i, :, :], axis=0)  # (Y,X)
 
-    rgb = np.zeros(mip_norm.shape + (3,), dtype=np.float32) ## build rgb
-    rgb[..., idx] = mip_norm  
-    print(f"SHAPE RGB {np.shape(rgb)}")
+        if out_mode == "float01":
+            # 12-bit -> float in [0,1]
+            mip01 = np.clip(mip, 0, maxv).astype(np.float32) / float(maxv)
+            rgb[..., rgb_chan] = mip01
+        else:
+            # keep 12-bit info, but store in 16-bit container for PNG/viewers
+            mip12 = np.clip(mip, 0, maxv).astype(np.uint16)
+            rgb[..., rgb_chan] = (mip12 << shift)  # 0..4095 -> 0..65520
+
     return rgb
+
 
 def export_nd2_channel_mips(
     nd2_dir,
-    channel: int,
     out_dir=None,
-    normalize: bool = False,
+    nd2_rgb_index: str = "GR",      # ND2 channel0->G, channel1->R (your Nikon 2ch)
+    bit_depth: int = 12,
     verbose: bool = True,
-    save_color_img: bool = False,
-    channel_color: str = None,
+    save_rgb_u8: bool = True,   # Windows-friendly composite
 ):
-    """
-    For each .nd2 file in nd2_dir, compute a z-stack MIP for `channel`
-    and save as <basename>.png.
-
-    Args:
-        nd2_dir (str or Path): directory containing .nd2 files
-        channel (int): channel index to project (0-based)
-        out_dir (str or Path or None): where to write PNGs.
-            If None, writes next to the original .nd2 files.
-        normalize (bool): if True, rescale MIP to [0,255] before saving.
-        verbose (bool): print progress / errors.
-        channel_color: str
-            ("red", "green", "blue"):  color to save chanel-wise images as rgb
-
-    """
-    nd2 = _require_nd2()  #  lazy importer
-
     nd2_dir = Path(nd2_dir)
-    if out_dir is None:
-        out_dir = nd2_dir
-    else:
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = nd2_dir if out_dir is None else Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     nd2_files = sorted(f for f in nd2_dir.iterdir() if f.suffix.lower() == ".nd2")
-
     if verbose:
         print(f"Found {len(nd2_files)} ND2 files in {nd2_dir}")
-        
+
     widths = []
     for f in nd2_files:
-        mip = one_channel_mip_nd2(file = f, 
-                                  channel = channel,
-                                  channel_color = channel_color,
-                                  normalize = normalize)  
-        
-        img_u8 = mip.astype(np.uint8)
-        height, width = img_u8.shape[:2]
-        print(f"HW{height}:{width}")
-        widths.append(width)
-        out_path = out_dir / f"{f.stem}.png"
-        Image.fromarray(img_u8).save(out_path)
-        if verbose:
-            print(f"[OK] {f.name} → {out_path.name}")
-        if save_color_img:
-            gfp_mip = one_channel_mip_nd2(file = f, channel=0, normalize = True)
-            mch_mip = one_channel_mip_nd2(file = f, channel=1, normalize = True)
-        
-            rgb_mip = np.stack(
-                [mch_mip, gfp_mip, np.zeros_like(gfp_mip)],
-                axis=-1
-            )
-            rgb_u8 = (np.clip(rgb_mip, 0, 1) * 255).astype(np.uint8)
-            Image.fromarray(rgb_u8).save(out_dir / f"{f.stem}_full.png")
-                
-    new_cht_final_dim = int(np.percentile(widths, 95)) 
-    print(f"Changing CHT final dimension to {new_cht_final_dim} reflecting directory")  
+        # 16-bit RGB array (Y,X,3), channels scaled to 0..65535 where present
+        rgb16 = one_channel_mip_nd2(
+            file=str(f),
+            nd2_rgb_index=nd2_rgb_index,
+            normalize=False,
+            bit_depth=bit_depth,
+            out_mode="uint16",
+        )
+
+        if rgb16.ndim != 3 or rgb16.shape[2] != 3:
+            raise ValueError(f"Expected (Y,X,3), got {rgb16.shape} for {f.name}")
+
+        h, w, _ = rgb16.shape
+        widths.append(w)
+
+        # Save  8-bit RGB for Windows viewer
+        if save_rgb_u8:
+            # convert 16-bit -> 8-bit by dividing by 257 (~65535/255)
+            rgb_u8 = (rgb16 / 257).astype(np.uint8)
+            Image.fromarray(rgb_u8, mode="RGB").save(out_dir / f"{f.stem}_full.png")
+
+        #  Save per-channel 16-bit images are actually (12 bit images)
+        Image.fromarray(rgb, mode="I;16").save(out_dir / f"{f.stem}.png")
+
+    new_cht_final_dim = int(np.percentile(widths, 95)) if widths else 0
+    print(f"Changing CHT final dimension to {new_cht_final_dim} reflecting directory")
     return new_cht_final_dim
+
 

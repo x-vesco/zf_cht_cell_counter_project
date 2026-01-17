@@ -54,7 +54,7 @@ def gen_mask_img(root_dir, json_filename):
         mask = np.zeros_like(image, dtype=np.uint8)
         
         # fill the contour with 255
-        cv2.fillPoly(mask, [points], (256, 256, 256))
+        cv2.fillPoly(mask, [points], (255, 255, 255))
         
         json_filename_noex = Path(json_filename).stem
         mask_img_filename = target_dirname + '/' + json_filename_noex + "_mask.png"
@@ -110,21 +110,19 @@ def png_train_test_part(root_dir,
             if f.endswith(".nd2")
         ))
     else:
-        root_names = list(set(
-            f.split("_mask.png")[0] if f.endswith("_mask.png") 
-            else f.split(".json")[0] if f.endswith(".json") 
-            else f.split(".tif")[0] if f.endswith(".tif") 
-            else None
+        root_names = list({
+            (f[:-len("_mask.png")] if f.lower().endswith("_mask.png") else os.path.splitext(f)[0])
             for f in all_files
-            if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
-        ))
-        
+            if f.lower().endswith(("_mask.png", ".json", ".tif", ".tiff"))
+        })
+
     hspc_annot_names = []
     hspc_no_annot_names = []
     large_root_names = []
     checked_root_names = []
     for root_name in root_names:
         tif_check = os.path.join(root_dir,root_name+'.tif')
+        tiff_check = os.path.join(root_dir,root_name+'.tiff')
         png_check = os.path.join(root_dir,root_name+'.png')
   
         if nd2_chan is not None:
@@ -133,10 +131,14 @@ def png_train_test_part(root_dir,
         else:
             if os.path.exists(tif_check):
                 fp_check = tif_check
+            elif os.path.exists(tiff_check):
+                fp_check = tiff_check
             elif os.path.exists(png_check):
                 fp_check = png_check
             else:
-                print("Cannot check image dimensions as not .png or .tif")
+                print(f"Cannot check image dimensions for {root_name} (no .png/.tif/.tiff found)")
+                continue
+
             image_dim_check = Image.open(fp_check)
             check_w, check_h = image_dim_check.size
             print(f"THE DIMENSIONS {check_w}, {check_h}")
@@ -223,6 +225,7 @@ def png_train_test_part(root_dir,
         
         for i in roots: ## iterate through roots
             tif_path = os.path.join(root_dir,i+'.tif')
+            tiff_path = os.path.join(root_dir,i+'.tiff')
             mask_path = os.path.join(root_dir,i+'_mask.png')
             json_path = os.path.join(root_dir,i+'.json')
             png_path = os.path.join(root_dir,i+'.png')
@@ -235,9 +238,12 @@ def png_train_test_part(root_dir,
             else:
                 # Open the TIFF image
                 if not os.path.exists(png_path):
-                    tif_load_image = Image.open(tif_path)
-                    # convert and save to png
-                    png_image = tif_load_image.convert("RGB")
+                    if os.path.exists(tif_path):
+                        tif_load_image = Image.open(tif_path)
+                    elif os.path.exists(tiff_path):
+                        tif_load_image = Image.open(tiff_path)
+                    else:
+                        continue
                     png_image.save(png_path)
                 if os.path.exists(png_path):
                     shutil.copy2(png_path, os.path.join(new_dir,i+'.png'))

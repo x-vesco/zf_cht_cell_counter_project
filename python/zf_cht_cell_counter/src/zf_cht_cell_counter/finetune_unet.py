@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import os 
 from textwrap import dedent
-from typing import Iterable, Union, List
+from typing import Iterable, Union, List, Literal
 
 def count_imgs(d, ext: str):
     d = Path(d)
@@ -168,14 +168,38 @@ def build_parser():
                                               screening, with small trade-off in fine detail recall""")                      
     parser.add_argument('--cutoff', type=int, default=2048,
                         help='Pixel size cutoff for routing images to small vs large CHT model.')
-    parser.add_argument('--cht_nd2_chan', metavar='cht_nd2', type=int, default=None,
-                        help='Channel dimension (as.int) for .nd2 files for CHT tissue reporting transgene')
-    parser.add_argument('--hspc_nd2_chan', metavar='hspc_nd2', type=int, default=None,
-                        help='Channel dimension (as.int) for .nd2 files for HPSC cell reporting transgene')
-    parser.add_argument('--cht_nd2_chan_color', metavar='cht_col', type=str, default=None,
-                        help='"red", "green", "blue":  color to save and train w/ RGB images for CHT tissue reporting transgene')
-    parser.add_argument('--hspc_nd2_chan_color', metavar='hspc_col', type=str, default=None,
-                        help='"red", "green", "blue":  color to save and train w/ RGB images for HPSC cell reporting transgene')
+    parser.add_argument(
+        "--cht_nd2_chan",
+        default=None,
+        choices=["R", "G", "B", "GREY"],
+        help=(
+            "Color used for the CHT tissue when loading .nd2 files. "
+            "R/G/B: map a single ND2 channel into that RGB slot (dataset decides which ND2 channel index). "
+            "GREY: collapse ND2 to grayscale (then typically replicated to 3 channels for the model)."
+        ),
+    )
+    parser.add_argument(
+        "--hspc_nd2_chan",
+        default=None,
+        choices=["R", "G", "B", "GREY"],
+        help=(
+            "Color used for the HSPCells when loading .nd2 files. "
+            "R/G/B: map a single ND2 channel into that RGB slot (dataset decides which ND2 channel index). "
+            "GREY: collapse ND2 to grayscale (then typically replicated to 3 channels for the model)."
+        ),
+    )
+    parser.add_argument(
+        "--nd2_rgb_index",
+        dest="nd2_rgb_index",
+        default="GR",
+        type=str,
+        help=(
+            "Mapping from ND2 channel order -> RGB slots. "
+            "String length should match the number of ND2 channels in the file. "
+            "Example: 'GR' means ND2 ch0->Green, ch1->Red. "
+            "Default 'GB' means ND2 ch0->Green, ch1->Blue (Red left empty)."
+        ),
+    )                        
     return parser                
 ## may just have people install the app for labelme https://labelme.io/docs/install-labelme-app
 
@@ -326,7 +350,7 @@ def cli(args):
                                             starting_model = cht_model_path,
                                             number_non_improve = args.cht_number_non_improve,
                                             nd2_chan = args.cht_nd2_chan,
-                                            nd2_chan_color = args.cht_nd2_chan_color)
+                                            nd2_rgb_index = args.nd2_rgb_index)
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
     ## test UNET and prints out and saves highest threshold for CHT model
@@ -345,12 +369,13 @@ def cli(args):
                                       cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
                                       validation = False,
                                       nd2_chan = args.cht_nd2_chan,
-                                      nd2_chan_color = args.cht_nd2_chan_color)
+                                      nd2_rgb_index = args.nd2_rgb_index
+                                      )
                                       
     if (Path(inf_dir) / "full_img_split" / "large_imgs").is_dir() and any((Path(inf_dir) / "full_img_split" / "large_imgs").glob("*.png")):
-        if nd2_chan is not None:
-            raise ValueError("provided .nd2 paths, which currently do not support splitting into large image cht segmentatino training")
-        ## now fine-tune 2048max model to focus on larger images 
+        if args.cht_nd2_chan is not None:
+            raise ValueError("provided .nd2 paths, which currently do not support splitting into large image cht segmentation training")
+        ## now fine-tune 2048 max model to focus on larger images 
         prp.png_train_test_part(Path(inf_dir) / "full_img_split" / "large_imgs",
                                 Path(inf_dir) / "full_img_split" / "large_img_split",
                                 perc_test = args.perc_test,
@@ -372,7 +397,10 @@ def cli(args):
                                                       implementation = args.cht_model_architecture,
                                                       weighted_BCEWithLogitsLoss = True,
                                                       starting_model = large_cht_model_path,
-                                                      number_non_improve = args.cht_number_non_improve)
+                                                      number_non_improve = args.cht_number_non_improve,
+                                                      nd2_chan = args.cht_nd2_chan,
+                                                      nd2_rgb_index = args.nd2_rgb_index
+                                                      )
         print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         print("Runnning on the oversized images")
         large_cht_high_threshold = unf.test_unet(model_path = retrained_large_cht_model_path,
@@ -388,27 +416,66 @@ def cli(args):
                                                               implementation = args.cht_model_architecture, 
                                                               save_prob_maps = False, 
                                                               cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
-                                                              validation = False)
+                                                              validation = False, 
+                                                              nd2_chan = args.cht_nd2_chan,
+                                                              nd2_rgb_index = args.nd2_rgb_index
+                                                              )
         for t in ("train", "test", "validation"):
             all_img_group = inf_dir / "full_img_split" /  t
             large_img_group = inf_dir / "full_img_split" / "large_img_split"/ t
             if large_img_group.exists() and all_img_group.exists():
                 shutil.copytree(large_img_group, all_img_group, dirs_exist_ok=True) 
             print(f"Processing: {t} images")
-    if args.hspc_nd2_chan is not None:         
-        print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
-        
-    if args.hspc_nd2_chan is not None:
-        poss_cht = 0
-        for t in ("train", "test", "validation"):
-            cht = utils.export_nd2_channel_mips(nd2_dir = inf_dir / "full_img_split" / t,
-                                                    channel = args.hspc_nd2_chan,
-                                                    out_dir = None,
-                                                    normalize = True,
-                                                    verbose = True,
-                                                    save_color_img = True,
-                                                    channel_color= args.hspc_nd2_chan_color)
-        cht_final_dim = max(poss_cht, cht)
+
+    if args.mode.lower() == "tail":
+        print("Mode=tail: generating CHT masks only")
+        if globals().get("retrained_large_cht_model_path") is not None:
+            # choose which threshold to use for large model
+            large_thr = float(globals().get("large_cht_high_threshold", cht_high_threshold))
+    
+            run_split_cht_unet(
+                root_dir=inf_dir / "full_img_split" / "validation", 
+                small_model_path=retrained_cht_model_path,
+                large_model_path=retrained_large_cht_model_path,
+                cutoff=int(args.cutoff),
+    
+                small_model_rgb_to_grey=args.cht_rgb_to_grey,
+                large_model_rgb_to_grey=args.cht_rgb_to_grey,
+                small_model_aug_type=args.cht_aug_type,
+                large_model_aug_type=args.cht_aug_type,
+    
+                batch_size=int(args.cht_batch_size),
+                small_implementation=args.cht_model_architecture,
+                large_implementation=args.cht_model_architecture,
+    
+                small_cellprob_threshold=float(cht_high_threshold),
+                large_cellprob_threshold=float(large_thr),
+                )
+        else:
+            # No large model available -> just run the single model on everything
+            unf.run_unet(
+                model_path=retrained_cht_model_path,
+                root_dir=inf_dir / "full_img_split" / "validation",
+                output_path=inf_dir,
+                aug_type=args.cht_aug_type,
+                batch_size=args.cht_batch_size,
+                mask_type="tail",
+                implementation=args.cht_model_architecture,
+                save_prob_maps=False,
+                cellprob_threshold=float(cht_high_threshold),
+                nd2_chan=args.cht_nd2_chan,
+                nd2_rgb_index=args.nd2_rgb_index,
+            )
+        return 0
+
+        if args.hspc_nd2_chan is not None:
+            poss_cht = 0
+            for t in ("train", "test", "validation"):
+                cht = export_nd2_channel_mips(nd2_dir,
+                                              nd2_rgb_index = args.nd2_rgb_index 
+                                              )
+    
+            cht_final_dim = max(poss_cht, cht)
     
     comp_area = None
     p95_area = None
@@ -472,7 +539,9 @@ def cli(args):
                                             weighted_BCEWithLogitsLoss = True,
                                             starting_model = hspc_model_path,
                                             number_non_improve = args.hspc_number_non_improve,
-                                            post_proc_rescale = hspc_post_proc_rescale)
+                                            post_proc_rescale = hspc_post_proc_rescale,
+                                            nd2_chan = args.hspc_nd2_chan,
+                                            nd2_rgb_index = None)
     
     ## finding best HSPC threshold by IOU 0.5 F1                                        
     hspc_high_threshold = unf.test_unet(model_path=retrained_hspc_model_path,
@@ -489,8 +558,8 @@ def cli(args):
                                         save_prob_maps=True, 
                                         cellprob_thresholds=np.arange(0.2, 1.00, 0.05).round(2).tolist(),
                                         validation=False,
-                                        nd2_chan=args.hspc_nd2_chan,
-                                        nd2_chan_color=args.hspc_nd2_chan_color,
+                                        nd2_chan = args.hspc_nd2_chan,
+                                        nd2_rgb_index = args.nd2_rgb_index,
                                         post_proc_rescale=hspc_post_proc_rescale
                                         )        
     
@@ -563,7 +632,6 @@ def cli(args):
     with open(retrained_hspc_json_path, "r") as f:
         retrained_hspc_meta = json.load(f)
     hspc_train_dim = int(retrained_hspc_meta.get("train_dim"))
-
 
     global_dict = {
         "date":  datetime.now().strftime("%m_%d_%Y"),
@@ -642,7 +710,6 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     return cli(args)
-
 
 ## so .py scripts can still be run
 if __name__ == "__main__":

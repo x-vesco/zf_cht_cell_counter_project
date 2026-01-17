@@ -260,6 +260,9 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
     assert len(imgs) == len(seg_masks) == len(cht_masks) == len(preds) == len(img_paths), \
         f"len mismatch: imgs {len(imgs)} segs {len(seg_masks)} chts {len(cht_masks)} preds {len(preds)} paths {len(img_paths)}"
     ## comparing instance segmentation at I.O.U >= 0.5
+    med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=seg_masks,
+                                                                   med_cell_area=9,
+                                                                   ninety_five_perc_area=14)
     inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = preds, 
                                                        img = imgs, 
                                                        mask = seg_masks, 
@@ -269,8 +272,8 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
                                                        epoch = epoch, 
                                                        train_test = "test",
                                                        cellprob_thresholds = None,
-                                                       med_cell_area = 9, 
-                                                       ninety_five_perc_area = 14, 
+                                                       med_cell_area=med_cell_area, 
+                                                       ninety_five_perc_area=ninety_five_perc_area, 
                                                        save_prob_maps = False,
                                                        save_fps_dir = None
                                                        )

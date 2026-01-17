@@ -3,11 +3,10 @@ IMG_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/
 MODEL_DIR="/workspace/ai_imaging_models/models"
 
 for hspc_lr in 5e-5 3e-4; do
-  for hspc_aug_type in normalize_original original; do
-    for cht_aug_type in normalize_original original; do
+  for aug_type in normalize_original original; do
       for rgb_to_grey in pick_red stdgreyconv; do
 
-        CURRENT_DIR="${INF_ROOT}/${hspc_aug_type}X${cht_aug_type}X${hspc_lr}X${rgb_to_grey}"
+        CURRENT_DIR="${INF_ROOT}/${aug_type}X${hspc_lr}X${rgb_to_grey}"
 
         echo "Running: hspc_lr=$hspc_lr hspc_aug=$hspc_aug_type cht_aug=$cht_aug_type rgb_to_grey=$rgb_to_grey"
         train_count \
@@ -20,8 +19,8 @@ for hspc_lr in 5e-5 3e-4; do
           --cht_model_architecture Unet \
           --hspc_model_architecture Unet \
           --rgb_to_grey "$rgb_to_grey" \
-          --cht_aug_type "$cht_aug_type" \
-          --hspc_aug_type "$hspc_aug_type" \
+          --cht_aug_type "$aug_type" \
+          --hspc_aug_type "$aug_type" \
           --cutoff 2048 \
           --cht_lr 2e-4 \
           --hspc_lr "$hspc_lr" \

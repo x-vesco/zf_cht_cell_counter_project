@@ -211,6 +211,10 @@ def run_SAM(
         print(f"[OK] {dst_inst}")
         
     if validation:  
+        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=test_labels,
+                                                                       med_cell_area=9,
+                                                                       ninety_five_perc_area=14)
+      
         val_df, _, _ =  utils.compare_instance_seg(y_pred = test_pred_masks, 
                                                    img = test_data, 
                                                    mask = test_labels, 
@@ -220,8 +224,8 @@ def run_SAM(
                                                    epoch = 0, 
                                                    train_test = "test",
                                                    cellprob_thresholds = None,
-                                                   med_cell_area = 9, 
-                                                   ninety_five_perc_area = 14, 
+                                                   med_cell_area = med_cell_area, 
+                                                   ninety_five_perc_area = ninety_five_perc_area, 
                                                    save_prob_maps = False,
                                                    save_fps_dir = None)
                                                    

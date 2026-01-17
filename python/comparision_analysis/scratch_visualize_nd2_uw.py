@@ -47,6 +47,8 @@ fig, axes = plt.subplots(3, 5, figsize=(15, 3), dpi = 500)
 
 for col, file in enumerate(nd2_files[:5]):
     arr = nd2.imread(str(file))
+    print(f"DTYPE {arr.dtype}")
+    print(f"MAX {np.max(arr)}")
 
     gfp_mip = one_channel_mip(arr, channel=0)
     mch_mip = one_channel_mip(arr, channel=1)

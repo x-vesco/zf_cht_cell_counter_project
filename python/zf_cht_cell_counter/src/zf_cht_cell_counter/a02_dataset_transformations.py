@@ -13,7 +13,7 @@ import math
 import cv2
 import matplotlib.pyplot as plt
 from torchvision.transforms import InterpolationMode, GaussianBlur
-from typing import Optional, Union
+from typing import Optional, Union, Literal
 
 from . import a04_utils as utils
 
@@ -107,6 +107,9 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
     if x.ndim != 3:
         raise ValueError(f"Expected CxHxW, got {tuple(x.shape)}")
 
+    if x.shape[0] == 4:
+        x = x[:3, ...] ## drop presumed alpha if there
+        
     if x.shape[0] == 1:
         return x  # already 1-channel
     if x.shape[0] != 3:
@@ -141,7 +144,7 @@ def path_to_np_rgbconv(
     aug_type: str = "original",
 ) -> np.ndarray:
 
-    img_tensor = decode_image(str(path)) # CHW, uint8
+    img_tensor = decode_image(str(path), mode=ImageReadMode.RGB) # CHW, uint8
     img_tensor = TF.convert_image_dtype(img_tensor, torch.float32) # CHW, float32 in [0,1]
 
     if rgb_to_grey not in ("none", "rgb"):
@@ -155,6 +158,28 @@ def path_to_np_rgbconv(
         img_np = img_np.squeeze(0) # drop channel only
 
     return img_np
+
+def resolve_nd2_rgb_to_grey(
+    nd2_chan: Optional[Literal["R", "G", "B", "GREY"]],
+    current_rgb_to_grey: str,
+) -> str:
+    """
+    Map an ND2 channel-mode to your aug_type/rgb_to_grey flag.
+    If nd2_chan is None, returns  rgb_to_grey unchanged.
+    """
+    if nd2_chan is None:
+        return current_rgb_to_grey
+      
+    mapping = {
+        "R": "pick_red",
+        "G": "pick_green",
+        "B": "pick_blue",
+        "GREY": "stdgreyconv",
+    }
+    try:
+        return mapping[nd2_chan]
+    except KeyError:
+        raise ValueError(f"nd2_chan must be one of {list(mapping)}, got {nd2_chan!r}")
 
    
 def size_filter(path, cutoff_small, cutoff_large, direction):
@@ -199,19 +224,20 @@ class InferenceDataset(Dataset):
                 cutoff_small, 
                 cutoff_large, 
                 direction = "below",
-                nd2_chan: Optional[int] = None,
-                nd2_chan_color: Optional[str] = None,
+                nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
+                nd2_rgb_index: Optional[str] = "GR",
                 rgb_to_grey: str = "rgb"):
       
         self.image_dir = image_dir
         self.nd2_chan = nd2_chan
-        self.nd2_chan_color = nd2_chan_color
+        self.nd2_rgb_index = nd2_rgb_index
         self.rgb_to_grey = rgb_to_grey
-        if nd2_chan is not None: ## load in nd2 if needed 
+        self.aug_type = aug_type ## adding in augmentation type 
+        self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(self.nd2_chan, self.rgb_to_grey)
+        
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
             
-        self.aug_type = aug_type ## adding in augmentation type 
-        
         self.image_paths = self._collect_image_paths()
         
         if cutoff_small is not None:
@@ -225,7 +251,7 @@ class InferenceDataset(Dataset):
         self.max_width = 0
         for path in self.image_paths:
             path_str = str(path)
-            if self.nd2_chan is not None and path_str.lower().endswith(".nd2"):
+            if self.nd2_chan is not None and self.nd2_rgb_index is not None and path_str.lower().endswith(".nd2"):
                 nd2 = utils._require_nd2()
                 arr = nd2.imread(path_str)   
                 h, w = arr.shape[-2:]     
@@ -295,8 +321,8 @@ class InferenceDataset(Dataset):
         ## adds even # of pixels on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         ## image patch channel conversion
-        if self.rgb_to_grey not in ("none", "rgb"):
-            img_tens = rgb_to_one_channel(img_tens, self.rgb_to_grey)
+        if self.adj_rgb_to_grey not in ("none", "rgb"):
+            img_tens = rgb_to_one_channel(img_tens, self.adj_rgb_to_grey)
       
         img_tensor = TF.pad(img_tens, padding=padding, fill=0)  # [L, T, R, B]
 
@@ -319,7 +345,7 @@ class InferenceDataset(Dataset):
         base_to_ext = {}
 
         ## sorting for .nd2 files
-        if nd2_chan is not None:
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None:
 
             image_paths = sorted(
                 os.path.join(self.image_dir, fname)
@@ -350,17 +376,16 @@ class InferenceDataset(Dataset):
     def __getitem__(self, idx):
         path = str(self.image_paths[idx])
 
-        if self.nd2_chan is not None and path.lower().endswith(".nd2"):
-            img_arr = utils.one_channel_mip_nd2(file=path, 
-                                                channel=self.nd2_chan,
-                                                normalize = False,
-                                                channel_color = self.nd2_chan_color)
+        if self.nd2_rgb_index is not None and path.lower().endswith(".nd2"):
+            ## comes out as float32
+            img_arr = utils.one_channel_mip_nd2(file=path,
+                                                nd2_rgb_index=self.nd2_rgb_index, #GR means: nd2 channel0->G, channel1->R
+                                                out_mode="float01")
             img_tensor = TF.to_tensor(img_arr)                                    
                                                 
         else:    
-            img_tensor = decode_image(path)
-
-        img_tensor = TF.convert_image_dtype(img_tensor, torch.float32)
+            img_tensor = decode_image(path, mode=ImageReadMode.RGB)
+            img_tensor = TF.convert_image_dtype(img_tensor, torch.float32)
 
         img, padding, wh_og_dim = self.segmentation_transform(img_tensor)
         padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
@@ -386,8 +411,8 @@ class TailDataset(Dataset):
                 mask_type:str="tail", 
                 rgb_to_grey:str="rgb",
                 train_aug_multiply=5,
-                nd2_chan: Optional[int] = None,
-                nd2_chan_color: Optional[str] = None,
+                nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
+                nd2_rgb_index: Optional[str] = "GB",
                 ):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
@@ -415,10 +440,11 @@ class TailDataset(Dataset):
         self.mask_type = mask_type
         self.train_aug_multiply = train_aug_multiply
         self.nd2_chan = nd2_chan
-        self.nd2_chan_color = nd2_chan_color
+        self.nd2_rgb_index = nd2_rgb_index
         self.rgb_to_grey = rgb_to_grey
+        self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(self.nd2_chan, self.rgb_to_grey)
         
-        if self.nd2_chan is not None: ## load in nd2 if needed 
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
 
         # proccess directory to find input and mask file pairs
@@ -428,7 +454,7 @@ class TailDataset(Dataset):
         self.max_width = 0
         for img_path, _ in self.file_pairs:
             img_path = str(img_path)
-            if self.nd2_chan is not None and img_path.lower().endswith(".nd2"):
+            if self.nd2_chan is not None and self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
                 nd2 = utils._require_nd2()
                 arr = nd2.imread(img_path)   
                 h, w = arr.shape[-2:]     
@@ -476,7 +502,7 @@ class TailDataset(Dataset):
             if f.lower().endswith(".nd2")
         )
     
-        if nd2_chan is not None and nd2_files:
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None and nd2_files:
             input_files = nd2_files
         else:
             input_files = sorted(
@@ -580,8 +606,8 @@ class TailDataset(Dataset):
         wh_og_dim = (W, H)
     
         ## image patch channel conversion
-        if self.rgb_to_grey not in ("none", "rgb"):
-            image_patch = rgb_to_one_channel(image_patch, self.rgb_to_grey)
+        if self.adj_rgb_to_grey not in ("none", "rgb"):
+            image_patch = rgb_to_one_channel(image_patch, self.adj_rgb_to_grey)
 
         ## needs to be CxHxW
         if mask_patch.ndim == 2:
@@ -717,8 +743,8 @@ class TailDataset(Dataset):
         wh_og_dim = (W, H)
     
         ## image patch channel conversion
-        if self.rgb_to_grey not in ("none", "rgb"):
-            image_patch = rgb_to_one_channel(image_patch, self.rgb_to_grey)
+        if self.adj_rgb_to_grey not in ("none", "rgb"):
+            image_patch = rgb_to_one_channel(image_patch, self.adj_rgb_to_grey)
         
         ## needs to be CxHxW
         if mask_patch.ndim == 2:
@@ -771,26 +797,24 @@ class TailDataset(Dataset):
         img_path, mask_path = self.file_pairs[original_idx]
         mask_type = self.mask_type ## getting mask_type from class
         
-        if self.nd2_chan is not None and img_path.lower().endswith(".nd2"):
-            img_arr = utils.one_channel_mip_nd2(file=img_path, 
-                                                channel=self.nd2_chan,
-                                                normalize = False,
-                                                channel_color = self.nd2_chan_color)
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
             ref_ext = ".nd2"
-            img_t =  torch.from_numpy(img_arr)
+            img_arr = utils.one_channel_mip_nd2(file=path,
+                                                nd2_rgb_index=self.nd2_rgb_index, #GR means: nd2 channel0->G, channel1->R
+                                                out_mode="float01")
+            img_tensor = TF.to_tensor(img_arr)                                    
             ## ensure that it is CHW
             if img_t.ndim == 2:
-                img_t = img_t.unsqueeze(0)          # 1xHxW
-            
+                img_t = img_t.unsqueeze(0) # 1xHxW
+          
             if img_t.ndim == 3 and img_t.shape[-1] in (1, 3):
-                img_t = img_t.permute(2, 0, 1)      # HWC -> CHW
+                img_t = img_t.permute(2, 0, 1)  # HWC -> CHW
             elif img_t.ndim != 3:
                 raise ValueError(f"Unexpected ND2 image shape: {tuple(img_t.shape)}")
         else:    
-            img_t = decode_image(img_path)
             ref_ext = ".png"
-        
-        img_t = TF.convert_image_dtype(img_t, torch.float32)
+            img_t = decode_image(img_path, mode=ImageReadMode.RGB)
+            img_t = TF.convert_image_dtype(img_t, torch.float32)
         
         if mask_type == "tail":
             mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
@@ -800,7 +824,7 @@ class TailDataset(Dataset):
             mask_np = np.load(mask_path, allow_pickle=True).astype(np.int32)
             mask = torch.from_numpy(mask_np)
             cht_tensor = decode_image(img_path.replace(".png", "_mask.png"), mode=ImageReadMode.GRAY) 
-            cht_binary = (cht_tensor > 0).long()    
+            cht_binary = (cht_tensor > 0).to(torch.float32)
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
         

@@ -149,7 +149,10 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
                 imageio.imwrite(str(dst_cht), cht)
                 np.save(str(dst_seg), seg)
 
-    if preds and imgs and seg_masks and cht_masks and img_paths:    
+    if preds and imgs and seg_masks and cht_masks and img_paths: 
+        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=seg_masks,
+                                                               med_cell_area=9,
+                                                               ninety_five_perc_area=14)
         inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = preds, 
                                                            img = imgs, 
                                                            mask = seg_masks, 
@@ -159,8 +162,7 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
                                                            epoch = 0, 
                                                            train_test = "test",
                                                            cellprob_thresholds = None,
-                                                           med_cell_area = 9, 
-                                                           ninety_five_perc_area = 14, 
+                                                           med_cell_area=med_cell_area, 
                                                            save_prob_maps = False,
                                                            save_fps_dir = None
                                                            )
