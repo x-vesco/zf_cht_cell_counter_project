@@ -197,6 +197,9 @@ def train_unet(root_dir,
         imgk, *_ = train_dataset[k]
         dims.append((int(imgk.shape[-2]), int(imgk.shape[-1])))
 
+    if mask_type == "hspc":
+        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95_from_loader(train_loader)
+        
     # ensure all same + square
     hws = set(dims)
     if len(hws) != 1:
@@ -322,7 +325,7 @@ def train_unet(root_dir,
             dc = dice_coefficient(y_pred, mask)
 
             if mask_type == "hspc":
-                ap_metrics_df, mca, p95 = utils.compare_instance_seg(y_pred=y_pred, 
+                ap_metrics_df, _, _ = utils.compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 
                                       image_path=image_path, 
@@ -331,8 +334,8 @@ def train_unet(root_dir,
                                       epoch=epoch,
                                       train_test = "train",
                                       cellprob_thresholds = [0.5], 
-                                      med_cell_area=None, 
-                                      ninety_five_perc_area=None,
+                                      med_cell_area=med_cell_area, 
+                                      ninety_five_perc_area=ninety_five_perc_area,
                                       save_prob_maps = False,
                                       rgb_to_grey = rgb_to_grey,
                                       save_fps_dir = None)
@@ -502,8 +505,8 @@ def train_unet(root_dir,
                                           epoch=epoch,
                                           train_test = "test", 
                                           cellprob_thresholds = poss_thresh,
-                                          med_cell_area=mca, 
-                                          ninety_five_perc_area=p95, 
+                                          med_cell_area=med_cell_area, 
+                                          ninety_five_perc_area=ninety_five_perc_area, 
                                           rgb_to_grey = rgb_to_grey,
                                           save_prob_maps = False,
                                           save_fps_dir = None)
@@ -760,8 +763,8 @@ def train_unet(root_dir,
     }
     if  mask_type == "hspc":
         save_dict.update({
-             "med_cell_area": float(mca),
-             "ninety_five_perc_area": float(p95) 
+             "med_cell_area": float(med_cell_area),
+             "ninety_five_perc_area": float(ninety_five_perc_area) 
              })
              
     if os.path.exists(best_model_path):
@@ -997,7 +1000,7 @@ def test_unet(model_path,
                     dice_n[t]   += mask.shape[0]
                     
             if mask_type == "hspc":
-                ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
+                ap_metrics_df, _, _ = utils.compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
                                       mask=mask_int, 
                                       image_path=image_path, 
@@ -1274,7 +1277,7 @@ def run_unet(model_path,
             else:
                 y_pred = y_pred_small
 
-            ap_metrics_df, med_cell_area, ninety_five_perc_area = utils.compare_instance_seg(y_pred=y_pred, 
+            ap_metrics_df, _, _ = utils.compare_instance_seg(y_pred=y_pred, 
                                   img=img, 
                                   mask=None, 
                                   image_path=path, 

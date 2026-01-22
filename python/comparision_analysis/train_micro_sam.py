@@ -2,7 +2,6 @@
 ## CONDA ENV -- micro-sam_env --- just ran -- conda install -c conda-forge micro_sam
 ## source:: https://github.com/computational-cell-analytics/micro-sam/blob/master/notebooks/sam_finetuning.ipynb
 
-
 ## scatch for stardist training -- uses tensorflow and conda-env stardist_env
 import warnings
 warnings.filterwarnings("ignore")
@@ -48,34 +47,27 @@ src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter import a04_utils as utils
 
-## BELOW IS TO CHECK IF DTYPE IS CORRECT IMGS:unit8, MASK: int32
-# ex_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/example_imgs_sam"
-# ex_dir = Path(ex_dir).expanduser().resolve()
-# ex_dir.mkdir(parents=True, exist_ok=True)
-# DATA_FOLDER = os.path.join(ex_dir, "data")
-# os.makedirs(DATA_FOLDER, exist_ok=True)
-# # This will download the image and segmentation data for training.
-# image_dir = fetch_tracking_example_data(DATA_FOLDER)
-# segmentation_dir = fetch_tracking_segmentation_data(DATA_FOLDER)
-# img_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/example_imgs_sam/data/DIC-C2DH-HeLa.zip.unzip/DIC-C2DH-HeLa/01"
-# mask_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/example_imgs_sam/data/hela-ctc-01-gt.zip.unzip/masks"
-# def print_all_fast(dirr):
-#     dirr = str(Path(dirr).expanduser().resolve())
-#     dirr_terms = os.listdir(dirr)
-#     for file in dirr_terms:
-#         if file.endswith(".tif"):
-#             img = Image.open(os.path.join(dirr, file))
-#             arr = np.array(img)
-#             print(f"{np.min(arr)}:min, {np.max(arr)}:max, {arr.dtype}:dtype")
-#             
-# print_all_fast(img_dir)
-# print_all_fast(mask_dir)
+def remove_empty_instance_labels(seg_dir: Union[str, Path], img_dir: Union[str, Path], suffix="_seg.png"):
+    seg_dir = Path(seg_dir)
+    img_dir = Path(img_dir)
+
+    removed = 0
+    for seg_path in sorted(seg_dir.glob(f"*{suffix}")):
+        seg = io.imread(seg_path)
+        if int(np.max(seg)) == 0:
+            # delete seg & matching raw image so the dataset stays paired
+            stem = seg_path.name.replace(suffix, "")
+            raw_path = img_dir / f"{stem}.png"
+            seg_path.unlink(missing_ok=True)
+            raw_path.unlink(missing_ok=True)
+            removed += 1
+    print(f"[INFO] removed {removed} empty instance-label pairs from {seg_dir}")
 
 def create_micro_sam_dir(
     original_dir: str,
+    final_ph: int, 
     dest_dir_name: str = "micro_sam_comb_training",
     partition: list = ["train", "test", "validation"],
-    scale_factor: int = 4,
     as_gray: bool = True):
     
     ## create directories
@@ -116,42 +108,42 @@ def create_micro_sam_dir(
                     sp = np.load(seg_npy, allow_pickle=True)
                     msk = io.imread(mask)
                     cht_mask = (msk / 255.0).astype(int)
-                    if float(scale_factor) != 1.0:
-                        # To NCHW
-                        img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0)  # 1xCxHxW, float32
-                        seg_t = torch.from_numpy(sp).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
-                        msk_t = torch.from_numpy(cht_mask).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
-            
-                        # interpolation
-                        img_up = F.interpolate(img_t, scale_factor=scale_factor, mode='bilinear', align_corners=False)
-                        seg_up = F.interpolate(seg_t.float(), scale_factor=scale_factor, mode='nearest')
-                        msk_up = F.interpolate(msk_t.float(), scale_factor=scale_factor, mode='nearest')
-            
-                        # back to numpy
-                        img_tp = img_up.squeeze(0).numpy()         
-                        seg_nump = seg_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
-                        seg_nump, _, _ = relabel_sequential(seg_nump)
-                        cht_mask = msk_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
-                    else:
-                        # just transpose to CHW now
-                        img_tp = np.transpose(img, (2, 0, 1))  # CxHxW
-                        seg_nump = sp
-                        
+
+                    if img.ndim == 2:
+                        # if somehow grayscale already, make it HxWx1
+                        img = img[..., None]
+                    assert img.ndim == 3, f"img shape unexpected: {img.shape}"
+                    assert sp.ndim == 2, f"seg npy must be 2D label image, got: {sp.shape}"
+                    assert cht_mask.ndim == 2, f"cht mask must be 2D, got: {cht_mask.shape}"   
+                    
+                    # To NCHW
+                    img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0)  # 1xCxHxW, float32
+                    seg_t = torch.from_numpy(sp).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
+                    msk_t = torch.from_numpy(cht_mask).unsqueeze(0).unsqueeze(0).to(dtype=torch.int16)  # 1x1xHxW
+        
+                    # interpolation
+                    img_up = F.interpolate(img_t, size=(final_ph,final_ph), mode='bilinear', align_corners=False)
+                    seg_up = F.interpolate(seg_t.float(), size=(final_ph,final_ph), mode='nearest')
+                    msk_up = F.interpolate(msk_t.float(), size=(final_ph,final_ph), mode='nearest')
+        
+                    # back to numpy
+                    img_tp = img_up.squeeze(0).numpy()         
+                    seg_nump = seg_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
+                    seg_nump, _, _ = relabel_sequential(seg_nump)
+                    cht_mask = msk_up.squeeze(0).squeeze(0).numpy().round().astype(np.int32)  # H'xW'
+
                     if as_gray:
                         img_tp_rescale = found_utils.to_grayscale(img_tp)
                     else:    
                         ## converting to float32 per cellpose documentation 
                         img_tp_rescale = img_tp.astype(np.float32) / 255.0
-                        
-                    print(f"{Path(image).name}: max:{np.max(img_tp_rescale)} dtype: {img_tp_rescale.dtype}")
-                    print(f"{Path(image).name}: max:{np.max(seg_nump)} dtype: {seg_nump.dtype}")
-                    print(f"{Path(image).name}: max:{np.max(cht_mask)} dtype: {cht_mask.dtype}")
+
                     new_img_path = str(dest_dir / split / "image" /  f"{stem}.png")
                     new_seg_path = str(dest_dir / split / "seg_mask" / f"{stem}_seg.png")
                     new_cht_path = str(dest_dir / split / "cht_mask" / f"{stem}_mask.png")
                     img_png = Image.fromarray(img_tp_rescale)
                     img_png.save(new_img_path)
-                    sp_png = Image.fromarray(seg_nump)
+                    sp_png = Image.fromarray(seg_nump.astype(np.uint16))
                     sp_png.save(new_seg_path)
                     cht_png = Image.fromarray(cht_mask.astype(np.uint8))
                     cht_png.save(new_cht_path)
@@ -180,15 +172,15 @@ def run_automatic_instance_segmentation(
     Returns:
         The instance segmentation.
     """
-    # Step 1: Get the 'predictor' and 'segmenter' to perform automatic instance segmentation.
+    # 'predictor' and 'segmenter' to perform automatic instance segmentation.
     predictor, segmenter = get_predictor_and_segmenter(
-        model_type=model_type,  # choice of the Segment Anything model
+        model_type=model_type,  # choice of SAModel
         checkpoint=checkpoint_path,  # overwrite to pass your own finetuned model.
         device=device,  # the device to run the model inference.
         is_tiled=(tile_shape is not None),  # whether to run automatic segmentation.
     )
 
-    # Step 2: Get the instance segmentation for the given image.
+    #  the instance segmentation for the given image.
     prediction = automatic_instance_segmentation(
         predictor=predictor,  # the predictor for the Segment Anything model.
         segmenter=segmenter,  # the segmenter class responsible for generating predictions.
@@ -451,8 +443,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--patch_shape', metavar='ps', type=int, default=512, help='Resized patches for micro-sam: def 512 to match micro-sam image size + cell size')
     parser.add_argument('--batch_size', type=int, default=3,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
-    parser.add_argument('--scale_factor', metavar='scale', type=int, default=4,
-                        help='Scale factor: Size of image increase i.e. (128,128) x scale_factor(4) = (512,512)')
     parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
                         help='Number of epochs that training loop will run with no improvement in test image loss value')
     parser.add_argument('--n_objects_per_batch', metavar='# of augmentations per training image', type=int, default=5,
@@ -475,10 +465,6 @@ def cli(args: argparse.Namespace):
     args.model_dir   = Path(args.model_dir).expanduser().resolve()
     args.original_dir = Path(args.original_dir).expanduser().resolve()
     
-    ## create tuple
-    patch_shape= (args.patch_shape, args.patch_shape)
-
-    
     # require original_dir to exists
     assert args.original_dir.exists(), f"[ERROR] {args.original_dir} does not exist."
     
@@ -490,8 +476,12 @@ def cli(args: argparse.Namespace):
     dest_dir = create_micro_sam_dir(original_dir = args.original_dir,
                                    dest_dir_name = args.dest_dir_name,
                                    partition = partition,
-                                   scale_factor =  args.scale_factor, 
+                                   final_ph =  args.patch_shape, 
                                    as_gray = True)
+    remove_empty_instance_labels(dest_dir / "train" / "seg_mask", dest_dir / "train" / "image")
+    remove_empty_instance_labels(dest_dir / "test" / "seg_mask",  dest_dir / "test"  / "image")
+    remove_empty_instance_labels(dest_dir / "validation" / "seg_mask", dest_dir / "validation" / "image")
+                               
     ### ------------------------ loader variables ---------------------------------- 
     raw_key, label_key = "*.png", "*_seg.png"
     ### declaring paths that are generated from create_micro_sam_dir
@@ -511,13 +501,13 @@ def cli(args: argparse.Namespace):
         label_paths= train_label,
         label_key=label_key,
         with_segmentation_decoder=args.train_instance_segmentation,
-        patch_shape=patch_shape,
+        patch_shape=(args.patch_shape, args.patch_shape),
         batch_size=args.batch_size,
         is_seg_dataset=True,
         rois=None,
         shuffle=True,
         raw_transform=sam_training.identity,
-        sampler=None,
+        sampler=MinInstanceSampler(min_num_instances=1),
     )
     
     test_loader = sam_training.default_sam_loader(
@@ -526,13 +516,13 @@ def cli(args: argparse.Namespace):
         label_paths= test_label,
         label_key=label_key,
         with_segmentation_decoder=args.train_instance_segmentation,
-        patch_shape=patch_shape,
+        patch_shape=(args.patch_shape, args.patch_shape),
         batch_size=args.batch_size,
         is_seg_dataset=True,
         rois=None,
         shuffle=True,
         raw_transform=sam_training.identity,
-        sampler=None,
+        sampler=MinInstanceSampler(min_num_instances=1),
     )
     
     if args.print_imgs:

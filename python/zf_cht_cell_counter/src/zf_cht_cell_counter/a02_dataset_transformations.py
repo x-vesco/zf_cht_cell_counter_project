@@ -374,23 +374,26 @@ class InferenceDataset(Dataset):
         return len(self.image_paths)
 
     def __getitem__(self, idx):
-        path = str(self.image_paths[idx])
+      img_path = str(self.image_paths[idx])
+  
+      if self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
+          img_arr = utils.one_channel_mip_nd2(
+              file=img_path,
+              nd2_rgb_index=self.nd2_rgb_index,
+              out_mode="float01",
+          )
+          img_t = TF.to_tensor(img_arr)
+          if img_t.ndim == 2:
+              img_t = img_t.unsqueeze(0)
 
-        if self.nd2_rgb_index is not None and path.lower().endswith(".nd2"):
-            ## comes out as float32
-            img_arr = utils.one_channel_mip_nd2(file=path,
-                                                nd2_rgb_index=self.nd2_rgb_index, #GR means: nd2 channel0->G, channel1->R
-                                                out_mode="float01")
-            img_tensor = TF.to_tensor(img_arr)                                    
-                                                
-        else:    
-            img_tensor = decode_image(path, mode=ImageReadMode.RGB)
-            img_tensor = TF.convert_image_dtype(img_tensor, torch.float32)
+      else:
+          img_t = decode_image(img_path, mode=ImageReadMode.RGB)
+          img_t = TF.convert_image_dtype(img_t, torch.float32)
 
-        img, padding, wh_og_dim = self.segmentation_transform(img_tensor)
-        padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
-        wh_og_dim = torch.tensor(wh_og_dim, dtype=torch.int64)  # shape (2,)
-        return img, path, padding, wh_og_dim
+      img, padding, wh_og_dim = self.segmentation_transform(img_t)
+      padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
+      wh_og_dim = torch.tensor(wh_og_dim, dtype=torch.int64)  # shape (2,)
+      return img, img_path, padding, wh_og_dim
       
 class TailDataset(Dataset):
     """ 
@@ -590,7 +593,7 @@ class TailDataset(Dataset):
     
         return (left, top, right, bottom)
 
-    def my_train_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map):
+    def my_train_segmentation_transforms(self, image_patch, mask_patch, cht_binary, wgt_map):
         """
         Applies specific transformations to paired images/masks during training.
         """
@@ -639,11 +642,11 @@ class TailDataset(Dataset):
             wgt_patch   = resize_mask(wgt_patch)
     
         # ---- augmentation flags ----
-        do_norm   = "normalize" in aug_type
-        do_v_flip = "original" in aug_type
-        do_h_flip = ("hspcs" in aug_type) or ("original" in aug_type)
-        do_rot30  = "rotation" in aug_type
-        is_fliprot= (aug_type == "flip_rotate")
+        do_norm   = "normalize" in self.aug_type
+        do_v_flip = "original" in self.aug_type
+        do_h_flip = ("hspcs" in self.aug_type) or ("original" in self.aug_type)
+        do_rot30  = "rotation" in self.aug_type
+        is_fliprot= (self.aug_type == "flip_rotate")
     
         did_geom = False
     
@@ -719,7 +722,7 @@ class TailDataset(Dataset):
         
         return image_patch, mask_patch, padding, wh_og_dim, cht_binary, wgt_patch
         
-    def my_test_segmentation_transforms(self, aug_type, image_patch, mask_patch, cht_binary, wgt_map):
+    def my_test_segmentation_transforms(self, image_patch, mask_patch, cht_binary, wgt_map):
         """
         In testing, there is no specific need to transform the data, rotate or flip it. 
         Therefore, this function only creates a tensor object from the np.array input/target data
@@ -730,7 +733,7 @@ class TailDataset(Dataset):
         Returns:
             set of float 32 tensors: input and target patch (each 640x640 pixels)
         """
-        padding = self.correcting_dimensions(image_patch, type_data="train")
+        padding = self.correcting_dimensions(image_patch, type_data="test")
 
         ## running function to find correct padding -- see above
         if image_patch.ndim == 3:
@@ -779,7 +782,7 @@ class TailDataset(Dataset):
             wgt_patch  = resize_mask(wgt_patch)
             cht_binary  = resize_mask(cht_binary)
 
-        if aug_type in ("normalize_rotation", "normalize_original"):
+        if self.aug_type in ("normalize_rotation", "normalize_original"):
             image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
             
         return image_patch, mask_patch, padding, wh_og_dim, cht_binary, wgt_patch
@@ -799,18 +802,14 @@ class TailDataset(Dataset):
         
         if self.nd2_chan is not None and self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
             ref_ext = ".nd2"
-            img_arr = utils.one_channel_mip_nd2(file=path,
+            img_arr = utils.one_channel_mip_nd2(file=img_path,
                                                 nd2_rgb_index=self.nd2_rgb_index, #GR means: nd2 channel0->G, channel1->R
                                                 out_mode="float01")
-            img_tensor = TF.to_tensor(img_arr)                                    
+            img_t = TF.to_tensor(img_arr)                                    
             ## ensure that it is CHW
             if img_t.ndim == 2:
                 img_t = img_t.unsqueeze(0) # 1xHxW
           
-            if img_t.ndim == 3 and img_t.shape[-1] in (1, 3):
-                img_t = img_t.permute(2, 0, 1)  # HWC -> CHW
-            elif img_t.ndim != 3:
-                raise ValueError(f"Unexpected ND2 image shape: {tuple(img_t.shape)}")
         else:    
             ref_ext = ".png"
             img_t = decode_image(img_path, mode=ImageReadMode.RGB)
@@ -823,7 +822,8 @@ class TailDataset(Dataset):
         elif mask_type == "hspc":
             mask_np = np.load(mask_path, allow_pickle=True).astype(np.int32)
             mask = torch.from_numpy(mask_np)
-            cht_tensor = decode_image(img_path.replace(".png", "_mask.png"), mode=ImageReadMode.GRAY) 
+            cht_mask_path = str(img_path).replace(ref_ext, "_mask.png")
+            cht_tensor = decode_image(cht_mask_path, mode=ImageReadMode.GRAY)
             cht_binary = (cht_tensor > 0).to(torch.float32)
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
@@ -839,10 +839,11 @@ class TailDataset(Dataset):
                 wgt_t = torch.ones_like(mask, dtype=torch.float32)
 
         # Apply transformations
+        
         if self.dataset_type == "train":
-            image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(self.aug_type, img_t, mask, cht_binary, wgt_t)
-        elif self.dataset_type == "test" or self.dataset_type == "validation":
-            image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(self.aug_type, img_t, mask, cht_binary, wgt_t)
+            image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(img_t, mask, cht_binary, wgt_t)
+        elif self.dataset_type in ("test", "validation"):
+            image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(img_t, mask, cht_binary, wgt_t)
         else:
             raise ValueError(f'self.dataset_type must be "train","test", or "validation": {self.dataset_type}')
         return image, mask, img_path, padding_values, wh_og_dim, cht_binary, wgt_patch

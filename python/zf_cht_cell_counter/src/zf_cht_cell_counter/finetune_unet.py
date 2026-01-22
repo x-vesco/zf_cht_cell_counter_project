@@ -60,7 +60,7 @@ def list_images(
 
 def build_parser():
     parser = argparse.ArgumentParser(description='Finetuning a pre-trained model to quantify the number of HSPCs in a given CHT image by providing ground truth labels')
-    parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
+    parser.add_argument('--img_dir', metavar='image_directory', type=str, default=".",
                         help='Image directory: All images in this directory will be evaluated')
     parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
                         help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png) annotations
@@ -196,8 +196,7 @@ def build_parser():
         help=(
             "Mapping from ND2 channel order -> RGB slots. "
             "String length should match the number of ND2 channels in the file. "
-            "Example: 'GR' means ND2 ch0->Green, ch1->Red. "
-            "Default 'GB' means ND2 ch0->Green, ch1->Blue (Red left empty)."
+            "Default: 'GR' means ND2 ch0->Green, ch1->Red. "
         ),
     )                        
     return parser                
@@ -276,8 +275,8 @@ def cli(args):
         ninety_five_perc_area = 14.0
     elif args.hspc_starting_model == "chem_screen":
         hspc_model_name = "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth"
-        hspc_aug_type = "original"
-        hspc_rgb_to_grey = "stdgreyconv"
+        args.hspc_aug_type = "original"
+        args.hspc_rgb_to_grey = "stdgreyconv"
         args.hspc_model_architecture = "Unet"
         patch_height = int(128)
         cht_final_dim = int(1286)
@@ -468,14 +467,16 @@ def cli(args):
             )
         return 0
 
-        if args.hspc_nd2_chan is not None:
-            poss_cht = 0
-            for t in ("train", "test", "validation"):
-                cht = export_nd2_channel_mips(nd2_dir,
-                                              nd2_rgb_index = args.nd2_rgb_index 
-                                              )
+    if args.hspc_nd2_chan is not None:
+        poss_cht = 0
+        for t in ("train", "test", "validation"):
+            cht_dim = utils.export_nd2_channel_mips(
+                inf_dir / "full_img_split" / t, 
+                nd2_rgb_index=args.nd2_rgb_index,
+            )
+            poss_cht = max(poss_cht, int(cht_dim))
     
-            cht_final_dim = max(poss_cht, cht)
+        cht_final_dim = poss_cht
     
     comp_area = None
     p95_area = None
@@ -501,8 +502,8 @@ def cli(args):
                 )
             
             ## making sure it is integer 
-            if isinstance(new_ph, int):
-                patch_height = new_ph
+            if isinstance(patch_height, int):
+                patch_height = patch_height
             else: 
                 raise ValueError(f"Output from resizing calc for new patch height must be integer")
                 
@@ -523,26 +524,39 @@ def cli(args):
     else:
         hspc_post_proc_rescale = None
       
-    retrained_hspc_model_path=unf.train_unet(root_dir = inf_dir / "patches",
-                                            model_path = model_dir,
-                                            output_path = inf_dir,
-                                            aug_type=args.hspc_aug_type,
-                                            rgb_to_grey=args.hspc_rgb_to_grey,
-                                            train_aug_multiply = args.hspc_train_aug_multiply,
-                                            batch_size = args.hspc_batch_size,
-                                            learning_rate = args.hspc_lr,
-                                            epochs = 100,
-                                            fract_cell_threshold=0.7,
-                                            needs_interpol = False,
-                                            mask_type = "hspc",
-                                            implementation = args.hspc_model_architecture,
-                                            weighted_BCEWithLogitsLoss = True,
-                                            starting_model = hspc_model_path,
-                                            number_non_improve = args.hspc_number_non_improve,
-                                            post_proc_rescale = hspc_post_proc_rescale,
-                                            nd2_chan = args.hspc_nd2_chan,
-                                            nd2_rgb_index = None)
+    retrained_hspc_model_path  = unf.train_unet(root_dir = inf_dir / "patches",
+                                                model_path = model_dir,
+                                                output_path = inf_dir,
+                                                aug_type=args.hspc_aug_type,
+                                                rgb_to_grey=args.hspc_rgb_to_grey,
+                                                train_aug_multiply = args.hspc_train_aug_multiply,
+                                                batch_size = args.hspc_batch_size,
+                                                learning_rate = args.hspc_lr,
+                                                epochs = 100,
+                                                fract_cell_threshold=0.7,
+                                                needs_interpol = False,
+                                                mask_type = "hspc",
+                                                implementation = args.hspc_model_architecture,
+                                                weighted_BCEWithLogitsLoss = True,
+                                                starting_model = hspc_model_path,
+                                                number_non_improve = args.hspc_number_non_improve,
+                                                post_proc_rescale = hspc_post_proc_rescale,
+                                                nd2_chan = args.hspc_nd2_chan,
+                                                nd2_rgb_index = None)
+                                                
     
+    ## finding appropiate cell areas to use in next analysis!!                                        
+    if hspc_model_path is None:  # only load if we didn't already
+        retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")
+        with open(retrained_hspc_json_path, "r") as f:
+            hspc_json_dict = json.load(f)
+            ninety_five_perc_area = hspc_json_dict["ninety_five_perc_area"]
+            med_cell_area = hspc_json_dict["med_cell_area"]
+
+    ## -- cell areas to use ---
+    use_cell_med = comp_area if comp_area is not None else med_cell_area
+    use_cell_p95 = p95_area if p95_area is not None else ninety_five_perc_area
+
     ## finding best HSPC threshold by IOU 0.5 F1                                        
     hspc_high_threshold = unf.test_unet(model_path=retrained_hspc_model_path,
                                         root_dir=inf_dir / "patches",  
@@ -551,6 +565,8 @@ def cli(args):
                                         rgb_to_grey=args.hspc_rgb_to_grey, 
                                         batch_size=args.hspc_batch_size,
                                         fract_cell_threshold=0.7,
+                                        med_cell_area=use_cell_med, 
+                                        ninety_five_perc_area=use_cell_p95, 
                                         needs_interpol=False,
                                         mask_type="hspc",
                                         weighted_BCEWithLogitsLoss=True, 
@@ -571,35 +587,14 @@ def cli(args):
                   aug_type = args.hspc_aug_type,
                   rgb_to_grey=args.hspc_rgb_to_grey,
                   batch_size = args.hspc_batch_size,
+                  med_cell_area=use_cell_med, 
+                  ninety_five_perc_area=use_cell_p95, 
                   fract_cell_threshold = 0.7,
                   mask_type = "hspc",
                   implementation = args.hspc_model_architecture,
                   save_prob_maps = True, ## _probs.npy used in assembling
                   post_proc_rescale = hspc_post_proc_rescale)
                   
-    retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")
-    
-    ## all code for assembling cell size images
-    ## -- median cell area to use ---
-    if comp_area is not None:
-        use_cell_med = comp_area
-    elif med_cell_area:
-        use_cell_med = med_cell_area
-    else: 
-        with open(retrained_hspc_json_path, "r") as f:
-            hspc_json_dict = json.load(f)
-        use_cell_med = hspc_json_dict["med_cell_area"]
-    
-    ## --- 95th percentile cell area to use ---
-    if p95_area is not None:
-        use_cell_p95 = p95_area
-    elif ninety_five_perc_area:
-        use_cell_p95 = ninety_five_perc_area
-    else:
-        if hspc_json_dict is None:  # only load if we didn't already
-            with open(retrained_hspc_json_path, "r") as f:
-                hspc_json_dict = json.load(f)
-        use_cell_p95 = hspc_json_dict["ninety_five_perc_area"]
     
     validation_met_path = cht_proc.assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
                                                            patch_dir =  inf_dir / "patches" / "validation", 
@@ -617,6 +612,7 @@ def cli(args):
 
     ## loading all variables for train_dims for each model
     retrained_cht_json_path = str(retrained_cht_model_path).replace("_ckpt.pth", ".json")
+    
     with open(retrained_cht_json_path, "r") as f:
         retrained_cht_meta = json.load(f)
     cht_train_dim = int(retrained_cht_meta.get("train_dim")) 

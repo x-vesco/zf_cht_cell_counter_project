@@ -1,13 +1,12 @@
 IMG_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_dirs/chem_screen_2026"
-INF_ROOT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chem_screen_loop_end"
+INF_ROOT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete"
 MODEL_DIR="/workspace/ai_imaging_models/models"
 
-for rgb_to_grey in pick_red stdgreyconv; do
-  for aug_type in normalize_original original; do
-    for lr in 5e-5 1e-4 3e-4; do
+for lr in 0.00003 0.0001; do
+  for rgb_to_grey in pick_red stdgreyconv; do
+    for aug_type in normalize_original original; do
 
       CURRENT_DIR="${INF_ROOT}/${rgb_to_grey}X${aug_type}X${lr}"
-
       train_count \
         --img_dir "$IMG_DIR" \
         --inf_dir "$CURRENT_DIR" \
@@ -33,4 +32,3 @@ for rgb_to_grey in pick_red stdgreyconv; do
     done
   done
 done
-

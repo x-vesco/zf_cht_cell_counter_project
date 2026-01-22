@@ -134,11 +134,15 @@ def stardist_epoch_loop(model_dir: str,
                     augmenter=augmenter,
                     epochs=epoch_interval)
         
-        ## due to massive compute strain        
-        indices = sample(range(len(tr_data)), 50)
-        sub_tr_data   = [tr_data[i] for i in indices]
-        sub_tr_labels = [tr_labels[i] for i in indices]
-        model.optimize_thresholds(sub_tr_data, sub_tr_labels)
+        ## due to massive compute strain  
+        if len(tr_data) > 50:
+            indices = sample(range(len(tr_data)), 50)
+            sub_tr_data   = [tr_data[i] for i in indices]
+            sub_tr_labels = [tr_labels[i] for i in indices]
+            model.optimize_thresholds(sub_tr_data, sub_tr_labels)
+        else:
+            model.optimize_thresholds(tr_data, tr_labels)
+
         
         test_preds = [
           model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
@@ -162,6 +166,7 @@ def stardist_epoch_loop(model_dir: str,
                                                            ninety_five_perc_area=ninety_five_perc_area, 
                                                            save_prob_maps = False,
                                                            save_fps_dir = None)
+        del test_preds
         inst_dfs.append(inst_df) ## add in stats from instance seg 
         tot_tp = inst_df["tp"].sum()
         tot_fp = inst_df["fp"].sum()
@@ -194,8 +199,8 @@ def stardist_epoch_loop(model_dir: str,
                                                            epoch = ep, 
                                                            train_test = "test",
                                                            cellprob_thresholds = None,
-                                                           med_cell_area = 9, 
-                                                           ninety_five_perc_area = 14, 
+                                                           med_cell_area=med_cell_area, 
+                                                           ninety_five_perc_area=ninety_five_perc_area, 
                                                            save_prob_maps = False,
                                                            save_fps_dir = None)
                 val_df.to_csv(val_path)
@@ -220,41 +225,13 @@ def stardist_epoch_loop(model_dir: str,
                                                epoch = ep, 
                                                train_test = "test",
                                                cellprob_thresholds = None,
-                                               med_cell_area = 9, 
-                                               ninety_five_perc_area = 14, 
+                                               med_cell_area=med_cell_area, 
+                                               ninety_five_perc_area=ninety_five_perc_area, 
                                                save_prob_maps = False,
                                                save_fps_dir = None)
     val_df.to_csv(val_path)
     test_df.to_csv(test_path)
     return model, test_df
-  
-## ALL OF THE VARIABLES THAT NEED TO BE DECLARED -----------------------------          
-
-##  -----------------------END OF VARIABLE DECLARATION -------------------------
-  ## keyence directory
-# keyence_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/tail_image_annotations"
-#   ## chem screen directory 
-# chemscreen_dir = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_temp_root"
-#   ## creating directories for each group
-# training_groups = found_utils.create_crop_image_folders(smaller_dir = keyence_dir,
-#                                                         larger_dir =  chemscreen_dir,
-#                                                         desired_ph = patch_height,
-#                                                         folder_name_prefix = "fitting",
-#                                                         combined_name = "combined", 
-#                                                         perc_test = 0.1,
-#                                                         perc_val = 0.1)
-#   ## b/c above operation has already been done once
-# training_groups = ["/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_tail_image_annotations_chem_screen_temp_root", 
-# "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_tail_image_annotations",
-# "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/fitting_chem_screen_temp_root"
-# ]
-# if len(training_groups) == 2:
-#     small_dir, large_dir = training_groups
-# elif len(training_groups) == 3:
-#     combined_dir, small_dir, large_dir = training_groups
-# else:
-#     raise ValueError(f"length of output ({len(training_groups)}) of create_crop_image_folders must be 2 or 3")
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Finetune a pre-trained model for HSPC segmentation using Stardist')
@@ -266,12 +243,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Output directory: Where metrics .csv will be saved')
     parser.add_argument('--local_name', metavar='given_str', type=str, default="stardist_vers_fluo_finetune",
                         help="model name used in .ph file")
-    parser.add_argument('--starting_stardist_model', metavar='start_mod', type=str, default="vit_b_lm",
+    parser.add_argument('--starting_stardist_model', metavar='start_mod', type=str, default="2D_versatile_fluo",
                         help="starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)")
     parser.add_argument('--batch_size', type=int, default=3,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
-    parser.add_argument('--scale_factor', metavar='scale', type=int, default=2,
-                        help='Scale factor: Size of image increase i.e. (128,128) x scale_factor(2) = (256,256)')
+    parser.add_argument('--scale_factor', metavar='scale', type=int, default=4,
+                        help='Scale factor: Size of image increase i.e. (64,64) x scale_factor(4) = (256,256)')
     parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
                         help='Number of epochs that training loop will run with no improvement in test image loss value')
     parser.add_argument('--max_epochs', type=int, default=500,
@@ -284,7 +261,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help='True if want to just run quick demo - default = False')
     parser.add_argument('--pretrained', type=bool, default=True,
                         help='True if want to run on pretrained model - default = True')
-                    
+    parser.add_argument('--total_memory', type=int, default=24000,
+                        help='Total GPU in MiB for training loop')
     return parser
 
 def cli(args: argparse.Namespace):
@@ -305,9 +283,11 @@ def cli(args: argparse.Namespace):
     train_dir = os.path.join(original_dir, "train")
     test_dir = os.path.join(original_dir, "test")
     val_dir = os.path.join(original_dir, "validation")
-    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = args.scale_factor, as_gray = True)
-    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = args.scale_factor, as_gray = True)
-    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = args.scale_factor, as_gray = True)
+    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = args.scale_factor, as_gray = True, final_hw = 256)
+    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = args.scale_factor, as_gray = True, final_hw = 256)
+    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = args.scale_factor, as_gray = True, final_hw = 256)
+    print(f"Training Data Imgs:{len(tr_data)}, Labels:{len(tr_labels)}, Paths:{len(tr_roots)}")
+    print(f"Testing Data Imgs:{len(test_mask_data)}, Labels:{len(test_labels)}, Paths:{len(test_roots)}")
 
       ## ensure that we have the right data type and relabelled for seg_npy instance seg
     tr_labels = found_utils.relabel_seg(tr_labels)
@@ -327,7 +307,7 @@ def cli(args: argparse.Namespace):
     if use_gpu:
         from csbdeep.utils.tf import limit_gpu_memory
         # adjust as necessary: limit GPU memory to be used by TensorFlow to leave some to OpenCL-based computations
-        limit_gpu_memory(0.8, total_memory = 24000)
+        limit_gpu_memory(0.8, total_memory = args.total_memory)
     
     def random_fliprot(img, mask):
         assert img.ndim >= mask.ndim

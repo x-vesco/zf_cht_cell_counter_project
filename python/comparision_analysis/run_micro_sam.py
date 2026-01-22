@@ -2,7 +2,6 @@
 ## CONDA ENV -- micro-sam_env --- just ran -- conda install -c conda-forge micro_sam
 ## source:: https://github.com/computational-cell-analytics/micro-sam/blob/master/notebooks/sam_finetuning.ipynb
 
-
 ## scatch for stardist training -- uses tensorflow and conda-env stardist_env
 import warnings
 warnings.filterwarnings("ignore")
@@ -49,13 +48,59 @@ src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter import a04_utils as utils
 
+## from CHATGPT --- need something to see if i can recreate how I recreated directory 
+import numpy as np
+import torch
+import torch.nn.functional as F
+import skimage.io as io
+from PIL import Image
+
+def preprocess_like_create_micro_sam_dir(img_path, final_ph: int, as_gray: bool = True):
+    """
+    Returns:
+      img_model: image array to pass into micro-sam (match what your training loader saw)
+      img_saved: uint8 image that would be written to disk in create_micro_sam_dir
+    """
+    img = io.imread(img_path)  # HWC or HW
+
+    if img.ndim == 2:
+        img = img[..., None]  # H,W,1
+
+    # To NCHW
+    img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0).float()  # 1,C,H,W
+
+    # Resize to square
+    img_up = F.interpolate(img_t, size=(final_ph, final_ph), mode="bilinear", align_corners=False)
+
+    # Back to numpy CHW (this matches your create_micro_sam_dir)
+    img_tp = img_up.squeeze(0).cpu().numpy()  # C,H,W
+
+    # Same branch as training code
+    if as_gray:
+        img_tp_rescale = found_utils.to_grayscale(img_tp)  # whatever your function returns
+    else:
+        img_tp_rescale = img_tp.astype(np.float32) / 255.0
+
+    # IMPORTANT: make the "saved" representation deterministic (PIL friendly)
+    # If grayscale ends up as float [0,1] -> convert to uint8 [0,255]
+    img_saved = img_tp_rescale
+    if img_saved.dtype != np.uint8:
+        # handle common cases: float in [0,1] or [0,255]
+        mx = float(np.max(img_saved)) if img_saved.size else 1.0
+        if mx <= 1.0 + 1e-6:
+            img_saved = (img_saved * 255.0).round()
+        img_saved = np.clip(img_saved, 0, 255).astype(np.uint8)
+
+    return img_tp_rescale, img_saved
+
+
 ## -----------------------instance segmentation function------------------------
 def run_inst_seg_dir(dir_path : Union[str, Path],
                     model_dir: Union[str, Path],
                     pred_path: Optional[Union[str, Path]] = None,
                     checkpoint_name: str = "latest.pth",
                     model_type: str = "vit_b_lm",
-                    scale_factor: int = 4,
+                    final_hw: int = 512,
                     as_gray: bool = True):
     
     device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
@@ -68,9 +113,8 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
 
     if pred_path is not None:
         pred_path = Path(pred_path).expanduser().resolve()
-        if not pred_path.exists():
-            pred_path.mkdir(parents=True, exist_ok=True)
-            dst_csv = pred_path / f"{model_type}_{checkpoint_name}_metrics.csv"
+        pred_path.mkdir(parents=True, exist_ok=True)
+        dst_csv = pred_path / f"{model_type}_{checkpoint_name}_metrics.csv"
     else:
         dst_csv = dir_path / f"{model_type}_{checkpoint_name}_metrics.csv"
 
@@ -104,35 +148,37 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
         else:
             dst_inst = inst_path
 
+        # Load original so we know H,W and can save/calc metrics on original grid
         img = io.imread(img_path)
+        H, W = img.shape[:2]
+
         if pred_path is not None:
             imageio.imwrite(str(dst_img), img)
 
-        H, W = img.shape[:2]
-        
-        if float(scale_factor) != 1.0:
-            img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0)  # 1xCxHxW, float32
-            img_up = F.interpolate(img_t, scale_factor=scale_factor, mode='bilinear', align_corners=False)
-            img_tp = img_up.squeeze(0).numpy()         
-        else:
-            # just transpose to CHW now
-            img_tp = np.transpose(img, (2, 0, 1))  # CxHxW
-          
-        if as_gray:
-            img_tp_rescale = found_utils.to_grayscale(img_tp)
-        else:    
-            img_tp_rescale = img_tp.astype(np.float32) / 255.0
+        # preprocess exactly like training dir creation
+        img_model, img_saved = preprocess_like_create_micro_sam_dir(
+            img_path, final_hw, as_gray=as_gray
+        )
+
+        img_in = img_saved
+        if img_in.ndim == 3 and img_in.shape[0] in (1, 3):  # CHW -> HWC
+            img_in = np.transpose(img_in, (1, 2, 0))
+        if img_in.ndim == 3 and img_in.shape[2] == 1:       # HWC1 -> HW
+            img_in = img_in[..., 0]
 
         pred = trmicro.run_automatic_instance_segmentation(
-                  image=img_tp_rescale,
-                  checkpoint_path=str(chpt_pth),
-                  model_type=model_type,
-                  device=device,
+            image=img_in,
+            checkpoint_path=str(chpt_pth),
+            model_type=model_type,
+            device=device,
         )
-        pred_t  = torch.from_numpy(pred)[None, None].float()  # 1,1,H',W'
+
+        # pred is on (final_hw, final_hw) grid -> resize back to original patch size
+        pred_t  = torch.from_numpy(pred.astype(np.float32))[None, None]  # 1,1,h,w
         pred_dn = F.interpolate(pred_t, size=(H, W), mode='nearest')
-        pred_np = pred_dn.squeeze().cpu().numpy().astype(np.int32)
-        np.save(str(dst_inst), pred_np.astype(np.int32, copy=False)) 
+        pred_np = pred_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32)
+
+        np.save(str(dst_inst), pred_np.astype(np.int32, copy=False))
         
         if seg_path.exists() and cht_path.exists():
             seg = np.load(seg_path, allow_pickle=True)
@@ -163,6 +209,7 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
                                                            train_test = "test",
                                                            cellprob_thresholds = None,
                                                            med_cell_area=med_cell_area, 
+                                                           ninety_five_perc_area=ninety_five_perc_area,
                                                            save_prob_maps = False,
                                                            save_fps_dir = None
                                                            )
@@ -200,8 +247,8 @@ def build_parser() -> argparse.ArgumentParser:
                             vit_l_histopathology Large ViT, histopathology specialist
                             vit_h_histopathology Huge ViT, histopathology specialist
                             ''')
-    parser.add_argument('--scale_factor', metavar='scale', type=int, default=4,
-                        help='Scale factor: Size of image increase i.e. (128,128) x scale_factor(4) = (512,512)')
+    parser.add_argument('--final_hw', metavar='scale', type=int, default=512,
+                        help='Size of image increase i.e. (final_hw = 512) therefore (512,512)')
     parser.add_argument('--as_gray', metavar='grayscale', type=bool, default=True,
                         help='Greyscale images for prediction -- Used in model training')
 
@@ -215,7 +262,7 @@ def cli(args: argparse.Namespace):
                           pred_path = args.pred_path,
                           checkpoint_name = args.checkpoint_name,
                           model_type = args.model_type,
-                          scale_factor = args.scale_factor,
+                          final_hw = args.final_hw,
                           as_gray = args.as_gray)
                           
     return 0 ## ensures ran               

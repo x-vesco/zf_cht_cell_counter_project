@@ -16,8 +16,8 @@ sys.path.insert(0, src_path)
 
 from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
 
-patches =  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/patches/validation_microsam"
-image_dir =  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/crop_and_rotated/validation"
+patches =  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/mip_keyence_loop_complete/validation_micro_sam"
+image_dir  = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/crop_and_rotated/validation"
 patches  = Path(patches).expanduser().resolve()
 image_dir  = Path(image_dir).expanduser().resolve()
 
@@ -26,8 +26,8 @@ full_cellcounts_csv = cht_proc.assemble_probs_per_dir(image_dir = image_dir,
                                                       cht_final_dim = (640, 1286),
                                                       validation = True,
                                                       cellprob_thresholds = [0.5],
-                                                      med_cell_area = 9,
-                                                      ninety_five_perc_area = 18,
+                                                      med_cell_area = None,
+                                                      ninety_five_perc_area = None,
                                                       ext_interest =  "_inst.npy",
                                                       target_sub_dir = "microsam",
                                                       metric_save_name = "microsam",

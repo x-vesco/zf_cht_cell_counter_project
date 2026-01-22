@@ -833,7 +833,7 @@ def assemble_probs_per_dir(image_dir: str,
                            cellprob_thresholds: list = [0.5],
                            med_cell_area: float = 10,
                            ninety_five_perc_area: float = 15,
-                           thesholds: list = [0.25, 0.50, 0.75], 
+                           thesholds: list = np.arange(0.2, 0.95, 0.05, dtype=float).tolist(), 
                            metric_save_name = None,
                            target_sub_dir = None,
                            ext_interest: str = "_probs.npy",
@@ -916,7 +916,6 @@ def assemble_probs_per_dir(image_dir: str,
         else:
           raise ValueError("Should be 4 or 5 value output from assemble_prob_maps\n as no cell ground truths for inference")
     
-    thesholds = np.arange(0.2, 0.95, 0.05, dtype=float).tolist()
     if not validation:
         all_hspcs = None
         thesholds = [0.25, 0.50, 0.75]
@@ -929,7 +928,7 @@ def assemble_probs_per_dir(image_dir: str,
                                                     cht_binary=all_cht_masks, 
                                                     thresholds = thesholds, 
                                                     epoch=0,
-                                                    train_test = "test",
+                                                    train_test = "train",
                                                     cellprob_thresholds = cellprob_thresholds, 
                                                     med_cell_area=med_cell_area, 
                                                     ninety_five_perc_area=ninety_five_perc_area,

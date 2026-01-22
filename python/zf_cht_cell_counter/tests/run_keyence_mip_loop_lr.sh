@@ -1,14 +1,14 @@
-INF_ROOT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_lr"
+INF_ROOT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete"
 IMG_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images"
 MODEL_DIR="/workspace/ai_imaging_models/models"
 
-for hspc_lr in 5e-5 3e-4; do
+for lr in 5e-5 3e-4; do
   for aug_type in normalize_original original; do
       for rgb_to_grey in pick_red stdgreyconv; do
 
-        CURRENT_DIR="${INF_ROOT}/${aug_type}X${hspc_lr}X${rgb_to_grey}"
+        CURRENT_DIR="${INF_ROOT}/${aug_type}X${lr}X${rgb_to_grey}"
 
-        echo "Running: hspc_lr=$hspc_lr hspc_aug=$hspc_aug_type cht_aug=$cht_aug_type rgb_to_grey=$rgb_to_grey"
+        echo "Running: hspc_lr=$lr aug_type=$aug_type, rgb_to_grey=$rgb_to_grey"
         train_count \
           --img_dir "$IMG_DIR" \
           --inf_dir "$CURRENT_DIR" \
@@ -23,7 +23,7 @@ for hspc_lr in 5e-5 3e-4; do
           --hspc_aug_type "$aug_type" \
           --cutoff 2048 \
           --cht_lr 2e-4 \
-          --hspc_lr "$hspc_lr" \
+          --hspc_lr "$lr" \
           --cht_number_non_improve 10 \
           --hspc_number_non_improve 25 \
           --cht_batch_size 8 \

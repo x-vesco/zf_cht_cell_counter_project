@@ -331,11 +331,11 @@ def calc_med_cell_p95(
 
     # normalize into an iterable of items
     if isinstance(mask, (np.ndarray, torch.Tensor)):
-        mask_iter = [mask]
+        mask_iter = mask
     elif isinstance(mask, (str, Path)):
-        mask_iter = [mask]
+        mask_iter = mask
     elif isinstance(mask, (list, tuple)):
-        mask_iter = list(mask)
+        mask_iter = mask
     else:
         raise TypeError(f"`mask` must be ndarray/tensor/path/list/tuple, got {type(mask)}")
 
@@ -356,7 +356,6 @@ def calc_med_cell_p95(
             continue
 
         mask_np = mask_np.astype(np.int32, copy=False) 
-        print(f"shape={mask_np.shape} dtype={mask_np.dtype}, max={np.max(mask_np)}")
 
         # collect component areas
         for r in regionprops(mask_np):
@@ -365,15 +364,32 @@ def calc_med_cell_p95(
     if cell_areas:
         med_cell_area = float(np.median(cell_areas))
         ninety_five_perc_area = float(np.percentile(cell_areas, 95))
-        print(f"Med cell area {med_cell_area}: 95th cell area {ninety_five_perc_area}")
     else:
         # if nothing found, keep provided defaults (but ensure they are floats)
         med_cell_area = med_cell_area
         ninety_five_perc_area = ninety_five_perc_area
-        print(f"No found cell areas: Median cell area {med_cell_area}: 95th perc {ninety_five_perc_area}")
 
     return med_cell_area, ninety_five_perc_area
 
+
+def calc_med_cell_p95_from_loader(loader) -> tuple[float | None, float | None]:
+    mcas, p95s = [], []
+
+    for batch in loader:
+        img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map = batch
+        mca, p95 = calc_med_cell_p95(mask=mask)
+
+        if isinstance(mca, (float, int)) and np.isfinite(mca):
+            mcas.append(float(mca))
+        if isinstance(p95, (float, int)) and np.isfinite(p95):
+            p95s.append(float(p95))
+
+    if not mcas or not p95s:
+        return None, None
+        print(f"No found cell areas: Median cell area or 95th perc")
+
+    print(f"cell areas: median {float(np.median(mcas))} 95th percentile:  float(np.median(p95s)")
+    return float(np.median(mcas)), float(np.median(p95s))
 
 def resize_patch_height_by_cell(
     train_dir: Union[str, os.PathLike, Path],
@@ -385,7 +401,6 @@ def resize_patch_height_by_cell(
     """
     Scale patch height based on (median) cell area.
     """
-
     ## calculate cell areas 
     if comp_area is None:
         
@@ -871,11 +886,16 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                     assert os.path.exists(img_path), f"{img_path} path does not exist"
                     img_np = path_to_np_rgbconv(path=img_path, rgb_to_grey=rgb_to_grey, aug_type=aug_type)
                     y_probs = np.load(npy_path, allow_pickle=True)
+                if os.path.exists(cht_path):
+                    cht_binary_t = decode_image(cht_path, mode=ImageReadMode.GRAY)
+                    cht_binary_np = (cht_binary_t > 0).cpu().numpy().astype(np.uint8)
+                    cht_binary_np = cht_binary_np.squeeze(0) 
 
                     ## FPS after watershed here is cell_seg!!!!
                     cc_label_mask, watershed_mask, cell_seg = segment_cells_watershed_from_probs_rel(
                                                               img_np=img_np,
                                                               y_probs=y_probs,
+                                                              cht_binary_np=cht_binary_np,
                                                               cell_prob=cellprob_threshold,
                                                               med_cell_area=med_cell_area,
                                                               ninety_five_perc_area=ninety_five_perc_area
@@ -1243,6 +1263,9 @@ def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
     # float arrays that might hold integer-like labels
     if np.issubdtype(arr.dtype, np.floating):
         return False
+    
+    ## deafult is not instance
+    return False  
 
 def check_sigmoid(x, threshold: float = 0.95):
     """
@@ -1372,14 +1395,11 @@ def compare_instance_seg(y_pred,
     '''
     all_metrics = [] ## where all dictionaries will be appended to
     cell_areas = [] ## all cell areas
-    if mask is not None and train_test == "train":
+    if mask is not None and med_cell_area is None and ninety_five_perc_area is None:
         med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=mask,
                                                                  med_cell_area=med_cell_area,
                                                                  ninety_five_perc_area=ninety_five_perc_area)
-    else:
-        med_cell_area = med_cell_area
-        ninety_five_perc_area = ninety_five_perc_area
-            
+
     # iteration
     if mask is not None and cht_binary is not None:
         iterator = zip(y_pred, img, mask, image_path, cht_binary)
@@ -1438,10 +1458,12 @@ def compare_instance_seg(y_pred,
                 elif cht_binary_np.shape[-1] == 1:   # (H,W,1)
                     cht_binary_np = cht_binary_np[..., 0]
                 else:
-                    raise ValueError(f"Expected single-channel mask, got shape {x.shape}")
+                    raise ValueError(f"Expected single-channel mask, got shape {cht_binary_np.shape}")
             if cht_binary_np.ndim != 2:
-                raise ValueError(f"Expected 2D mask after squeezing, got shape {x.shape}")
+                raise ValueError(f"Expected 2D mask after squeezing, got shape {cht_binary_np.shape}")
             cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
+        else:
+            cht_binary_np = None
 
         if isinstance(ypd, torch.Tensor):
             y_probs = check_sigmoid(ypd)
@@ -1512,6 +1534,7 @@ def compare_instance_seg(y_pred,
                                                           img_np=img_np,
                                                           y_probs=y_probs,
                                                           cell_prob=cell_prob, ##iterate thru
+                                                          cht_binary_np=cht_binary_np,
                                                           med_cell_area=med_cell_area,
                                                           ninety_five_perc_area=ninety_five_perc_area
                                                           )
@@ -1933,7 +1956,7 @@ def one_channel_mip_nd2(
     else:
         rgb = np.zeros((Y, X, 3), dtype=np.uint16)
 
-    for nd2_chan_i, letter in enumerate(rgb_index):
+    for nd2_chan_i, letter in enumerate(nd2_rgb_index):
         rgb_chan = color_to_idx[letter]
         mip = np.max(arr[:, nd2_chan_i, :, :], axis=0)  # (Y,X)
 
@@ -1971,7 +1994,6 @@ def export_nd2_channel_mips(
         rgb16 = one_channel_mip_nd2(
             file=str(f),
             nd2_rgb_index=nd2_rgb_index,
-            normalize=False,
             bit_depth=bit_depth,
             out_mode="uint16",
         )
@@ -1986,13 +2008,11 @@ def export_nd2_channel_mips(
         if save_rgb_u8:
             # convert 16-bit -> 8-bit by dividing by 257 (~65535/255)
             rgb_u8 = (rgb16 / 257).astype(np.uint8)
-            Image.fromarray(rgb_u8, mode="RGB").save(out_dir / f"{f.stem}_full.png")
+            Image.fromarray(rgb_u8, mode="RGB").save(out_dir / f"{f.stem}.png")
 
         #  Save per-channel 16-bit images are actually (12 bit images)
-        Image.fromarray(rgb, mode="I;16").save(out_dir / f"{f.stem}.png")
+        Image.fromarray(rgb16, mode="I;16").save(out_dir / f"{f.stem}_full.png")
 
     new_cht_final_dim = int(np.percentile(widths, 95)) if widths else 0
     print(f"Changing CHT final dimension to {new_cht_final_dim} reflecting directory")
     return new_cht_final_dim
-
-

@@ -2,7 +2,7 @@
 
 ## this is the "script" I am creating to run micro-sam training!
 conda activate micro-sam_env
-python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/patches"  --model_dir "/workspace/ai_imaging_models/models/micro_sam" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "micro_sam_new_split" --model_type "vit_b_lm" --max_epochs 30
+python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/originalX5e-5Xpick_red/patches"  --model_dir "/workspace/ai_imaging_models/models/micro_sam" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "mip_micro_sam" --model_type "vit_b_lm" --max_epochs 50
 
 conda activate sdst_env
 python train_stardist.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_cs_stch/patches" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/stardist" --model_dir "/workspace/ai_imaging_models/models/stardist" --max_epochs 500
@@ -42,7 +42,7 @@ python run_SAM.py --test_dir  "~/network/X/Labs/Blaser/share/shared_projects/AI_
 ## redoing for chemical screening images
 
 conda activate micro-sam_env
-python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_comb_temp/crop_and_rotated"  --model_dir "/workspace/ai_imaging_models/models/micro_sam/croprot" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "cs_croprot_micro_sam_new_split" --model_type "vit_b_lm" --scale_factor 1 --max_epochs 500
+python train_micro_sam.py --original_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_split_test_post/crop_and_rotated"  --model_dir "/workspace/ai_imaging_models/models/micro_sam/mip_croprot" --output_dir "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam" --dest_dir_name "mip_cs_croprot_micro_sam" --model_type "vit_b_lm" --max_epochs 500
 
 
 ## then stardist
@@ -107,3 +107,180 @@ train_count \
   --hspc_batch_size 32 \
   --perc_test 0.10 \
   --perc_val 0.10
+
+
+## now running for MIP images
+  ## for micro-sam we used (64,64) patches with 8x scale-up to create (512,512) patches
+CUDA_VISIBLE_DEVICES=1 python train_micro_sam.py \
+  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches \
+  --model_dir /workspace/ai_imaging_models/models/micro_sam \
+  --output_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam \
+  --dest_dir_name mip_micro_sam \
+  --model_type vit_b_lm \
+  --max_epochs 100 \
+  --patch_shape 512 \
+  --scale_factor 8
+
+CUDA_VISIBLE_DEVICES=1 python run_micro_sam.py --dir_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches/validation \
+    --pred_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/mip_keyence_loop_complete/validation_micro_sam \
+    --model_dir /workspace/ai_imaging_models/models/micro_sam \
+    --checkpoint_name "micro_sam_vit_b_lm_01192026" \
+    --final_hw 512 \
+    --model_type "vit_b_lm"
+
+
+  ## for stardist we used (64.64) patches with 4x scale-up to create (256, 256) patches
+conda activate sdst_env
+CUDA_VISIBLE_DEVICES=1 python train_stardist.py \
+  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches \
+  --model_dir /workspace/ai_imaging_models/models/stardist \
+  --local_name mip_keyence_vers_fluo_2d \
+  --starting_stardist_model 2D_versatile_fluo \
+  --scale_factor 4 \
+  --total_memory 10000
+
+conda activate sdst_env
+CUDA_VISIBLE_DEVICES=1 python run_stardist.py --patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/validation_stardist \
+--model_dir /workspace/ai_imaging_models/models/stardist \
+--local_name mip_keyence_vers_fluo_2d \
+--final_hw 256
+
+CUDA_VISIBLE_DEVICES=1 python SAM_by_epoch.py \
+  --parent_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches \
+  --model_save_path /workspace/ai_imaging_models/models/cellpose_sam \
+  --output_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam \
+  --flow_thresholds 0.4 0.7 1.0 \
+  --cellprob_thresholds -1.0 -0.5 0.0 \
+  --learning_rates 5e-5 \
+  --max_epochs 500 \
+  --epoch_interval 10 \
+  --weight_decay 0.01 \
+  --final_hw 256 \
+  --starting_model cpsam
+
+python SAM_by_epoch.py \
+  --parent_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/ex/patches \
+  --model_save_path /workspace/ai_imaging_models/models/cellpose_sam \
+  --output_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam \
+  --flow_thresholds 0.4 \
+  --cellprob_thresholds  0.0 \
+  --learning_rates 5e-5 \
+  --max_epochs 50 \
+  --epoch_interval 10 \
+  --weight_decay 0.01 \
+  --final_hw 256 \
+  --starting_model cpsam
+
+
+
+## best values for Keyence images
+train_count \
+  --img_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images \
+  --inf_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/approved_approach \
+  --mode full \
+  --model_dir /workspace/ai_imaging_models/models \
+  --cht_starting_model none \
+  --hspc_starting_model none \
+  --cht_model_architecture Unet \
+  --hspc_model_architecture Unet \
+  --rgb_to_grey pick_red \
+  --cht_aug_type normalize_original \
+  --hspc_aug_type original \
+  --cutoff 2048 \
+  --cht_lr 2e-4 \
+  --hspc_lr 3e-4 \
+  --cht_number_non_improve 10 \
+  --hspc_number_non_improve 25 \
+  --cht_batch_size 8 \
+  --hspc_batch_size 16 \
+  --perc_test 0.10 \
+  --perc_val 0.10
+
+## now running for chem_screen images
+  ## for micro-sam we used (128.128) patches with 8x scale-up to create (512,512) patches
+python train_micro_sam.py \
+  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches \
+  --model_dir /workspace/ai_imaging_models/models/micro_sam \
+  --output_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam \
+  --dest_dir_name chem_screen_micro_sam \
+  --model_type vit_b_lm \
+  --max_epochs 100 \
+  --patch_shape 512 \
+  --scale_factor 4
+
+CUDA_VISIBLE_DEVICES=1 python run_micro_sam.py --dir_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches/validation \
+    --pred_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/mip_keyence_loop_complete/validation_micro_sam \
+    --model_dir /workspace/ai_imaging_models/models/micro_sam \
+    --checkpoint_name "micro_sam_vit_b_lm_01192026" \
+    --final_hw 512 \
+    --model_type "vit_b_lm"
+
+
+  ## for stardist we used (64.64) patches with 4x scale-up to create (256, 256) patches
+conda activate sdst_env
+CUDA_VISIBLE_DEVICES=1 python train_stardist.py \
+  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches \
+  --model_dir /workspace/ai_imaging_models/models/stardist \
+  --local_name chem_screen_vers_fluo_2d \
+  --starting_stardist_model 2D_versatile_fluo \
+  --scale_factor 2 \
+  --total_memory 10000
+
+conda activate sdst_env
+CUDA_VISIBLE_DEVICES=1 python run_stardist.py --patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/validation_stardist \
+--model_dir /workspace/ai_imaging_models/models/stardist \
+--local_name mip_keyence_vers_fluo_2d \
+--final_hw 256
+
+CUDA_VISIBLE_DEVICES=1 python SAM_by_epoch.py \
+  --parent_dir  $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches \
+  --model_save_path /workspace/ai_imaging_models/models/cellpose_sam \
+  --output_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam \
+  --flow_thresholds 0.4 0.7 1.0 \
+  --cellprob_thresholds -1.0 -0.5 0.0 \
+  --learning_rates 5e-5 \
+  --max_epochs 500 \
+  --epoch_interval 10 \
+  --weight_decay 0.01 \
+  --final_hw 256 \
+  --starting_model cpsam
+
+python SAM_by_epoch.py \
+  --parent_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/ex/patches \
+  --model_save_path /workspace/ai_imaging_models/models/cellpose_sam \
+  --output_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam \
+  --flow_thresholds 0.4 \
+  --cellprob_thresholds  0.0 \
+  --learning_rates 5e-5 \
+  --max_epochs 50 \
+  --epoch_interval 10 \
+  --weight_decay 0.01 \
+  --final_hw 256 \
+  --starting_model cpsam
+
+
+
+## best values for Keyence images
+train_count \
+  --img_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images \
+  --inf_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/approved_approach \
+  --mode full \
+  --model_dir /workspace/ai_imaging_models/models \
+  --cht_starting_model none \
+  --hspc_starting_model none \
+  --cht_model_architecture Unet \
+  --hspc_model_architecture Unet \
+  --rgb_to_grey pick_red \
+  --cht_aug_type normalize_original \
+  --hspc_aug_type original \
+  --cutoff 2048 \
+  --cht_lr 2e-4 \
+  --hspc_lr 3e-4 \
+  --cht_number_non_improve 10 \
+  --hspc_number_non_improve 25 \
+  --cht_batch_size 8 \
+  --hspc_batch_size 16 \
+  --perc_test 0.10 \
+  --perc_val 0.10
+
+

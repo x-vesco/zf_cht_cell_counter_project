@@ -26,7 +26,7 @@ import torch.nn.functional as F
 import torch
 
 ## to get correct patches
-import foundation_model_utils as found_utils
+import foundational_model_utils as found_utils
 
 ## area code of Ohio State
 random.seed(43210)
@@ -74,16 +74,17 @@ def train_cellpose_SAM(
     output_path: Union[str, Path],
     *,
     parent_sub_name: Optional[str] = None,
-    n_epochs: Sequence[int] = (10, 20, 50, 100, 200, 400),
+    max_epochs: int = 200, 
+    epoch_interval: int = 10,
     flow_thresholds: Sequence[float] = (0.4, 0.7, 1.0),
     cellprob_thresholds: Sequence[float] = (-1.0, -0.5, 0.0),
     learning_rates: Sequence[float] = (5e-5,),
     weight_decay: float = 0.01,
-    scale_factor: int = 2,
+    final_hw: int = 256,
     as_gray: bool = False,
     starting_model: str = "cpsam",
-    ) -> str
-        """
+    ) -> str:
+    """
     Train Cellpose-SAM inference on a train dataset.
 
     Args:
@@ -100,11 +101,16 @@ def train_cellpose_SAM(
         flow_threshold: List for Cellpose's flow value threshold for bg/foreground
         learning_rates: List for learning rate
         weight_decay: Weight decay (default 0.01)
-        scale_factor: Image scaling factor for inference with Cellpose.
+        final_hw: Image scaling dimension for inference with Cellpose.
         as_gray: convert images to grayscale for training
     Return:
         CSV Path: to instance segmenation read-outs for each model
     """
+    ## list of dfs for results
+    results = []
+    
+    ## actual epochs range 
+    epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
 
     ## getting date and time 
     full_stamp = datetime.datetime.now()
@@ -126,111 +132,124 @@ def train_cellpose_SAM(
     model_save_path.mkdir(parents=True, exist_ok=True)
     output_path = Path(output_path).expanduser().resolve()
     output_path.mkdir(parents=True, exist_ok=True)
-    output_csv = output_path / f"{starting_model}"+mdy+"_loop_results.csv"
+    output_csv = output_path / f"{starting_model}_{mdy}_loop_results.csv"
 
-    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = scale_factor, as_gray = False)
-    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = scale_factor, as_gray = False)
-    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = scale_factor, as_gray = False)
+    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, final_hw = final_hw, as_gray = as_gray)
+    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, final_hw = final_hw, as_gray = as_gray)
+    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, final_hw = final_hw, as_gray = as_gray)
     
     for learning_rate in learning_rates:
         for flow_threshold in flow_thresholds:
-             for cellprob_threshold in cellprob_thresholds:
-                    
+            for cellprob_threshold in cellprob_thresholds:
+                         
                 ## early stopping 
                 patience = 2
                 min_delta = 0.001
                 best_score = 0.0
                 bad = 0
                 best_epoch = 0
-                
+              
+                ## how to load initally 
+                new_model_path = starting_model
+              
                 print(f"Training with LR = {learning_rate}, Flow Th={flow_threshold}, Cellprob Th={cellprob_threshold}")
-        
+              
                 # start logger (to see training across epochs)
                 logger = io.logger_setup()
-        
-                # DEFINE CELLPOSE MODEL (without size model)
-                model = models.CellposeModel(gpu=True)
-    
-                for epoch in n_epochs:
-                      epoc_spec_name = f"{parent_dir}_{starting_model}_{mdy}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}_ep{epoch}"
-                      
-                      new_model_path, train_losses, test_losses = train.train_seg(model.net,
-                                                                                  train_data=tr_data,
-                                                                                  train_labels=tr_labels,
-                                                                                  train_files = tr_roots,
-                                                                                  # test_data=val_data,
-                                                                                  # test_labels=val_labels,
-                                                                                  # test_files = val_roots,
-                                                                                  batch_size=4,
-                                                                                  n_epochs=epoch,
-                                                                                  learning_rate=learning_rate,
-                                                                                  weight_decay=weight_decay,
-                                                                                  save_path = save_path,
-                                                                                  model_name=epoc_spec_name)
-                        ## To take out any predictions outside of CHT masks
-                      tr_labels = [
-                          lbl * (mask > 0)
-                          for lbl, mask in zip(tr_labels, tr_mask_data)
-                      ]  
-                      
-                      test_pred_masks, test_flows, test_styles = model.eval(  # Evaluate on test data
-                            test_data,
-                            min_size = 3,
-                            flow_threshold=flow_threshold,
-                            cellprob_threshold=cellprob_threshold)
-                      
-                      ## needs to be global variable for subsequent for loop
-                      thresholds = [0.25, 0.5, 0.75]
-                      
-                      ### To take out any predictions outside of CHT masks
-                      no_cht_test_masks = [
-                          pred * (mask > 0)
-                          for pred, mask in zip(test_pred_masks, test_mask_data)
-                      ]
-                      prec_results = flatten_average_precision(test_labels, no_cht_test_masks, thresholds = thresholds)
-    
-                      result_dict = {
-                          'training_directory': os.path.basename(parent_dir),
-                          'train_images': tr_roots,
-                          'test_images': test_roots,
-                          'val_images': val_roots,
-                          'starting_model': starting_model,
-                          'train_loss': train_losses[-1],
-                          'learning_rate': learning_rate,
-                          'flow_threshold': flow_threshold,
-                          'cellprob_threshold': cellprob_threshold,
-                          'epoch': epoch,
-                      }
-                      
-                      # metrics per threshold
-                      for th in thresholds:
-                          result_dict[f'ap_{th}'] = prec_results.get(f"ap_{th}", None)
-                          result_dict[f'tp_{th}'] = prec_results.get(f"tp_{th}", None)
-                          result_dict[f'fp_{th}'] = prec_results.get(f"fp_{th}", None)
-                          result_dict[f'fn_{th}'] = prec_results.get(f"fn_{th}", None)
-                          result_dict[f'recall_{th}'] = prec_results.get(f"recall_{th}", None)
-                          result_dict[f'f1_score_{th}'] = prec_results.get(f"f1_score_{th}", None)
-                      
-                      results.append(result_dict)
-                      ap_5 = float(prec_results.get("ap_0.5", 0.0))
-                      print(f"Epoch {epoch}: Test AP at IOU 0.5 = {ap_5}")
-
-                      improved = (ap_5 - best_score) > min_delta
-                      if improved:
-                          best_score = ap_5
-                          bad = 0
-                          best_epoch = epoch
-                      else:
-                          bad += 1
-                          if bad >= patience:
-                              print(f"Early stop at epoch chunk={epoch}; best AP@0.5={best_score:.4f} at epoch={best_epoch}")
-                              break  # stop iterating epochs for this combo
-
-                      # Convert results to a DataFrame
-                      results_df = pd.DataFrame(results)
-
-                      # Save results to a CSV file
-                      results_df.to_csv(output_csv, index=False)
+              
+                for epoch in epochs:
+                    
+                    epoc_spec_name = f"{parent_dir}_{starting_model}_{mdy}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}_ep{epoch}"
+              
+                    # reload weights to be sure eval uses trained checkpoint
+                    try:
+                        model = models.CellposeModel(gpu=True, pretrained_model=new_model_path)
+                    except TypeError:
+                        # older fallback: create model and try to load net weights directly
+                        model = models.CellposeModel(gpu=True)
+                        try:
+                            model.net.load_model(new_model_path)
+                        except Exception:
+                            pass
+              
+                    new_model_path, train_losses, test_losses = train.train_seg(
+                        model.net,
+                        train_data=tr_data,
+                        train_labels=tr_labels,
+                        train_files=tr_roots,
+                        # test_data=val_data,
+                        # test_labels=val_labels,
+                        # test_files=val_roots,
+                        batch_size=4,
+                        n_epochs=epoch_interval,
+                        learning_rate=learning_rate,
+                        weight_decay=weight_decay,
+                        save_path=str(model_save_path),
+                        model_name=epoc_spec_name
+                    )
+                   
+                    model = models.CellposeModel(gpu=True, pretrained_model=new_model_path)
+                                                           
+                    test_pred_masks, test_flows, test_styles = model.eval(  # Evaluate on test data
+                        test_data,
+                        min_size = 3,
+                        flow_threshold=flow_threshold,
+                        cellprob_threshold=cellprob_threshold
+                    )
+                  
+                    ## needs to be global variable for subsequent for loop
+                    thresholds = [0.25, 0.5, 0.75]
+                  
+                    ### To take out any predictions outside of CHT masks
+                    no_cht_test_masks = [
+                        pred * (mask > 0)
+                        for pred, mask in zip(test_pred_masks, test_mask_data)
+                    ]
+                  
+                    prec_results = flatten_average_precision(test_labels, no_cht_test_masks, thresholds = thresholds)
+            
+                    result_dict = {
+                        'training_directory': os.path.basename(parent_dir),
+                        'train_images': tr_roots,
+                        'test_images': test_roots,
+                        'val_images': val_roots,
+                        'starting_model': starting_model,
+                        'train_loss': train_losses[-1],
+                        'learning_rate': learning_rate,
+                        'flow_threshold': flow_threshold,
+                        'cellprob_threshold': cellprob_threshold,
+                        'epoch': epoch,
+                    }
+                  
+                    # metrics per threshold
+                    for th in thresholds:
+                        result_dict[f'ap_{th}'] = prec_results.get(f"ap_{th}", None)
+                        result_dict[f'tp_{th}'] = prec_results.get(f"tp_{th}", None)
+                        result_dict[f'fp_{th}'] = prec_results.get(f"fp_{th}", None)
+                        result_dict[f'fn_{th}'] = prec_results.get(f"fn_{th}", None)
+                        result_dict[f'recall_{th}'] = prec_results.get(f"recall_{th}", None)
+                        result_dict[f'f1_score_{th}'] = prec_results.get(f"f1_score_{th}", None)
+                  
+                    results.append(result_dict)
+                    ap_5 = float(prec_results.get("ap_0.5", 0.0))
+                    print(f"Epoch {epoch}: Test AP at IOU 0.5 = {ap_5}")
+            
+                    improved = (ap_5 - best_score) > min_delta
+                    if improved:
+                        best_score = ap_5
+                        bad = 0
+                        best_epoch = epoch
+                    else:
+                        bad += 1
+                        if bad >= patience:
+                            print(f"Early stop at epoch chunk={epoch}; best AP@0.5={best_score:.4f} at epoch={best_epoch}")
+                            break  # stop iterating epochs for this combo
+            
+    # Convert results to a DataFrame
+    results_df = pd.DataFrame(results)
+            
+    # Save results to a CSV file
+    results_df.to_csv(output_csv, index=False)
     
     return output_csv
 
@@ -238,42 +257,38 @@ def train_cellpose_SAM(
 def cli_builder() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="train_cellpose_SAM",
-        description="Train Cellpose-SAM over sweeps of epochs, thresholds, and learning rates."
-    )
-
-    p.add_argument("--parent-dir", required=True, type=Path,
+        description="Train Cellpose-SAM over sweeps of epochs, thresholds, and learning rates.")
+    p.add_argument("--parent_dir", required=True, type=Path,
                    help="Root dataset directory (or directory containing the subdir with /train,/test,/validation).")
-    p.add_argument("--model-save-path", required=True, type=Path,
+    p.add_argument("--model_save_path", required=True, type=Path,
                    help="Directory to save model checkpoints (.pth).")
-    p.add_argument("--output-path", required=True, type=Path,
+    p.add_argument("--output_path", required=True, type=Path,
                    help="Directory to write CSV results.")
-
     # optional configuration
-    p.add_argument("--parent-sub-name", type=str, default=None,
+    p.add_argument("--parent_sub_name", type=str, default=None,
                    help="Subdirectory under parent-dir that contains /train, /test, /validation.")
-
     # lists of hyperparameters
-    p.add_argument("--n-epochs", nargs="+", type=int,
-                   default=[10, 20, 50, 100, 200, 400],
-                   help="Epoch counts to sweep, e.g. 10 20 50 100 200 400")
-    p.add_argument("--flow-thresholds", nargs="+", type=float,
+    p.add_argument("--flow_thresholds", nargs="+", type=float,
                    default=[0.4, 0.7, 1.0],
                    help="Flow thresholds to try.")
-    p.add_argument("--cellprob-thresholds", nargs="+", type=float,
+    p.add_argument("--cellprob_thresholds", nargs="+", type=float,
                    default=[-1.0, -0.5, 0.0],
                    help="Cell probability thresholds to try.")
-    p.add_argument("--learning-rates", nargs="+", type=float,
+    p.add_argument("--learning_rates", nargs="+", type=float,
                    default=[5e-5],
                    help="Learning rates to try (scientific notation ok).")
-
+    p.add_argument('--max_epochs', type=int, default=500,
+                        help='max # of epochs allowed in training')
+    p.add_argument('--epoch_interval', type=int, default=10,
+                        help='# of epochs between instance segmentation metrics analysis')
     # scalers + flags for image proccessing
-    p.add_argument("--weight-decay", type=float, default=0.01,
+    p.add_argument("--weight_decay", type=float, default=0.01,
                    help="Weight decay.")
-    p.add_argument("--scale-factor", type=int, default=2,
-                   help="Image scaling factor.")
-    p.add_argument("--as-gray", action="store_true", default=False,
+    p.add_argument("--final_hw", type=int, default=256,
+                   help="Images scaled to this size for cellpose-sam")
+    p.add_argument("--as_gray", action="store_true", default=False,
                    help="Convert images to grayscale for training.")
-    p.add_argument("--starting-model", type=str, default="cpsam",
+    p.add_argument("--starting_model", type=str, default="cpsam",
                    help='Starting model alias/checkpoint name (default: "cpsam").')
 
     return p
@@ -288,12 +303,13 @@ def main(argv: List[str] | None = None) -> str:
         model_save_path=args.model_save_path,
         output_path=args.output_path,
         parent_sub_name=args.parent_sub_name,
-        n_epochs=args.n_epochs,
+        max_epochs=args.max_epochs,
+        epoch_interval=args.epoch_interval,
         flow_thresholds=args.flow_thresholds,
         cellprob_thresholds=args.cellprob_thresholds,
         learning_rates=args.learning_rates,
         weight_decay=args.weight_decay,
-        scale_factor=args.scale_factor,
+        final_hw=args.final_hw,
         as_gray=args.as_gray,
         starting_model=args.starting_model,
     )
@@ -302,6 +318,3 @@ def main(argv: List[str] | None = None) -> str:
 
 if __name__ == "__main__":
     main()
-
-
-  

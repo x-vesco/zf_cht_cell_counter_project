@@ -8,18 +8,21 @@ import matplotlib.pyplot as plt
 from glob import glob
 from tqdm import tqdm
 import pandas as pd
-from csbdeep.utils import Path, normalize
+from csbdeep.utils import normalize
 from math import ceil
 from time import gmtime, strftime
 from random import sample
 from PIL import Image
+from pathlib import Path
+import skimage.io as io
+import torch 
+import torch.nn.functional as F
 
 from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist, calculate_extents, gputools_available
 from stardist.matching import matching, matching_dataset
 from stardist.models import Config2D, StarDist2D, StarDistData2D
+
 import foundational_model_utils as found_utils ## from same directory
-import torch 
-import torch.nn.functional as F
 
 import argparse
 
@@ -32,7 +35,7 @@ from zf_cht_cell_counter import a04_utils as utils
 def run_stardist(patch_dir: str,
                  model_dir: str,
                  local_name: str = "stardist_vers_fluo_finetune",
-                 scale_factor: int = 2,
+                 final_hw: int = 256,
                  as_gray: bool = True,
                  use_gpu: bool = True):
     '''
@@ -55,37 +58,47 @@ def run_stardist(patch_dir: str,
   
     model = StarDist2D(None, name=local_name, basedir=str(model_dir)) ## reload model
 
+    stems = sorted({
+        p.stem for p in patch_dir.glob("*.png")
+        if not p.name.endswith(("_mask.png", "_cellseg.png", "_croprot.png", "_full.png"))
+    })
+
     roots, data = found_utils.label_data_extract_patch(patch_dir = patch_dir, 
-                                                       scale_factor = scale_factor, 
+                                                       final_hw = final_hw, 
                                                        as_gray = as_gray,
                                                        labelled = False)
+
+    # map root name to original image and find height width
+    orig_hw = {}
+    for stem in stems:
+        img0 = io.imread(patch_dir / f"{stem}.png")
+        orig_hw[stem] = img0.shape[:2]  # (Hinit,Winit)
+                                                       
                                                        
     axis_norm = (0,1)   ## normalize channels independently
     data = [normalize(t,1,99.8,axis=axis_norm) for t in tqdm(data)]
 
-    for path, arr in tqdm(zip(roots, data), total=len(data)):
-        inst = model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
-        Hs, Ws = inst.shape
-        print(Hs, Ws)
-        H0 = int(round(Hs / scale_factor))
-        W0 = int(round(Ws / scale_factor))
-        assert H0 == W0, f"{H0} height must equal {W0} width"
-        inst_t  = torch.from_numpy(inst)[None, None].float()  # 1,1,H',W'
-        inst_dn = F.interpolate(inst_t, size=(H0, W0), mode='nearest')
-        inst_np = inst_dn.squeeze().cpu().numpy().astype(np.int32)
+    out_paths = []
+    for root, arr in tqdm(list(zip(roots, data)), total=len(data)):
+        stem = Path(root).stem
+        H0, W0 = orig_hw[stem]
 
-        stem = Path(path).stem
+        inst = model.predict_instances(
+            arr,
+            n_tiles=model._guess_n_tiles(arr),
+            show_tile_progress=False
+        )[0]  # (final_hw, final_hw)
+
+        # Resize prediction back to original size (nearest!)
+        inst_t = torch.from_numpy(inst.astype(np.float32))[None, None]  # 1,1,H,W
+        inst_dn = F.interpolate(inst_t, size=(H0, W0), mode="nearest")
+        inst_np = inst_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32)
+
         inst_path = patch_dir / f"{stem}_inst.npy"
-        np.save(inst_path, inst_np)
-        if inst_path.exists():
-            print(f"Instance Seg saved at {inst_path.name}")
-        pths.append(str(inst_path))
-    
-    return pths    
+        np.save(str(inst_path), inst_np)
+        out_paths.append(str(inst_path))
 
-
-import argparse
-from pathlib import Path
+    return out_paths
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -110,10 +123,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Local Stardist model name (the 'name' inside model_dir/basedir)."
     )
     parser.add_argument(
-        "--scale_factor",
-        default=2,
+        "--final_hw",
+        default=256,
         type=int,
-        help="Pre-scaling factor applied to input patches during preprocessing."
+        help="Final dimensions scaled to for running Stardist (default 256)."
     )
     parser.add_argument(
             "--as_gray",
@@ -135,7 +148,7 @@ def cli(args: argparse.Namespace) -> int:
         patch_dir=str(patch_dir),
         model_dir=str(model_dir),
         local_name=args.local_name,
-        scale_factor=int(args.scale_factor),
+        final_hw=int(args.final_hw),
         as_gray=bool(args.as_gray),
         use_gpu=True,
     )
