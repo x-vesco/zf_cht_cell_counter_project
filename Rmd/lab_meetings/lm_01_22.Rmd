@@ -1,0 +1,725 @@
+---
+title: "ash_poster_25"
+output: html_document
+---
+
+## Setup
+```{r, echo = FALSE, message = FALSE}
+library(reticulate)
+library(tidyverse)
+library(knitr)
+library(ggExtra)
+library(patchwork)
+
+use_condaenv("tail_label", required = TRUE)
+
+```
+
+
+### hashes
+```{r}
+color_map <- c(
+  "stardist"    = "#4daf4a",
+  "micro_sam"   = "#ff7f00",
+  "own_method"  = "#984ea3",
+  "chem_screen" = "#377eb8",
+  "keyence"     = "#e41a1c",
+  "cellpose_sam"= "#ffff33"
+)
+
+label_map <- c(
+  "stardist"    = "StarDist",
+  "micro_sam"   = "Micro-SAM",
+  "own_method"  = "Own Method (Combined)",
+  "chem_screen" = "Own (Chem-Screen Only)",
+  "keyence"     = "Own (Keyence)",
+  "cellpose_sam"= "Cellpose SAM"
+)
+
+metric_hash <- c(
+  'ap'="Precision",
+  'tp'="True Positive",
+  'fp'="False Positive",
+  'fn'="False Negative",
+  'recall'="Recall",
+  'f1' = "F-1 Score",
+  'dc'= "DICE coefficient",
+  'loss' = "Weighted Loss"
+  )
+
+ref_df <- tibble::tribble(
+  ~method,            ~metric,  ~value,
+  "chem_screen",  "ap",     0.65,
+  "chem_screen",  "recall", 0.61,
+  "chem_screen",  "f1",     0.63,
+  "keyence",      "ap",     0.70,
+  "keyence",      "recall", 0.72,
+  "keyence",      "f1",     0.70
+) |>
+  dplyr::mutate(
+    metric = factor(metric, levels = c("ap","recall","f1"))
+  )
+
+## the keyence values
+key_ref <- ref_df %>%
+  filter(method == "keyence") %>%
+  select(metric, yref = value)
+
+chem_ref <- ref_df %>%
+  filter(method == "chem_screen") %>%
+  select(metric, yref = value)
+
+```
+
+## comparing the different methods for cpsam 
+```{r}
+cs_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam/cpsam_012126_loop_results.csv") |>
+  mutate(method = "keyence")
+keyence_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam/cpsam_012026_loop_results.csv")  |>
+  mutate(method = "chem_screen")
+
+cellpose_sam_results <- rbind(cs_results,keyence_results)
+
+key_model_int <- cellpose_sam_results |>
+  filter(method == "keyence") |>
+  slice_max(f1_score_0.5, n=1) |>
+  select(flow_threshold, cellprob_threshold, epoch)
+
+chem_model_int <- cellpose_sam_results |>
+  filter(method == "chem_screen") |>
+  slice_max(f1_score_0.5, n=1) |>
+  select(flow_threshold, cellprob_threshold, epoch)
+
+cellpose_sam_results |>
+  ggplot(aes(x = epoch, y = f1_score_0.5, color = as.factor(flow_threshold), shape = as.factor(cellprob_threshold))) +
+  facet_wrap(~ method) +
+  geom_line() +
+  geom_point(aes(size=2)) +
+  theme_minimal()
+
+```
+### creating bash commands to run these
+
+#### KEYENCE
+```{bash}
+python run_SAM.py --test_dir  $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches/validation \
+--pred_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/keyence_cpsam_validation \
+--pretrained_model $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches_cpsam_012026_lr5e-05_ft0.4_ct-0.5_ep40 \
+--final_hw 256
+```
+
+second command to put together instance segmentation
+```{bash}
+python combine_instance_segs.py \
+--image_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/crop_and_rotated/validation \
+--patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/keyence_cpsam_validation --save_name keyence_cpsam
+```
+
+#### CHEMSCREEN
+```{bash}
+python run_SAM.py --test_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches/validation \
+--pred_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/chem_screen_cpsam_validation \
+--pretrained_model $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches_cpsam_012126_lr5e-05_ft0.7_ct-0.5_ep40 \
+--final_hw 256
+```
+
+second command to put together instance segmentation
+```{bash}
+python combine_instance_segs.py \
+--image_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/crop_and_rotated/validation \
+--patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/chem_screen_cpsam_validation --save_name chem_screen_cpsam
+```
+
+### 3c ap, recall, f1 full rot foundational
+
+```{r}
+clean_3c <- function(path, method, filter_FPS = FALSE) {
+  df <- read_csv(path, show_col_types = FALSE)
+
+  if (filter_FPS) df <- df |> filter(inst_seg_type == "fps")
+
+  needed <- c("file","threshold","ap","tp","fp","fn")
+  df |>
+    select(all_of(needed)) |>
+    mutate(method = method)
+}
+```
+
+
+```{r}
+### 4a ap, f1, recall over validation images
+library(dplyr)
+library(readr)
+library(tidyr)
+library(ggplot2)
+library(cowplot)
+
+plot_metrics_from_specs <- function(
+  specs,                  # data.frame/tibble: method, path, filter_fps (optional)
+  color_map,
+  label_map,
+  metric_hash,
+  ref_df,                 # tibble with columns: method, threshold, value (and/or metric if needed)
+  key_ref = NULL          # optional extra reference lines (your earlier key_ref layer)
+) {
+  specs <- as_tibble(specs)
+
+  # default filter flag
+  if (!"filter_fps" %in% names(specs)) specs$filter_fps <- TRUE
+
+  # load + standardize
+  dfs <- lapply(seq_len(nrow(specs)), function(i) {
+    clean_3c(
+      path       = specs$path[i],
+      method     = specs$method[i],
+      filter_FPS = specs$filter_fps[i]
+    )
+  })
+
+  dat <- bind_rows(dfs)
+
+  pch_gen <- dat |>
+    group_by(threshold, method) |>
+    summarise(
+      ap     = sum(tp) / (sum(tp) + sum(fp)),
+      recall = sum(tp) / (sum(tp) + sum(fn)),
+      f1     = (2 * (ap * recall) / (ap + recall)),
+      .groups = "drop"
+    ) |>
+    pivot_longer(
+      cols = c(ap, recall, f1),
+      names_to = "metric",
+      values_to = "value"
+    ) |>
+    mutate(metric = factor(metric, levels = c("ap", "recall", "f1"))) |>
+    ggplot(aes(x = threshold, y = value, colour = method)) +
+    facet_wrap(~ metric, labeller = as_labeller(metric_hash)) +
+    geom_line() +
+    theme_minimal_grid() +
+    scale_color_manual(
+      values = color_map,
+      breaks = names(color_map),
+      labels = label_map,
+      name   = "Method"
+    ) +
+    xlab("I.O.U Threshold") + ylab("Value") +
+    guides(colour = guide_legend(override.aes = list(linewidth = 2.5))) +
+    theme(
+      legend.position   = "bottom",
+      legend.key.width  = grid::unit(1.2, "lines"),
+      legend.key.height = grid::unit(1.0, "lines"),
+      legend.text       = element_text(size = 10),
+      legend.title      = element_text(size = 10, face = "bold")
+    )
+
+  # Optional extra line layer you had
+  if (!is.null(key_ref)) {
+    pch_gen <- pch_gen +
+      geom_hline(
+        data = key_ref,
+        aes(yintercept = yref, linetype = "K"),
+        colour = unname(color_map["keyence"]),
+        linewidth = 0.6,
+        inherit.aes = FALSE
+      )
+  }
+
+  # Add interhuman agreement lines ONLY if those methods are present
+  present_methods <- unique(dat$method)
+
+  if ("keyence" %in% present_methods) {
+    pch_gen <- pch_gen +
+      geom_hline(
+        data = dplyr::filter(ref_df, method == "keyence"),
+        aes(yintercept = value, linetype = "Keyence"),
+        colour = unname(color_map["keyence"]),
+        linewidth = 0.6,
+        inherit.aes = FALSE
+      )
+  }
+
+  if ("chem_screen" %in% present_methods) {
+    pch_gen <- pch_gen +
+      geom_hline(
+        data = dplyr::filter(ref_df, method == "chem_screen"),
+        aes(yintercept = value, linetype = "Chem-Screen"),
+        colour = unname(color_map["chem_screen"]),
+        linewidth = 0.6,
+        inherit.aes = FALSE
+      )
+  }
+
+  # Only show linetype legend if we actually added any ref lines
+  if (any(c("keyence", "chem_screen") %in% present_methods)) {
+    pch_gen <- pch_gen +
+      scale_linetype_manual(
+        values = c("Keyence" = "dashed", "Chem-Screen" = "dotted"),
+        breaks = intersect(c("Keyence", "Chem-Screen"),
+                           c(if ("keyence" %in% present_methods) "Keyence",
+                             if ("chem_screen" %in% present_methods) "Chem-Screen")),
+        name = "Interhuman\nAgreement"
+      ) +
+      guides(
+        colour   = guide_legend(override.aes = list(linewidth = 2.5)),
+        linetype = guide_legend(override.aes = list(linewidth = 2.5))
+      )
+  }
+
+  pch_gen
+}
+
+chem_specs <- tibble::tribble(
+  ~method,        ~path,                                                                                                                         ~filter_fps,
+  "chem_screen",  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/pick_redXnormalize_originalX0.0001/crop_and_rotated/crop_and_rotated_cellcounts_01_20_2026.csv",    TRUE,
+  "cellpose_sam", "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/crop_and_rotated/chem_screen_cpsam_cellcounts_01_23_2026.csv", FALSE,
+  "stardist",     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/crop_and_rotated/stardist_cellcounts_01_22_2026.csv", FALSE,
+)
+
+p_chem_comp <- plot_metrics_from_specs(
+  specs      = chem_specs,
+  color_map  = color_map,
+  label_map  = label_map,
+  metric_hash= metric_hash,
+  ref_df     = ref_df,
+)
+p_chem_comp
+```
+
+plotting for keyence
+```{r}
+keyence_specs <- tibble::tribble(
+  ~method,        ~path,                                                                                                                         ~filter_fps,
+  "keyence",  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/crop_and_rotated/crop_and_rotated_cellcounts_01_18_2026.csv",    TRUE,
+  "cellpose_sam", "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/crop_and_rotated/keyence_cpsam_cellcounts_01_23_2026.csv", FALSE,
+  "stardist",     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/crop_and_rotated/stardist_cellcounts_01_21_2026.csv", FALSE,
+  "micro_sam",     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/crop_and_rotated/microsam_cellcounts_01_21_2026.csv", FALSE,
+)
+
+p_key_comp <- plot_metrics_from_specs(
+  specs      = keyence_specs,
+  color_map  = color_map,
+  label_map  = label_map,
+  metric_hash= metric_hash,
+  ref_df     = ref_df,
+)
+p_key_comp
+
+```
+
+
+### 4b violin oob sander pics
+```{r}
+library(ggpubr)
+
+oob_ownn <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/sander_images_roi_unedit/stitched/inter_human_agreement_results/interagreement_Unknown_01232026_stitched.csv") |>
+  filter(root_name != "summary") |>
+  mutate(konur_count = tp+fp, 
+         machine_count=tp+fn) |>
+  ggplot(aes(x = konur_count, y = machine_count)) +
+  geom_point() +
+  geom_smooth(method=lm) +
+  stat_cor(method = "pearson")
+
+konur_tf <- read_csv("~/network/X/Labs/Blaser/staff/keyence imaging data/Baker Lab/4.17.25 72hr decit treatment runxmchrry red/Konur/4_17_2025.csv") |>
+  mutate(root_name = sub(".*\\\\", "", edited_image_red)) |>
+  select(root_name, useable) |>
+  mutate(root_name = sub(".tif", ".png", root_name))
+
+oob_dir <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/konur_count_comp"
+
+oob_stardist <- read_csv(file.path(oob_dir, "stardist/stitched/inter_human_agreement_results/interagreement_joandoe_11032025_stitched.csv" )) |>
+  mutate(method = "stardist",
+         error_rate = (fn + fp) / (tp + fn))
+  
+oob_own <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/sander_images_roi_unedit/stitched/inter_human_agreement_results/interagreement_Unknown_01232026_stitched.csv") |>
+  mutate(method = "keyence",
+         error_rate = (fn + fp) / (tp + fn))
+
+oob_micro_sam <- read_csv(file.path(oob_dir, "micro_sam/stitched/inter_human_agreement_results/interagreement_joandoe_11032025_stitched.csv")) |>
+  mutate(method = "micro_sam",
+         error_rate = (fn + fp) / (tp + fn))
+
+oob_cellpose_sam <- read_csv(file.path(oob_dir, "cellpose_sam/stitched/inter_human_agreement_results/interagreement_joandoe_11032025_stitched.csv")) |>
+  mutate(method = "cellpose_sam",
+         error_rate = (fn + fp) / (tp + fn))
+
+oob_all <- rbind(oob_stardist, oob_own, oob_micro_sam, oob_cellpose_sam) |>
+  left_join(konur_tf, by = "root_name") |>
+  filter(useable = TRUE)
+
+## for the geom plot
+key_f1 <- key_ref |>
+  filter(metric == "f1")
+
+oob_plot <- ggplot(oob_all, aes(x = method, y = f1)) +
+  geom_violin(aes(fill = method), alpha = 0.2, color = NA) +
+  geom_jitter(aes(color = method), width = 0.2, size = 1.4, alpha = 0.8) +
+  geom_hline(
+    data = distinct(key_f1),
+    aes(yintercept = yref, linetype = "Keyence"),
+    colour = color_map["keyence"],
+    linewidth = 0.6,
+    inherit.aes = FALSE
+  ) +
+  theme_cowplot() +
+  scale_fill_manual(
+    values = color_map,
+    breaks = names(color_map),
+    labels = label_map,
+    name   = "Method"
+  ) +
+  scale_color_manual(
+    values = color_map,
+    breaks = names(color_map),
+    labels = label_map,
+    name   = "Method"
+  ) +
+  scale_linetype_manual(
+    values = c("Keyence" = "dashed"),
+    breaks = "Keyence",
+    name = "Inhuman\nAgreement"
+  ) +
+  xlab("Method") + ylab("F1") +
+  scale_x_discrete(breaks = names(label_map),
+                   labels = label_map,
+                    guide = guide_axis(angle = 45) 
+                  ) +  
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 8))
+
+plt_4 <- (oob_plot) + 
+  plot_layout(widths = c(3, 1))
+
+```
+
+## Plot 5
+### 5b- comparision of training w/ or w/o weight maps
+
+```{r}
+output_dir <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output"
+
+just_pos_weight <- read_csv(file.path(output_dir, "stdgreyconv_original_07_10_2025_chem_stitched_10x_comb_weight_met.csv")) |>
+  mutate(weight_map = "-")
+
+weight_map_comp <- read_csv(file.path(output_dir, "_original_10_14_2025_comb_cs_stch_weight_hspc_met.csv")) |>
+    mutate(weight_map = "+")
+
+both_weight_map <- rbind(just_pos_weight, weight_map_comp)
+
+weight_map_plot <- ggplot(both_weight_map, aes(x = epochs_list, y = test_dc, linetype = weight_map)) +
+  geom_line(linewidth = 1) +
+  theme_cowplot() +
+  xlab("Epoch") + ylab("Test DICE Score") +
+  theme(
+    legend.position = c(0.98, 0.1), 
+    legend.justification = c("right", "bottom"),  
+    legend.background = element_rect(fill = alpha("white", 0.7), color = NA),
+    legend.box.margin = margin(4, 6, 4, 6)
+  ) +
+  guides(linetype = guide_legend(override.aes = list(linewidth = 0.5))) +
+  scale_linetype_discrete(name = "Weight Map") +
+
+
+```
+
+
+
+
+### 5c - instance seg type comparision
+```{r}
+## first on ground truth data
+gtruth_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_tail_image_annotations_110725.csv") |>
+  mutate(method = "keyence")
+gtruth_chemscreen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_all_chemscreen_imgs_110725.csv") |>
+  mutate(method = "chem_screen")
+gtruth_inst <- rbind(gtruth_keyence, gtruth_chemscreen)
+
+## splitting up into sep for each condition
+## cc - connected components, recop - cellpose compute masks, wshd - connected components + watershed based on image intensities
+instance_types <- c("cc", "recop", "fps")
+
+three_dfs <- map(instance_types, function(x) {
+  temp_df <- gtruth_inst |>
+    select(file, threshold, ends_with(x), method)
+
+  colnames(temp_df) <- sub("_.*", "", colnames(temp_df))
+
+  final_df <- temp_df |>
+    mutate(inst_type = x,
+           recall = tp/(tp+fn)) |>
+    mutate(f1 = (2*ap*recall)/(ap+recall))
+  return(final_df)
+})
+inst_met <- do.call(rbind, three_dfs)
+
+
+## just doing at I.O.U >= 0.5 as common cutoff
+inst_stats <- inst_met |>
+  filter(threshold == 0.5) |>
+  select(file, threshold, ap, recall, f1, inst_type, method) |>
+  pivot_longer(cols = c(ap, recall, f1),
+               names_to = "metric", values_to = "value") |>
+  group_by(method, inst_type, metric) |>
+  summarise(
+    n   = sum(!is.na(value)),
+    mean = mean(value, na.rm = TRUE),
+    sd   = sd(value, na.rm = TRUE),
+    se   = sd / sqrt(n),
+    t_crit = qt(0.975, pmax(n - 1, 1)),
+    ci  = t_crit * se,
+    ymin = mean - ci,
+    ymax = mean + ci,
+    .groups = "drop"
+  )
+
+method_labs <- c(keyence = "Keyence", chem_screen = "Chem Screen")
+
+inst_plot <- inst_stats %>%
+  mutate(
+    method = factor(method, levels = c("keyence", "chem_screen")),
+    metric_lab = dplyr::recode(metric, !!!metric_hash),
+    # mirror: chem_screen goes negative
+    mean_plot = if_else(method == "chem_screen", -mean, mean),
+    ymin_plot = if_else(method == "chem_screen", -ymin, ymin),
+    ymax_plot = if_else(method == "chem_screen", -ymax, ymax)
+  )
+
+pd <- position_dodge(width = 0.75)
+
+inst_plot <- ggplot(inst_plot, aes(x = metric_lab, y = mean_plot, fill = inst_type)) +
+  geom_hline(yintercept = 0, linewidth = 0.4, color = "black") +
+  geom_col(position = pd, width = 0.65, color = "black", size = 0.2) +
+  geom_errorbar(aes(ymin = ymin_plot, ymax = ymax_plot),
+                position = pd, width = 0.2, linewidth = 0.4) +
+  facet_grid(
+    rows = vars(method),
+    switch = "y",
+    scales = "free_y",
+    labeller = labeller(method = as_labeller(method_labs))
+  ) +
+  # show positive tick labels on both rows
+  scale_y_continuous(
+    labels = function(x) abs(x),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  expand_limits(y = 0) +     # ensure each panel includes y = 0, but not the other side
+  scale_fill_manual(
+    values = c(cc = "#1b9e77", recop = "#d95f02", fps = "#7570b3"),
+    labels = c(cc = "Connected\nComponents",
+               recop = "Cellpose\nCompute Masks",
+               fps = "CC + Watershed\n+ FPS"),
+    name = "Instance Method"
+  ) +
+  labs(x = "Metric @ IOU > 0.5", y = "Mean (±95% CI)") +
+  theme_classic(base_size = 12) +
+  theme(
+    panel.grid = element_blank(),
+    strip.placement = "outside",
+    strip.background = element_blank(),
+    strip.text.y.left = element_text(angle = 0, face = "bold"),
+    panel.spacing.y = unit(0.8, "lines")
+  ) +
+  theme(
+    legend.position = "bottom"
+  )
+```
+
+
+## Plot 6 - Different Ways of Training All Images
+```{r}
+DIRR <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/output"
+dirrs <- list.dirs(DIRR, recursive = FALSE)
+
+parse_folder_vars <- function(base_dir) {
+  folder <- basename(base_dir)
+  parts  <- strsplit(folder, "__", fixed = TRUE)[[1]]
+  list(
+    aug_type = parts[1], 
+     rgb_to_grey  = parts[2]
+  )
+}
+read_first_csv <- function(path, pattern) {
+  files <- list.files(path = path, pattern = pattern, full.names = TRUE, recursive = FALSE)
+  if (length(files) == 0) return(NULL)
+  files[1]
+}
+
+# 1) crop_and_rotated: ap_metrics csv
+crop_list <- lapply(dirrs, function(base_dir) {
+  fp <- read_first_csv(base_dir, "*\\patches_comb_all_stch_weight_hspc_ap_metrics.csv$")
+  if (is.null(fp)) return(NULL)
+
+  v <- parse_folder_vars(base_dir)
+
+  read_csv(fp, show_col_types = FALSE) |>
+    mutate(
+      aug_type    = v$aug_type,
+      rgb_to_grey = v$rgb_to_grey,
+      base_dir    = base_dir,
+      file_path   = fp
+    )
+})
+
+crop_df <- bind_rows(crop_list)
+
+# 2) base dir (no subdir): *tail_met.csv
+tail_list <- lapply(dirrs, function(base_dir) {
+  fp <- read_first_csv(base_dir, "hspc_met\\.csv$")
+  if (is.null(fp)) return(NULL)
+
+  v <- parse_folder_vars(base_dir)
+
+  read_csv(fp, show_col_types = FALSE) |>
+    mutate(
+      aug_type    = v$aug_type,
+      lr          = v$lr,
+      rgb_to_grey = v$rgb_to_grey,
+      base_dir    = base_dir,
+      file_path   = fp
+    )
+})
+
+tail_df <- bind_rows(tail_list)
+
+tail_long <- tail_df |>
+  pivot_longer(cols = ends_with("dc"),
+                      names_to = "split",
+                      values_to = "dice")
+metrics <- crop_df |>
+  group_by(aug_type, train_test, threshold, rgb_to_grey, epoch) |>
+  summarise(
+    tp = sum(tp, na.rm = TRUE),
+    fp = sum(fp, na.rm = TRUE),
+    fn = sum(fn, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    prec   = if_else(tp + fp > 0, tp / (tp + fp), NA_real_),
+    recall = if_else(tp + fn > 0, tp / (tp + fn), NA_real_),
+    f1     = if_else(!is.na(prec + recall) & (prec + recall) > 0,
+                     2 * prec * recall / (prec + recall),
+                     NA_real_)
+  )
+
+thresh05_hspc <- metrics |>
+  dplyr::filter(threshold > 0.47 & threshold < 0.53)
+
+ggplot(thresh05_hspc, aes(x = epoch, y = f1, color = interaction(aug_type, rgb_to_grey))) +
+  facet_wrap(~train_test) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 1) +
+  labs(x = "Threshold", y = "F1 score at IOU 0.5",
+       color = "HSPC aug", linetype = "Train / Test")
+
+tail_long |>
+  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = interaction(aug_type, rgb_to_grey)))+
+  facet_wrap(~ lr) +
+  geom_line(linewidth = 1) +
+  labs(x = "Epoch", y = "F1 score",
+       color = "HSPC aug", linetype = "CHT aug") +
+  theme_bw()
+
+best_epoch <- slice_max(tail_df, order_by = test_dc, n=1)
+
+tail_long |>
+  filter(aug_type == best_epoch$aug_type, rgb_to_grey == best_epoch$rgb_to_grey) |>
+  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = interaction(aug_type, rgb_to_grey)))+
+  facet_wrap(~ lr) +
+  geom_line(linewidth = 1) +
+  labs(x = "Epoch", y = "F1 score",
+       color = "HSPC aug", linetype = "CHT aug") +
+  theme_bw()
+```
+
+
+```{r}
+library(tidyverse)
+
+DIRR  <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_combs"
+dirrs <- list.dirs(DIRR, recursive = FALSE)
+
+parse_folder_vars <- function(base_dir) {
+  folder <- basename(base_dir)
+  tibble(
+    folder   = folder
+    )
+}
+
+read_all_csvs <- function(path, pattern) {
+  files <- list.files(path = path, pattern = pattern, full.names = TRUE, recursive = FALSE)
+  if (length(files) == 0) return(tibble())
+  tibble(file_path = files)
+}
+
+crop_list <- lapply(dirrs, function(base_dir) {
+  crop_dir <- file.path(base_dir, "crop_and_rotated")
+
+  if (!dir.exists(crop_dir)) return(tibble())
+
+  file_tbl <- read_all_csvs(crop_dir, "cellcounts.*\\.csv$")
+  if (nrow(file_tbl) == 0) return(tibble())
+
+  v <- parse_folder_vars(base_dir)
+
+  # read *each* csv and bind
+  purrr::map_dfr(file_tbl$file_path, ~{
+    readr::read_csv(.x, show_col_types = FALSE) %>%
+      mutate(
+        base_dir  = base_dir,
+        folder    = v$folder,
+        date_str = str_extract(basename(.x), "\\d{2}_\\d{2}_\\d{4}"),
+        run_date = mdy(str_replace_all(date_str, "_", "/")),
+        file_path = .x
+      )
+  })
+})
+
+crop_df <- bind_rows(crop_list)
+
+metrics <- crop_df |>
+  group_by(threshold, folder, run_date) |>
+  summarise(
+    tp = sum(tp, na.rm = TRUE),
+    fp = sum(fp, na.rm = TRUE),
+    fn = sum(fn, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    prec   = if_else(tp + fp > 0, tp / (tp + fp), NA_real_),
+    recall = if_else(tp + fn > 0, tp / (tp + fn), NA_real_),
+    f1     = if_else(!is.na(prec + recall) & (prec + recall) > 0,
+                     2 * prec * recall / (prec + recall),
+                     NA_real_)
+  )
+
+thresh05_hspc <- metrics |>
+  dplyr::filter(threshold > 0.47 & threshold < 0.53)
+
+ggplot(metrics, aes(x = threshold, y = f1, linetype = factor(run_date), color = folder)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  labs(x = "Threshold", y = "F1 score",
+       color = "Image Source", linetype = "Date", 
+       title="Full Size Validation Images using Combined Patches Training") +
+  theme_bw()
+
+tail_long |>
+  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = interaction(aug_type, rgb_to_grey)))+
+  facet_wrap(~ lr) +
+  geom_line(linewidth = 1) +
+  labs(x = "Epoch", y = "F1 score",
+       color = "HSPC aug", linetype = "CHT aug") +
+  theme_bw()
+
+best_epoch <- slice_max(tail_df, order_by = test_dc, n=1)
+
+tail_long |>
+  filter(aug_type == best_epoch$aug_type, rgb_to_grey == best_epoch$rgb_to_grey, lr == best_epoch$lr) |>
+  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = interaction(aug_type, rgb_to_grey)))+
+  facet_wrap(~ lr) +
+  geom_line(linewidth = 1) +
+  labs(x = "Epoch", y = "F1 score",
+       color = "HSPC aug", linetype = "CHT aug") +
+  theme_bw()
+```
+

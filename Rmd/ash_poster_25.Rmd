@@ -624,7 +624,7 @@ rot_gen <- rbind(rot_sd, rot_ms, rot_cp) |>
   scale_color_manual(
     values = color_map,
     breaks = names(color_map),
-    labels = label_map,          # ← your pretty names for methods
+    labels = label_map,
     name   = "Method"
   ) +
 geom_hline(

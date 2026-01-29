@@ -1,19 +1,18 @@
 ## script to compare all of the different variables in the loop
 library(tidyverse)
 
-DIRR <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete"
+DIRR <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chem_screen_loop_complete"
 dirrs <- list.dirs(DIRR, recursive = FALSE)
 
 parse_folder_vars <- function(base_dir) {
   folder <- basename(base_dir)
   parts  <- strsplit(folder, "X", fixed = TRUE)[[1]]
   list(
-    aug_type    = parts[1],
-    lr          = parts[2],
-    rgb_to_grey = parts[3]
+    rgb_to_grey = parts[1], # stdgreyconv
+    aug_type    = parts[2], # normalize_original
+    lr          = parts[3]  # 0.0001
   )
 }
-
 read_first_csv <- function(path, pattern) {
   files <- list.files(path = path, pattern = pattern, full.names = TRUE, recursive = FALSE)
   if (length(files) == 0) return(NULL)
@@ -58,6 +57,10 @@ tail_list <- lapply(dirrs, function(base_dir) {
 
 tail_df <- bind_rows(tail_list)
 
+tail_long <- tail_df |>
+  pivot_longer(cols = ends_with("dc"),
+                      names_to = "split",
+                      values_to = "dice")
 metrics <- crop_df |>
   group_by(aug_type, lr, threshold, rgb_to_grey) |>
   summarise(
@@ -84,35 +87,22 @@ ggplot(metrics, aes(x = threshold, y = f1, linetype = lr, color = rgb_to_grey)) 
   labs(x = "Threshold", y = "F1 score",
        color = "HSPC aug", linetype = "CHT aug")
 
-tail_df |>
-  pivot_longer(cols = ends_with("dc"),
-               names_to = "split",
-               values_to = "dice") |>
-  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = rgb_to_grey))+
-  facet_wrap(~aug_type + lr) +
+tail_long |>
+  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = interaction(aug_type, rgb_to_grey)))+
+  facet_wrap(~ lr) +
   geom_line(linewidth = 1) +
-  labs(x = "Threshold", y = "F1 score",
+  labs(x = "Epoch", y = "F1 score",
        color = "HSPC aug", linetype = "CHT aug") +
   theme_bw()
 
-# path <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_lr/_lr_5e-5_hspc_stdgreyconv/crop_and_rotated/crop_and_rotated_cellcounts_01_04_2026.csv"
-# int_df <- read_csv(path) |>
-#   group_by(threshold) |>
-#   summarise(
-#     tp = sum(tp, na.rm = TRUE),
-#     fp = sum(fp, na.rm = TRUE),
-#     fn = sum(fn, na.rm = TRUE),
-#     .groups = "drop"
-#   ) |>
-#   mutate(
-#     prec   = if_else(tp + fp > 0, tp / (tp + fp), NA_real_),
-#     recall = if_else(tp + fn > 0, tp / (tp + fn), NA_real_),
-#     f1     = if_else(!is.na(prec + recall) & (prec + recall) > 0,
-#                      2 * prec * recall / (prec + recall),
-#                      NA_real_)
-#   ) |> ggplot(aes(x = threshold, y = f1)) +
-#   geom_line(linewidth = 1) +
-#   geom_point(size = 2) +
-#   labs(x = "Threshold", y = "F1 score") +
-#   theme_bw()
+best_epoch <- slice_max(tail_df, order_by = test_dc, n=1)
+
+tail_long |>
+  filter(aug_type == best_epoch$aug_type, rgb_to_grey == best_epoch$rgb_to_grey, lr == best_epoch$lr) |>
+  ggplot(aes(x = epochs_list, y = dice, linetype = split, color = interaction(aug_type, rgb_to_grey)))+
+  facet_wrap(~ lr) +
+  geom_line(linewidth = 1) +
+  labs(x = "Epoch", y = "F1 score",
+       color = "HSPC aug", linetype = "CHT aug") +
+  theme_bw()
 

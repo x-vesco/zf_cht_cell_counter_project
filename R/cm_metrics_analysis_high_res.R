@@ -60,7 +60,6 @@ add_train_test_label <- function(df, type) {
 hr_cm_train <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_confusion_metrics_train.csv")
 hr_cm_test <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/high_res_confusion_metrics_test.csv")
 
-
 list_curves <- create_curves_cm(hr_cm_train)
 
 ap <- as_tibble(list_curves[[1]]) |>

@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import os
 import json
-from typing import Any, Optional, Tuple
+from typing import Any, Optional, Tuple, Dict
 import numpy as np
 from PIL import Image
 import pandas as pd 
@@ -224,7 +224,7 @@ def load_cfg_from_img_type(
         ## load in the dictionary !!
         if args.img_type in ["keyence", "chem_screen"]:
             json_path = utils.get_model_path(json_name, model_root, hf_id, hf_repo)
-        meta_dict = load_json_verbose(json_path)
+        meta_dict = load_json_verbose(args)
         
         # primary models
         cfg["cht_model_path"] = Path(meta_dict["cht_model"]["checkpoint_path"]).expanduser().resolve()
@@ -593,9 +593,10 @@ def run_hspc_splits(
             cht_proc=cht_proc
         )
 
-        stitched_src = split_root / "stitched"
-        if stitched_src.is_dir():
-            shutil.copytree(stitched_src, inf_dir / "stitched", dirs_exist_ok=True)
+        stitched_src = Path(split_root / "stitched")
+        stitched_dst = Path(inf_dir) / "stitched"
+        if stitched_src.is_dir() and stitched_src.resolve() != stitched_dst.resolve():
+            shutil.copytree(stitched_src, stitched_dst, dirs_exist_ok=True)
 
         dfs.append(pd.read_csv(cellcounts_csv))
 

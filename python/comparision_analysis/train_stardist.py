@@ -247,8 +247,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)")
     parser.add_argument('--batch_size', type=int, default=3,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
-    parser.add_argument('--scale_factor', metavar='scale', type=int, default=4,
-                        help='Scale factor: Size of image increase i.e. (64,64) x scale_factor(4) = (256,256)')
+    parser.add_argument('--final_hw', metavar='ph', type=int, default=256,
+                        help='Patch size provided to stardist (resized to these dims) Default = 256 HW:(256,256)')
     parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
                         help='Number of epochs that training loop will run with no improvement in test image loss value')
     parser.add_argument('--max_epochs', type=int, default=500,
@@ -283,9 +283,9 @@ def cli(args: argparse.Namespace):
     train_dir = os.path.join(original_dir, "train")
     test_dir = os.path.join(original_dir, "test")
     val_dir = os.path.join(original_dir, "validation")
-    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = args.scale_factor, as_gray = True, final_hw = 256)
-    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = args.scale_factor, as_gray = True, final_hw = 256)
-    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = args.scale_factor, as_gray = True, final_hw = 256)
+    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, as_gray = True, final_hw = args.final_hw)
+    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, as_gray = True, final_hw = args.final_hw)
+    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, as_gray = True, final_hw = args.final_hw)
     print(f"Training Data Imgs:{len(tr_data)}, Labels:{len(tr_labels)}, Paths:{len(tr_roots)}")
     print(f"Testing Data Imgs:{len(test_mask_data)}, Labels:{len(test_labels)}, Paths:{len(test_roots)}")
 

@@ -17,6 +17,7 @@ from torchvision.transforms import Resize, InterpolationMode, Grayscale
 from typing import Optional, Union, Any, Dict, Literal, Sequence
 import shutil
 from pathlib import Path
+from torchvision.io import decode_image, ImageReadMode
 
 # scipy/skimage
 from scipy.spatial.distance import cdist
@@ -33,7 +34,7 @@ from scipy.ndimage import convolve
 from scipy.sparse import csr_matrix 
 
 from . import a01_img_mask_preproc as prp
-from .a02_dataset_transformations import path_to_np_rgbconv
+from .a08_io_utils import path_to_np_rgbconv, _require_nd2
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -727,6 +728,7 @@ def segment_cells_watershed_from_probs_rel(
             raise ValueError("cht_binary_np must match probabilty shape")
         yb &= (cht_binary_np > 0)
         
+        
     if med_cell_area is not None and math.isfinite(float(med_cell_area)):
         # remove small objects
         min_size_px = max(4, int(round(minsize_frac_area * float(med_cell_area))))
@@ -780,6 +782,11 @@ def segment_cells_watershed_from_probs_rel(
         ninety_five_perc_area=ninety_five_perc_area,
         niter=niter,
     )
+    
+    if cht_binary_np is not None:
+        if cht_binary_np.shape != fps_mask.shape:
+            raise ValueError("cht_binary_np must match fps_mask shape")
+        fps_mask[cht_binary_np == 0] = 0
 
     return cc_label_mask, watershed_mask.astype(np.int32), fps_mask
 
@@ -1245,6 +1252,8 @@ def fps_whole_one_img(wshd_mask,
             for pt in p.coords: ## just relabelling to create unique labels
                 after_fps_mask[pt[0], pt[1]] = start_index
             start_index += 1
+    
+    after_fps_mask, fw, inv = relabel_sequential(after_fps_mask)
     return after_fps_mask        
 
 def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
@@ -1461,6 +1470,9 @@ def compare_instance_seg(y_pred,
                     raise ValueError(f"Expected single-channel mask, got shape {cht_binary_np.shape}")
             if cht_binary_np.ndim != 2:
                 raise ValueError(f"Expected 2D mask after squeezing, got shape {cht_binary_np.shape}")
+            if np.issubdtype(cht_binary_np.dtype, np.floating):
+                cht_binary_np = np.rint(cht_binary_np).astype(np.int32, copy=False)
+            
             cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
         else:
             cht_binary_np = None
@@ -1484,9 +1496,12 @@ def compare_instance_seg(y_pred,
         
         if is_instance_labeled(y_probs):
             inst_seg = y_probs
-            
+            if cht_bin is not None:
+                if isinstance(cht_binary_np, np.ndarray):
+                  inst_seg[cht_binary_np == 0] = 0
+                  
             if mk is None:
-                print(f"min: {np.min(inst_seg)} max: {np.min(inst_seg)}")
+                print(f"min: {np.min(inst_seg)} max: {np.max(inst_seg)}")
 
                 all_max_feret_diams = []
                 all_min_ax_lens = []
@@ -1762,7 +1777,7 @@ def gen_original_dimension_mask_batchwise(
     y_pred, 
     paths, 
     padding, 
-    wh_og_dim, 
+    hw_og_dim, 
     cellprob_threshold=0.5,
     down_path=None,
 ):
@@ -1770,11 +1785,11 @@ def gen_original_dimension_mask_batchwise(
     y_pred (Tensor[B,...]): model outputs for B images
     paths (List[str] length B): original image filepaths
     padding (Tensor[B,4]): per-sample (left,top,right,bottom)
-    wh_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
+    hw_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
     down_path (str or None): optional subdirectory name under each image dir
                              where outputs (and copied originals) are written.
     """
-    for pred, pad, og, path in zip(y_pred, padding, wh_og_dim, paths):
+    for pred, pad, og, path in zip(y_pred, padding, hw_og_dim, paths):
         left, top, right, bottom = pad.tolist()
         orig_w, orig_h = og.tolist()
         # generate mask from prediction
@@ -1905,28 +1920,7 @@ def get_model_path(model_pth, model_root, hf_id, hf_repo):
         ph = hf_hub_download(repo_id = f"{hf_id}/{hf_repo}", filename = str(model_pth))
     return ph  
 
-def _require_nd2():
-    """Lazy import for nd2. Called if ND2 actually used."""
-    try:
-        import nd2
-    except ImportError as e:
-        raise ImportError(
-            "ND2 functionality requires the 'nd2' package.\n"
-            "Install it via your optional extras, e.g.:\n"
-            "    pip install zf_cht_cell_counter[nd2]\n"
-            "or\n"
-            "    pip install nd2"
-        ) from e
-    return nd2
   
-def normalize01(img: np.ndarray) -> np.ndarray:
-    img = img.astype(np.float32)
-    vmin = float(img.min())
-    vmax = float(img.max())
-    if vmax <= vmin:
-        return np.zeros_like(img, dtype=np.float32)
-    return (img - vmin) / (vmax - vmin)
-
 def one_channel_mip_nd2(
     file: str,
     nd2_rgb_index: str = "GR",

@@ -88,7 +88,7 @@ def run_SAM(
     pred_path: Optional[Union[str, Path]] = None,
     pretrained_model: str = "latest.pth",
     flow_threshold: float = 1.0,
-    scale_factor: int = 2,
+    final_hw: int = 256,
     validation: bool = True,
     cellprob_threshold: float = -0.5,
 ):
@@ -100,7 +100,7 @@ def run_SAM(
         pred_path: Optional output directory for saving predicted masks.
         pretrained_model: Name or path of the model checkpoint to load.
         flow_threshold: Controls segmentation connectivity threshold.
-        scale_factor: Image downscaling factor before inference.
+        final_hw: Patch HxW (just one int needs to be patch) sent to cellpose SAM.
         validation: If True, enables validation/evaluation mode.
         cellprob_threshold: Cell probability cutoff for including potential cells.
     """
@@ -124,14 +124,14 @@ def run_SAM(
     if validation:
         test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(
             test_dir,
-            scale_factor=scale_factor,
+            final_hw=final_hw,
             as_gray=False,
             labelled=True,
         )
     else:
         test_roots, test_data = found_utils.label_data_extract_patch(
             test_dir,
-            scale_factor=scale_factor,
+            final_hw=final_hw,
             as_gray=False,
             labelled=False,
         )
@@ -192,7 +192,7 @@ def run_SAM(
             pred = pred * mask_bin  # zero-out outside CHT
 
         # Resize predictions back to original image size (if you upscaled earlier)
-        if float(scale_factor) != 1.0:
+        if int(final_hw) != int(W) or int(final_hw) != int(W):
             pred_t = torch.from_numpy(pred)[None, None].float()
             pred_dn = F.interpolate(pred_t, size=(H, W), mode="nearest")
             pred = pred_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32, copy=False)
@@ -247,8 +247,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Are there GT labelled _seg.npy and _mask.png for comparision?")
     p.add_argument("--cellprob_threshold", default=-0.5, type=float,
                    help="Cell probability threshold (lower -> more cells). Default: -0.5")
-    p.add_argument("--scale_factor", default=2, type=int,
-                   help="Pre-scaling factor used during preprocessing. Default: 2")
+    p.add_argument("--final_hw", type=int, default=256,
+                   help="Images scaled to this size for cellpose-sam")
     return p               
 
 def cli(args: argparse.Namespace) -> int:
@@ -257,7 +257,7 @@ def cli(args: argparse.Namespace) -> int:
         pred_path=args.pred_path,
         pretrained_model=args.pretrained_model,
         flow_threshold=float(args.flow_threshold),
-        scale_factor=int(args.scale_factor),
+        final_hw=int(args.final_hw),
         cellprob_threshold=float(args.cellprob_threshold),
         validation = bool(args.validation)
     )

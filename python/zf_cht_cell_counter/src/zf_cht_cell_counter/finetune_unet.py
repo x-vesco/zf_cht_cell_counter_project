@@ -124,7 +124,7 @@ def build_parser():
             (Color, brightness, and intensity jitter always on)
         """)
     )
-    parser.add_argument('--hspc_aug_type', choices=['original','normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs', "normalize_hspcs"],
+    parser.add_argument('--hspc_aug_type', choices=['original', 'hspcs', 'normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs', "normalize_hspcs"],
         default='original',
         help=dedent("""\
             HSPC Augmentations:
@@ -143,7 +143,6 @@ def build_parser():
         default='stdgreyconv',
         help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; learn_grey=1x1 conv.'
     )
-    
     parser.add_argument('--cht_rgb_to_grey',  choices=['rgb', 'none','stdgreyconv', 'learn_grey', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
                         help='Override CHT color handling; falls back to --rgb_to_grey.')
     parser.add_argument('--hspc_rgb_to_grey', choices=['rgb', 'none','stdgreyconv', 'learn_grey', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
@@ -318,7 +317,7 @@ def cli(args):
     ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
     
     if args.cht_nd2_chan is not None:
-        needed_exts = ("_seg.npy", ".json", "_full.png")
+        needed_exts = ("_seg.npy", ".json")
     else:
         needed_exts = ("_seg.npy", ".json")
 
@@ -495,6 +494,7 @@ def cli(args):
             elif isinstance(resize_output, (tuple, list)):
                 if len(resize_output) == 3:
                     patch_height, comp_area, p95_area = resize_output
+                    print(f"New cell area values: median {comp_area}, 95th percentile {p95_area}")
             else:
                 raise ValueError(
                     f"Resizing calc must return an int, or a tuple/list of length 1 or 3; "
@@ -507,7 +507,7 @@ def cli(args):
             else: 
                 raise ValueError(f"Output from resizing calc for new patch height must be integer")
                 
-        print(f"Input patch_height={patch_height}, cht_final_dim={cht_final_dim}")
+        print(f"PH: original:{original_ph} now:{patch_height}, cht_final_dim={cht_final_dim}")
         patch_height, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
                                                                   cht_train_dir = inf_dir / "crop_and_rotated" / t,
                                                                   patch_dir =  inf_dir / "patches" / t,
@@ -544,7 +544,6 @@ def cli(args):
                                                 nd2_chan = args.hspc_nd2_chan,
                                                 nd2_rgb_index = None)
                                                 
-    
     ## finding appropiate cell areas to use in next analysis!!                                        
     if hspc_model_path is None:  # only load if we didn't already
         retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")

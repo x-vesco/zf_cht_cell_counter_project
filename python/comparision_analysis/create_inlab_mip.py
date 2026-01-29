@@ -8,7 +8,8 @@ from PIL import Image
 
 def single_image_dir_stack(path: Union[str, Path],
                           basename: str,
-                          output_dir: Union[str, Path]):
+                          output_dir: Union[str, Path],
+                          simplify: bool = False):
     ## file path cleanup                        
     ex_dir = Path(path).expanduser().resolve()
     assert ex_dir.exists(), f"Directory {path.name} must exist"
@@ -17,6 +18,9 @@ def single_image_dir_stack(path: Union[str, Path],
 
     ## finding didgets for ex -- XY01 --> 01 to create save name
     rep_number = re.findall(r"\d+", str(path.name))[0] 
+    if simplify:
+        rep_number = int(rep_number)
+        
     save_name = f"{basename}_{rep_number}.tif"
     out_path = output_dir / save_name
     img_files = sorted([f for f in ex_dir.iterdir() if f.suffix.lower() == ".tif"])
@@ -50,7 +54,8 @@ def single_image_dir_stack(path: Union[str, Path],
 def dirwise_image_stack(iter_dir: Union[str, Path],
                         basename: str,
                         output_dir: Union[str, Path],
-                        annotation_dir: Optional[Union[str, Path]] = None):
+                        annotation_dir: Optional[Union[str, Path]] = None,
+                        simplify: bool = False):
                           
      ## cleaning up paths                       
     iter_dir = Path(iter_dir).expanduser().resolve()
@@ -82,7 +87,8 @@ def dirwise_image_stack(iter_dir: Union[str, Path],
         for ind_dir in img_dirs:
             out_path = single_image_dir_stack(path = ind_dir,
                                               basename = basename,
-                                              output_dir = output_dir)
+                                              output_dir = output_dir,
+                                              simplify = simplify)
             if out_path is not None and annotation_dir:
                 base = out_path.stem
                 seg_npy_path = annotation_dir / f"{base}_seg.npy"
@@ -120,6 +126,12 @@ def main():
         help=f"Directory with _seg.npy or .json annotations (default = None)",
         default= None,
     )
+    parser.add_argument(
+        "--simplify",
+        type=bool,
+        help="Flag for converting XY01 to basename_1.tif no 01 (default = False)",
+        default= None,
+    )
 
     args = parser.parse_args()
     
@@ -128,6 +140,7 @@ def main():
         basename=args.basename,
         output_dir=args.output_dir,
         annotation_dir=args.annotation_dir,
+        simplify=args.simplify
     )
 
 

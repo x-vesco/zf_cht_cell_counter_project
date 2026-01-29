@@ -659,7 +659,7 @@ def assemble_prob_maps(large_img_filepath: str,
             img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
             cht_seg_pth = pth.replace(ext_interest, "_mask.png")
             cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)).convert("L"))
-            cht_seg_np = (cht_seg_np > 127).astype(np.uint8) * 255
+            cht_seg_np = (cht_seg_np >= 128).astype(np.uint8)
             
             ## image that is normalized according to model's augmentations
             img_norm = path_to_np_rgbconv(path=os.path.join(patch_dir, img_pth), 
@@ -785,7 +785,7 @@ def assemble_prob_maps(large_img_filepath: str,
         else:
             print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
               
-        reconfig_cht_seg_map[:, sl_x] += np.asarray(cht).squeeze().astype(np.float32, copy=False)
+        reconfig_cht_seg_map[:, sl_x] += np.asarray(cht)[:, :diff_x].astype(np.float32, copy=False)
         reconfig_count_map[:, sl_x]   += 1.0
 
     reconfig_count_map[reconfig_count_map == 0] = 1.0
@@ -793,7 +793,7 @@ def assemble_prob_maps(large_img_filepath: str,
         reconfig_probs_map /= reconfig_count_map
     
     reconfig_img_map  /= reconfig_count_map[:, :, np.newaxis]
-    reconfig_cht_seg_map = (reconfig_cht_seg_map / reconfig_count_map > 127).astype(np.uint8)
+    reconfig_cht_seg_map = (reconfig_cht_seg_map / reconfig_count_map >= 0.5).astype(np.uint8)
     if img_norm_nps[0].ndim == 3:
         reconfig_img_norm_map  /= reconfig_count_map[:, :, np.newaxis]
     if img_norm_nps[0].ndim == 2:
@@ -807,7 +807,7 @@ def assemble_prob_maps(large_img_filepath: str,
     ## saving nps
     np.save(os.path.join(target_dir, f"{large_img_rootname}{ext_interest}"), reconfig_probs_map)
     # Save mask as PNG (assumes 2D or 3-channel)
-    mask_uint8 = (np.clip(reconfig_cht_seg_map * 255, 0, 255)).astype(np.uint8)
+    mask_uint8 = (reconfig_cht_seg_map * 255).astype(np.uint8)
     Image.fromarray(mask_uint8).save(os.path.join(target_dir, f"{large_img_rootname}_mask.png"))
 
     if validation:
@@ -833,7 +833,7 @@ def assemble_probs_per_dir(image_dir: str,
                            cellprob_thresholds: list = [0.5],
                            med_cell_area: float = 10,
                            ninety_five_perc_area: float = 15,
-                           thesholds: list = np.arange(0.2, 0.95, 0.05, dtype=float).tolist(), 
+                           thresholds: list = np.arange(0.2, 0.95, 0.05, dtype=float).tolist(), 
                            metric_save_name = None,
                            target_sub_dir = None,
                            ext_interest: str = "_probs.npy",
@@ -918,7 +918,7 @@ def assemble_probs_per_dir(image_dir: str,
     
     if not validation:
         all_hspcs = None
-        thesholds = [0.25, 0.50, 0.75]
+        thresholds = [0.25, 0.50, 0.75]
     
     print(f"Cell segmentation image found at {target_dir}")
     ap_metrics_df, _,_ = utils.compare_instance_seg(y_pred=all_probs, 
@@ -926,7 +926,7 @@ def assemble_probs_per_dir(image_dir: str,
                                                     mask=all_hspcs, 
                                                     image_path=all_img_paths, 
                                                     cht_binary=all_cht_masks, 
-                                                    thresholds = thesholds, 
+                                                    thresholds = thresholds, 
                                                     epoch=0,
                                                     train_test = "train",
                                                     cellprob_thresholds = cellprob_thresholds, 

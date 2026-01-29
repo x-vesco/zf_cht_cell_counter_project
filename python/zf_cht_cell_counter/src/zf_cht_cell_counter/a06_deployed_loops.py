@@ -110,12 +110,11 @@ def train_unet(root_dir,
     df_metrics(df, polar): polar df saved as csv that has loss, dcs for train test at each epoch
     *** also outputs two plots 1. dice over epcohs, 2. loss over epochs
     """
-    
     ## loading in pandas for csv of hspcs counts
     hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
     
     # getting date to save in output names 
-    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+    date_mm_dd_yyyy = datetime.now().strftime("%m%d%Y")
     
     ## counter for no improvement
     n_stagnent = 0
@@ -138,9 +137,9 @@ def train_unet(root_dir,
     else:
       weighted_tf = "noweight"
     if implementation != "Unet":
-        save_name = (f"{implementation}_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
+        save_name = (f"{implementation}_{rgb_to_grey}_{aug_type}_{learning_rate}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
     else:
-        save_name = (f"{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
+        save_name = (f"{rgb_to_grey}_{aug_type}_{learning_rate}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
     save_pth = (f"{save_name}_ckpt.pth")
     best_save_pth = f"best_{save_name}_ckpt.pth"
     metric_csv = (f"{save_name}_met.csv")
@@ -185,8 +184,16 @@ def train_unet(root_dir,
     )
 
     # Create DataLoaders for data loading -- using 8 workers 
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=8)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=8)
+    train_loader = DataLoader(train_dataset, 
+                              batch_size=batch_size, 
+                              shuffle=True, 
+                              num_workers=8,
+                              persistent_workers=True)
+    test_loader = DataLoader(test_dataset,
+                             batch_size=batch_size, 
+                             shuffle=False, 
+                             num_workers=8,
+                             persistent_workers=True)
 
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"

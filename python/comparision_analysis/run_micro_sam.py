@@ -47,6 +47,7 @@ current_dir = os.path.dirname(__file__)
 src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter import a04_utils as utils
+from zf_cht_cell_counter.a08_io_utils import rgb_to_one_channel
 
 ## from CHATGPT --- need something to see if i can recreate how I recreated directory 
 import numpy as np
@@ -55,43 +56,46 @@ import torch.nn.functional as F
 import skimage.io as io
 from PIL import Image
 
-def preprocess_like_create_micro_sam_dir(img_path, final_ph: int, as_gray: bool = True):
+def preprocess_like_create_micro_sam_dir(img_path, final_ph: int, rgb_to_grey: str = "pick_red"):
     """
     Returns:
       img_model: image array to pass into micro-sam (match what your training loader saw)
       img_saved: uint8 image that would be written to disk in create_micro_sam_dir
     """
-    img = io.imread(img_path)  # HWC or HW
+    img = io.imread(img_path)
 
     if img.ndim == 2:
         img = img[..., None]  # H,W,1
-
-    # To NCHW
-    img_t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0).float()  # 1,C,H,W
-
-    # Resize to square
-    img_up = F.interpolate(img_t, size=(final_ph, final_ph), mode="bilinear", align_corners=False)
-
-    # Back to numpy CHW (this matches your create_micro_sam_dir)
-    img_tp = img_up.squeeze(0).cpu().numpy()  # C,H,W
-
-    # Same branch as training code
-    if as_gray:
-        img_tp_rescale = found_utils.to_grayscale(img_tp)  # whatever your function returns
+    elif img.ndim == 3:
+        pass
     else:
-        img_tp_rescale = img_tp.astype(np.float32) / 255.0
+        raise ValueError(f"{stem}: unexpected img shape {img.shape}")
+    
+    if img.dtype != np.uint8:
+        img_f = img.astype(np.float32)
+        if img_f.max() <= 1.5:
+            img_f = img_f * 255.0
+        img = np.clip(img_f, 0, 255).astype(np.uint8)
+    
+    # --- convert to torch float for interpolation (best practice) ---
+    img_t = torch.from_numpy(img).permute(2, 0, 1).contiguous().to(torch.float32) 
+    
+    if rgb_to_grey not in ("none", "rgb"):
+        img_t = rgb_to_one_channel(img_t, rgb_to_grey)  # should return (1,H,W) float32
+    
+    img_t = img_t.unsqueeze(0)  # 1,C,H,W
 
-    # IMPORTANT: make the "saved" representation deterministic (PIL friendly)
-    # If grayscale ends up as float [0,1] -> convert to uint8 [0,255]
-    img_saved = img_tp_rescale
-    if img_saved.dtype != np.uint8:
-        # handle common cases: float in [0,1] or [0,255]
-        mx = float(np.max(img_saved)) if img_saved.size else 1.0
-        if mx <= 1.0 + 1e-6:
-            img_saved = (img_saved * 255.0).round()
-        img_saved = np.clip(img_saved, 0, 255).astype(np.uint8)
-
-    return img_tp_rescale, img_saved
+    # --- resize ---
+    # Best practice:
+    # - image: bilinear (antialias not available via F.interpolate for tensors; bilinear is standard)
+    # - labels: nearest
+    img_up = F.interpolate(img_t, size=(final_ph, final_ph), mode="bilinear", align_corners=False)
+    
+    # --- back to numpy ---
+    img_np = img_up.squeeze(0).cpu().numpy()  # C,H,W float32 in ~0..255
+    img_np = np.clip(np.rint(img_np), 0, 255).astype(np.uint8)
+    
+    return img_np          
 
 
 ## -----------------------instance segmentation function------------------------
@@ -101,7 +105,7 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
                     checkpoint_name: str = "latest.pth",
                     model_type: str = "vit_b_lm",
                     final_hw: int = 512,
-                    as_gray: bool = True):
+                    rgb_to_grey: str = "stdgreyconv"):
     
     device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
   
@@ -130,6 +134,13 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
         p.stem for p in dir_path.glob("*.png")
         if not p.name.endswith(("_mask.png", "_cellseg.png"))
     })
+    
+    predictor, segmenter = get_predictor_and_segmenter(
+    model_type=model_type,
+    checkpoint=str(chpt_pth),
+    device=device,
+    is_tiled=False,
+    )
 
     for stem in stems:
         print(stem)
@@ -156,17 +167,18 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
             imageio.imwrite(str(dst_img), img)
 
         # preprocess exactly like training dir creation
-        img_model, img_saved = preprocess_like_create_micro_sam_dir(
-            img_path, final_hw, as_gray=as_gray
+        img_in = preprocess_like_create_micro_sam_dir(
+            img_path, final_hw, rgb_to_grey=rgb_to_grey
         )
 
-        img_in = img_saved
         if img_in.ndim == 3 and img_in.shape[0] in (1, 3):  # CHW -> HWC
             img_in = np.transpose(img_in, (1, 2, 0))
         if img_in.ndim == 3 and img_in.shape[2] == 1:       # HWC1 -> HW
             img_in = img_in[..., 0]
 
         pred = trmicro.run_automatic_instance_segmentation(
+            predictor=predictor,
+            segmenter=segmenter,
             image=img_in,
             checkpoint_path=str(chpt_pth),
             model_type=model_type,
@@ -184,7 +196,7 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
             seg = np.load(seg_path, allow_pickle=True)
             cht = (io.imread(cht_path) > 0).astype(np.uint8) # binary 0/1
             assert seg.shape[:2] == (H, W) and cht.shape[:2] == (H, W), \
-            f"{stem}: dims mismatch img{img.shape} seg{seg.shape} cht{cht.shape}"
+            f"{seg_path.stem}: dims mismatch img{img.shape} seg{seg.shape} cht{cht.shape}"
             preds.append(pred_np.astype(np.int32, copy=False))
             imgs.append(img) 
             seg_masks.append(seg) 
@@ -192,7 +204,7 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
             img_paths.append(str(img_path))
                 
             if (pred_path is not None) and (seg is not None) and (cht is not None):
-                imageio.imwrite(str(dst_cht), cht)
+                imageio.imwrite(str(dst_cht), cht*255)
                 np.save(str(dst_seg), seg)
 
     if preds and imgs and seg_masks and cht_masks and img_paths: 
@@ -249,9 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
                             ''')
     parser.add_argument('--final_hw', metavar='scale', type=int, default=512,
                         help='Size of image increase i.e. (final_hw = 512) therefore (512,512)')
-    parser.add_argument('--as_gray', metavar='grayscale', type=bool, default=True,
-                        help='Greyscale images for prediction -- Used in model training')
-
+    parser.add_argument(
+        '--rgb_to_grey',
+        choices=['rgb', 'none','stdgreyconv', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
+        default='pick_red',
+        help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; default = pick_red -- just run on first channel.'
+    )
     return parser
 
 ### ------------------------ command-line tool ------------------------------- 
@@ -263,7 +278,7 @@ def cli(args: argparse.Namespace):
                           checkpoint_name = args.checkpoint_name,
                           model_type = args.model_type,
                           final_hw = args.final_hw,
-                          as_gray = args.as_gray)
+                          rgb_to_grey = args.rgb_to_grey)
                           
     return 0 ## ensures ran               
 

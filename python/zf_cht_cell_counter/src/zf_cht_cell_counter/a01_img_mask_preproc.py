@@ -8,6 +8,8 @@ from PIL import Image
 import random
 from typing import Optional
 import shutil
+import nd2
+import re
 
 ###---------------------------CREATING MASK PNGS FROM .JSONS-----------------###
 # PULLED DIRECTLY FROM THIS REPO:: https://gist.github.com/frakw/bec9e3a4ce5576bdff6721bb0ea204f6
@@ -17,52 +19,119 @@ import shutil
 # Description : Convert all labelme generated json into mask image in every subdirectory
 # Usage : python labelme_gen_mask_img.py
 
+def _first_hw_from_nd2(nd2_path: str) -> tuple[int, int]:
+    """
+    Read ND2 and return (H, W) from the first plane.
+    """
+    arr = nd2.imread(nd2_path)  # shape varies: (T, Z, C, Y, X) or (Z, C, Y, X) etc.
+    if arr.ndim < 2:
+        raise ValueError(f"Unexpected ND2 array shape: {arr.shape}")
+    h, w = arr.shape[-2], arr.shape[-1]
+    return int(h), int(w)
+
+def _first_hw_from_nd2(nd2_path: str) -> tuple[int, int]:
+    """
+    Read ND2 and return (H, W) from the first plane.
+    Works with the `nd2` package: pip install nd2
+    """
+    import nd2  # <- pip install nd2
+
+    arr = nd2.imread(nd2_path)  # shape varies: (T, Z, C, Y, X) or (Z, C, Y, X) etc.
+
+    # Find the last two dims as Y, X (most common for nd2.imread)
+    if arr.ndim < 2:
+        raise ValueError(f"Unexpected ND2 array shape: {arr.shape}")
+
+    h, w = arr.shape[-2], arr.shape[-1]
+    return int(h), int(w)
+
+
+def _resolve_image_path(json_filename: str, image_path_in_json: str) -> str | None:
+    """
+    Resolve the actual image path to use for dimension benchmarking.
+    - strips directories from imagePath
+    - removes '_full' from basename
+    - tries png/tif/tiff/nd2 in the json's directory
+    """
+    target_dir = os.path.dirname(json_filename)
+
+    # LabelMe often stores just a filename, but sometimes includes a subpath
+    base_name = os.path.basename(image_path_in_json)
+
+    stem = Path(base_name).stem
+    stem = re.sub(r"_full$", "", stem)  
+    stem = stem.replace("_full", "")  
+
+    # If the JSON says an extension, try it too (but with cleaned stem)
+    # Try common raster first, then ND2.
+    candidates = [
+        os.path.join(target_dir, stem + ".png"),
+        os.path.join(target_dir, stem + ".tif"),
+        os.path.join(target_dir, stem + ".tiff"),
+        os.path.join(target_dir, stem + ".jpg"),
+        os.path.join(target_dir, stem + ".jpeg"),
+        os.path.join(target_dir, stem + ".nd2"),
+    ]
+    candidates.insert(0, os.path.join(target_dir, base_name))
+
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+
+    return None
+
+
 def gen_mask_img(root_dir, json_filename):
-    '''
-    generate a mask img for every .json in a given directory 
-    
-    args:
-      .json -- generated from labelme with points 
-    returns
-      _mask.png -- 256=CHT, 0=NOT, white/black image
-    '''
-    # read json file
+    """
+    Generate a mask image for a LabelMe .json in the same directory.
+    Output: <json_stem>_mask.png (white ROI on black background)
+    Supports benchmarking dimensions from .png/.tif/.tiff/.jpg/.jpeg/.nd2
+    and removes '_full' from imagePath when resolving.
+    """
     with open(json_filename, "r") as f:
-        data = f.read()
-  
-    # convert str to json objs
-    data = json.loads(data)
-    
-    # get the points 
-    try:
-        points = data["shapes"][0]["points"]
-        points = np.array(points, dtype=np.int32)   # tips: points location must be int32
-        
-        target_dirname = os.path.dirname(json_filename)
-        original_img_filename = target_dirname + '/' + data["imagePath"]
-        if not os.path.exists(original_img_filename):
-            og_base = os.path.splitext(data["imagePath"])[0]
-            original_img_filename = target_dirname +  '/' + f"{og_base}.png"
-        if not os.path.exists(original_img_filename):
-            print(f"No Image Found to Benchmark Dimensions {og_base}")
+        data = json.load(f)
+
+    # ---- get polygon points safely ----
+    shapes = data.get("shapes", [])
+    if not shapes or "points" not in shapes[0]:
+        print(f"No CHT processing for {json_filename} (no shapes/points)")
+        return
+
+    points = np.array(shapes[0]["points"], dtype=np.int32)
+    if points.ndim != 2 or points.shape[1] != 2:
+        print(f"No CHT processing for {json_filename} (bad point array shape {points.shape})")
+        return
+
+    # ---- resolve image path for dimensions ----
+    image_path_in_json = data.get("imagePath", "")
+    target_dirname = os.path.dirname(json_filename)
+
+    img_path = _resolve_image_path(json_filename, image_path_in_json)
+    if img_path is None:
+        og_base = Path(os.path.basename(image_path_in_json)).stem
+        print(f"No Image Found to Benchmark Dimensions for {og_base} (json={json_filename})")
+        return
+
+    ext = Path(img_path).suffix.lower()
+    if ext == ".nd2":
+        try:
+            h, w = _first_hw_from_nd2(img_path)
+            image_for_shape = np.zeros((h, w, 3), dtype=np.uint8)
+        except Exception as e:
+            print(f"Failed reading ND2 for dims: {img_path} ({e})")
             return
-          
-        # read image to get shape
-        image = cv2.imread(original_img_filename)
-        
-        # create a blank image
-        mask = np.zeros_like(image, dtype=np.uint8)
-        
-        # fill the contour with 255
-        cv2.fillPoly(mask, [points], (255, 255, 255))
-        
-        json_filename_noex = Path(json_filename).stem
-        mask_img_filename = target_dirname + '/' + json_filename_noex + "_mask.png"
-    
-        # save the mask 
-        cv2.imwrite(mask_img_filename, mask)
-    except:
-        print(f"No CHT proccessing for {json_filename}")
+    else:
+        image_for_shape = cv2.imread(img_path, cv2.IMREAD_COLOR)
+        if image_for_shape is None:
+            print(f"Failed reading image for dims: {img_path}")
+            return
+
+    mask = np.zeros_like(image_for_shape, dtype=np.uint8)
+    cv2.fillPoly(mask, [points], (255, 255, 255))
+
+    out_stem = Path(json_filename).stem
+    mask_img_filename = os.path.join(target_dirname, out_stem + "_mask.png")
+    cv2.imwrite(mask_img_filename, mask)
     
 def gen_all_labelme(root_dir):
     """
@@ -78,7 +147,7 @@ def gen_all_labelme(root_dir):
                 relative_filename = relative_filename.replace("\\","/")
                 print("generate mask img for " + relative_filename)
                 gen_mask_img(full_root_dir, relative_filename)
-            else:
+            else:xfcht.
                 pass
 
 ###---------------------------TRAIN AND TEST PARTITION-----------------------###
@@ -146,7 +215,7 @@ def png_train_test_part(root_dir,
                 checked_root_names.append(root_name)
             else:
                 large_root_names.append(root_name)
-  
+
     for checked_name in checked_root_names:
       if os.path.exists(os.path.join(root_dir,checked_name+'_seg.npy')): 
           hspc_annot_names.append(checked_name)
@@ -156,7 +225,7 @@ def png_train_test_part(root_dir,
     # getting length of each groups 
     len_hspcs_annot = len(hspc_annot_names)
     len_no_hspcs_annot = len(hspc_no_annot_names)
-    
+
     # shuttle for randomness
     random.shuffle(hspc_annot_names)
     random.shuffle(hspc_no_annot_names)
