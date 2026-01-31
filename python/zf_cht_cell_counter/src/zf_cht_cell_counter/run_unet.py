@@ -64,6 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Auto-rescale of patches and CHT region to reflect this provided median cell area')
     return parser
 
+@dataclass
+class RuntimeChanges:
+    adj_patch_height: int
+    adj_med_cell_area: float
+    adj_p95_cell_area: float
+    adj_cht_final_dim: Union[int, Dict[str, int]]  # supports split
+    
 def load_cfg_from_img_type(
     args: argparse.Namespace,
     *,
@@ -140,7 +147,7 @@ def load_cfg_from_img_type(
         keyence_json_name = "KEYENCE_CHANGE"
         chem_screen_json_name = "CHEM_SCREEN_CHANGE"
     else:
-      raise ValueError('img_type arg {args.img_type} not supported: Supports {parser._option_string_actions["--img_type"]}')
+        raise ValueError('img_type arg {args.img_type} not supported: Supports {parser._option_string_actions["--img_type"]}')
 
     # -------------------- presets --------------------
     if args.img_type == "keyence":
@@ -223,7 +230,7 @@ def load_cfg_from_img_type(
 
         ## load in the dictionary !!
         if args.img_type in ["keyence", "chem_screen"]:
-            json_path = utils.get_model_path(json_name, model_root, hf_id, hf_repo)
+            args.json_path = utils.get_model_path(json_name, model_root, hf_id, hf_repo)
         meta_dict = load_json_verbose(args)
         
         # primary models
@@ -405,10 +412,10 @@ def preproc_hspc_wrapper(args, inf_dir: Path, cfg: dict[str, Any], utils: Any) -
     # ---- compute adjusted CHT final dim ----
     if args.hspc_nd2_chan is not None:
 
-        cfg["adj_cht_final_dim"] = export_nd2_channel_mips(nd2_dir=inf_dir,
-                                                           out_dir=None,
-                                                           nd2_rgb_index=self.nd2_rgb_index
-                                                           )      
+        cfg["adj_cht_final_dim"] = utils.export_nd2_channel_mips(nd2_dir=inf_dir,
+                                                                 out_dir=None,
+                                                                 nd2_rgb_index=args.nd2_rgb_index
+                                                                 )      
         return cfg
 
     # gather image 95th percentile dimensions
