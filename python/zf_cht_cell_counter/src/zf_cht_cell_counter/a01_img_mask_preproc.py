@@ -147,7 +147,7 @@ def gen_all_labelme(root_dir):
                 relative_filename = relative_filename.replace("\\","/")
                 print("generate mask img for " + relative_filename)
                 gen_mask_img(full_root_dir, relative_filename)
-            else:xfcht.
+            else:
                 pass
 
 ###---------------------------TRAIN AND TEST PARTITION-----------------------###
@@ -156,7 +156,7 @@ def png_train_test_part(root_dir,
                         new_dir, 
                         perc_test = 0.2, 
                         perc_val = None,
-                        max_dim = 100000,
+                        max_dim: Optional[int] = None,
                         nd2_chan: Optional[int] = None,
                         ):
     """
@@ -211,10 +211,11 @@ def png_train_test_part(root_dir,
             image_dim_check = Image.open(fp_check)
             check_w, check_h = image_dim_check.size
             print(f"THE DIMENSIONS {check_w}, {check_h}")
-            if check_h <= max_dim and check_w <= max_dim:
-                checked_root_names.append(root_name)
-            else:
-                large_root_names.append(root_name)
+            if isinstance(max_dim, int):
+                if check_h <= max_dim and check_w <= max_dim:
+                    checked_root_names.append(root_name)
+                else:
+                    large_root_names.append(root_name)
 
     for checked_name in checked_root_names:
       if os.path.exists(os.path.join(root_dir,checked_name+'_seg.npy')): 

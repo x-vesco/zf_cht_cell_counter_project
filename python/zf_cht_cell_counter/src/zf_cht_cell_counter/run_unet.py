@@ -64,226 +64,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Auto-rescale of patches and CHT region to reflect this provided median cell area')
     return parser
 
-@dataclass
-class RuntimeChanges:
-    adj_patch_height: int
-    adj_med_cell_area: float
-    adj_p95_cell_area: float
-    adj_cht_final_dim: Union[int, Dict[str, int]]  # supports split
-    
-def load_cfg_from_img_type(
-    args: argparse.Namespace,
-    *,
-    model_root: Path,
-    utils: Any,
-    hf_id: str = "x-vesco",
-    hf_repo: str = "zf_cell_counter",
-) -> dict[str, Any]:
-    """
-    Creates dictionary of important variables based on img_type.
-    Also resolves model checkpoint paths (HF presets or self_trained JSON).
-    """
-    cfg: dict[str, Any] = dict(
-        # names (HF presets)
-        cht_model_name=None,
-        hspc_model_name=None,
-        between_cht_name=None,
-        large_cht_model_name=None,
-
-        # resolved paths (what downstream should use)
-        cht_model_path=None,
-        hspc_model_path=None,
-        between_cht_path=None,
-        large_cht_model_path=None,
-
-        # architectures / split settings
-        cht_model_arch=None,
-        hspc_model_arch=None,
-        large_cht_model_arch=None,
-        between_model_arch=None,
-
-        split_small_dir=None,
-        split_large_dir=None,
-        split_between_dir=None,
-
-        cutoff=None,
-        hspc_cellprob_threshold=None,
-        small_cht_cellprob_threshold=None,
-        large_cht_cellprob_threshold=None,
-        between_cht_cellprob_threshold=None,
-
-        cht_aug_type=None,
-        hspc_aug_type=None,
-        cht_rgb_to_grey=None,
-        hspc_rgb_to_grey=None,
-        between_cht_rgb_to_grey=None,
-        between_cht_aug_type=None,
-
-        patch_height=None,
-        cht_final_dim=None,
-        med_cell_area=None,
-        ninety_five_perc_area=None,
-    )
-    
-    def load_json_verbose(args) -> Dict[str, Any]:
-        json_path = Path(args.json_path).expanduser().resolve()
-        if json_path.suffix.lower() != ".json":
-            raise ValueError(f"json_path must point to a .json file, got: {json_path}")
-    
-        with json_path.open("r", encoding="utf-8") as f:
-            meta_dict = json.load(f)
-    
-        return meta_dict
-
-    # -------------------- presets --------------------
-    ## JSON_PATH for full approach -- not CHT or HSPC spec model 
-    if args.img_type == "keyence":
-        json_name = "KEYENCE_CHANGE"
-    elif args.img_type == "chem_screen":
-        json_name = "CHEM_SCREEN_CHANGE"
-    elif args.img_type == "self_trained":
-        json_name = args.json_path
-    elif args.img_type == "combined":
-        keyence_json_name = "KEYENCE_CHANGE"
-        chem_screen_json_name = "CHEM_SCREEN_CHANGE"
-    else:
-        raise ValueError('img_type arg {args.img_type} not supported: Supports {parser._option_string_actions["--img_type"]}')
-
-    # -------------------- presets --------------------
-    if args.img_type == "keyence":
-        cfg.update(dict(
-            cht_model_name="keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth",
-            hspc_model_name="stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth",
-            cht_model_arch="Unet",
-            hspc_model_arch="Unet",
-            cht_aug_type="original",
-            cht_rgb_to_grey="stdgreyconv",
-            hspc_aug_type="original",
-            hspc_rgb_to_grey="stdgreyconv",
-            patch_height=96,
-            cht_final_dim=640,
-            train_dim=640,
-            med_cell_area=9.239933101762512,
-            ninety_five_perc_area=14.0,
-            small_cht_cellprob_threshold=0.60,
-            hspc_cellprob_threshold=0.50, ## PLACEHOLDER UNTIL TESTING RAN
-        ))
-
-    elif args.img_type == "chem_screen":
-        cfg.update(dict(
-            cht_model_name="stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth",
-            large_cht_model_name="stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth",
-            hspc_model_name="stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth",
-            cht_model_arch="Unet",
-            large_cht_model_arch="Unet",
-            hspc_model_arch="Unet",
-            cht_aug_type="original",
-            cht_rgb_to_grey="stdgreyconv",
-            hspc_aug_type="original",
-            hspc_rgb_to_grey="stdgreyconv",
-            patch_height=128,
-            cht_final_dim=1286,
-            train_dim={"small": 2048, "large": 3104},
-            med_cell_area=10.580242861831309,
-            ninety_five_perc_area=18.0,
-            cutoff=2048,
-            small_cht_cellprob_threshold=0.85,
-            large_cht_cellprob_threshold=0.80,
-            hspc_cellprob_threshold=0.50, ## PLACEHOLDER UNTIL TESTING RAN
-        ))
-
-    elif args.img_type == "combined":
-        cfg.update(dict(
-            cht_model_name="keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth",
-            between_cht_name="stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth",
-            large_cht_model_name="stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth",
-            hspc_model_name="stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth",
-            cht_model_arch="Unet",
-            between_model_arch="Unet",
-            large_cht_model_arch="Unet",
-            hspc_model_arch="Unet",
-            cht_aug_type="original",
-            cht_rgb_to_grey="stdgreyconv",
-            between_cht_rgb_to_grey="stdgreyconv",
-            between_cht_aug_type="original",
-            hspc_rgb_to_grey="stdgreyconv",
-            hspc_aug_type="original",
-            patch_height=128,
-            cht_final_dim={"small": 640, "large": 1286},
-            train_dim={"small": 640, "between": 2048, "large": 3104},
-            med_cell_area=9.910088,
-            ninety_five_perc_area=16.0,
-            cutoff=(640, 2048),
-            small_cht_cellprob_threshold=0.60,
-            between_cht_cellprob_threshold=0.85,
-            large_cht_cellprob_threshold=0.80,
-            hspc_cellprob_threshold=0.50, ## PLACEHOLDER UNTIL TESTING RAN
-            split_small_dir="small",
-            split_large_dir="large",
-            split_between_dir="between",
-        ))
-        
-    # -------------------- self_trained --------------------
- ## if args.img_type in ["keyence", "chem_screen", "self_trained"]:
- 
-    elif args.img_type =="self_trained":
-
-        ## load in the dictionary !!
-        if args.img_type in ["keyence", "chem_screen"]:
-            args.json_path = utils.get_model_path(json_name, model_root, hf_id, hf_repo)
-        meta_dict = load_json_verbose(args)
-        
-        # primary models
-        cfg["cht_model_path"] = Path(meta_dict["cht_model"]["checkpoint_path"]).expanduser().resolve()
-        cfg["hspc_model_path"] = Path(meta_dict["hspc_model"]["checkpoint_path"]).expanduser().resolve()
-
-        cfg["small_cht_cellprob_threshold"] = meta_dict["cht_model"]["cellprob_threshold"]
-        cfg["hspc_cellprob_threshold"] = meta_dict["hspc_model"]["cellprob_threshold"]
-        
-        cfg["cht_model_arch"] = meta_dict["cht_model"]["architecture"]
-        cfg["hspc_model_arch"] = meta_dict["hspc_model"]["architecture"]
-
-        cfg["cht_aug_type"] = meta_dict["cht_model"]["aug_type"]
-        cfg["cht_rgb_to_grey"] = meta_dict["cht_model"]["rgb_to_grey"]
-        cfg["hspc_aug_type"] = meta_dict["hspc_model"]["aug_type"]
-        cfg["hspc_rgb_to_grey"] = meta_dict["hspc_model"]["rgb_to_grey"]
-
-        cfg["patch_height"] = meta_dict["patch_height"]
-        cfg["med_cell_area"] = meta_dict["med_cell_area"]
-        cfg["ninety_five_perc_area"] = meta_dict["ninety_five_perc_area"]
-        cfg["cutoff"] = meta_dict.get("cutoff")
-        
-        # optional large CHT model
-        if meta_dict.get("cht_model_large", {}).get("used"):
-            cfg["large_cht_train_dim"] = meta_dict["cht_model_large"]["train_dim"]
-            cfg["large_cht_model_path"] = Path(meta_dict["cht_model_large"]["checkpoint_path"]).expanduser().resolve()
-            cfg["large_cht_model_arch"] = meta_dict["cht_model_large"]["architecture"]
-            cfg["large_cht_cellprob_threshold"] = meta_dict["cht_model_large"]["cellprob_threshold"]
-            cfg["split_small_dir"] = "small"
-            cfg["split_large_dir"] = "large"
-            cfg["cht_final_dim"] = {"small": meta_dict["cht_model"]["cht_final_dim"], "large": meta_dict["cht_model_large"]["cht_final_dim"]}
-            cfg["train_dim"] = {"small": meta_dict["cht_model"]["train_dim"], "large": meta_dict["cht_model_large"]["train_dim"]}
-            
-        else:
-            cfg["cht_final_dim"] = meta_dict["cht_final_dim"]
-            cfg["train_dim"] = meta_dict["cht_model"]["train_dim"]
-            
-        return cfg  ## self-trained has paths in .json
-    else:
-        raise ValueError(f"Argument --img_type is invalid: {args.img_type}")
-
-    # all models should have CHT and HSPC model -- this allows others to download our models
-    cfg["cht_model_path"] = utils.get_model_path(cfg["cht_model_name"], model_root, hf_id, hf_repo)
-    cfg["hspc_model_path"] = utils.get_model_path(cfg["hspc_model_name"], model_root, hf_id, hf_repo)
-
-    if cfg.get("between_cht_name"):
-        cfg["between_cht_path"] = utils.get_model_path(cfg["between_cht_name"], model_root, hf_id, hf_repo)
-
-    if cfg.get("large_cht_model_name"):
-        cfg["large_cht_model_path"] = utils.get_model_path(cfg["large_cht_model_name"], model_root, hf_id, hf_repo)
-
-    return cfg
-  
 def resolve_image_selection(args, img_dir: Path, inf_dir: Path, utils, int_cli, gen_config):
 
     ## default as None for functions
@@ -315,110 +95,142 @@ def resolve_image_selection(args, img_dir: Path, inf_dir: Path, utils, int_cli, 
 
     return tf_dict, parse_var_df, tf_df, config_df
 
+def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any], unf) -> None:
+    # split case if large model exists
+    if cfg.cht_large is not None:
+        print("Running inference using split CHT models")
 
-def run_cht_inference_cfg(args, inf_dir: Path, cfg: dict[str, Any], unf) -> None:
-    if cfg.get("large_cht_model_path") is not None:
-        print("Running inference using two different CHT models")
-
-        ## all variables for split approach
         kwargs = dict(
             root_dir=inf_dir,
-            small_model_path=cfg["cht_model_path"],
-            large_model_path=cfg["large_cht_model_path"],
-            cutoff=cfg["cutoff"],
-            small_model_rgb_to_grey=cfg["cht_rgb_to_grey"],
-            large_model_rgb_to_grey=cfg["cht_rgb_to_grey"],
-            small_model_aug_type=cfg["cht_aug_type"],
-            large_model_aug_type=cfg["cht_aug_type"],
+            small_model_path=cfg.cht.checkpoint_path,
+            large_model_path=cfg.cht_large.checkpoint_path,
+            cutoff=cfg.geometry.cutoff,  # int or tuple
+            small_model_rgb_to_grey=cfg.cht.rgb_to_grey,
+            large_model_rgb_to_grey=cfg.cht_large.rgb_to_grey,
+            small_model_aug_type=cfg.cht.aug_type,
+            large_model_aug_type=cfg.cht_large.aug_type,
             batch_size=args.batch_size,
-            small_implementation=cfg["cht_model_arch"],
-            large_implementation=cfg["large_cht_model_arch"],
-            small_cellprob_threshold=cfg["small_cht_cellprob_threshold"],
-            large_cellprob_threshold=cfg["large_cht_cellprob_threshold"],
-            split_small_dir=cfg.get("split_small_dir"),
-            split_large_dir=cfg.get("split_large_dir"),
-            small_post_proc_rescale = cfg.get("train_dim", {}).get("small"),
-            large_post_proc_rescale = cfg.get("train_dim", {}).get("large"),
+            small_implementation=cfg.cht.architecture,
+            large_implementation=cfg.cht_large.architecture,
+            small_cellprob_threshold=cfg.cht.cellprob_threshold,
+            large_cellprob_threshold=cfg.cht_large.cellprob_threshold,
+            split_small_dir=cfg.split_small_dir,
+            split_large_dir=cfg.split_large_dir,
+            small_post_proc_rescale=(cfg.cht.train_dim.get("small") if isinstance(cfg.cht.train_dim, dict) else cfg.cht.train_dim),
+            large_post_proc_rescale=(cfg.cht_large.train_dim.get("large") if isinstance(cfg.cht_large.train_dim, dict) else cfg.cht_large.train_dim),
         )
 
-        # adding between-model params if present
-        if cfg.get("between_cht_path") is not None:
+        if cfg.cht_between is not None:
             kwargs.update(dict(
-                between_model_path=cfg["between_cht_path"],
-                between_model_rgb_to_grey=cfg.get("between_cht_rgb_to_grey"),
-                between_model_aug_type=cfg.get("between_cht_aug_type"),
-                split_between_dir=cfg.get("split_between_dir"),
-                between_implementation=cfg.get("between_model_arch"),
-                between_cellprob_threshold=cfg.get("between_cht_cellprob_threshold"),
-                between_post_proc_rescale = cfg.get("train_dim", {}).get("between"),
+                between_model_path=cfg.cht_between.checkpoint_path,
+                between_model_rgb_to_grey=cfg.cht_between.rgb_to_grey,
+                between_model_aug_type=cfg.cht_between.aug_type,
+                split_between_dir=cfg.split_between_dir,
+                between_implementation=cfg.cht_between.architecture,
+                between_cellprob_threshold=cfg.cht_between.cellprob_threshold,
+                between_post_proc_rescale=(cfg.cht_between.train_dim.get("between") if isinstance(cfg.cht_between.train_dim, dict) else cfg.cht_between.train_dim),
             ))
 
         unf.run_split_cht_unet(**kwargs)
         return
 
-    # any single model -- like Keyence model
+    # single CHT model
     unf.run_unet(
-        model_path=cfg["cht_model_path"],
+        model_path=cfg.cht.checkpoint_path,
         root_dir=inf_dir,
         output_path=inf_dir,
-        aug_type=cfg["cht_aug_type"],
-        rgb_to_grey=cfg["cht_rgb_to_grey"],
+        aug_type=cfg.cht.aug_type,
+        rgb_to_grey=cfg.cht.rgb_to_grey,
         batch_size=args.batch_size,
         fract_cell_threshold=0.7,
         mask_type="tail",
-        implementation=cfg["cht_model_arch"],
+        implementation=cfg.cht.architecture,
         save_prob_maps=False,
-        cellprob_threshold=cfg["small_cht_cellprob_threshold"],
-        post_proc_rescale=cfg["train_dim"],
+        cellprob_threshold=cfg.cht.cellprob_threshold,
+        post_proc_rescale=cfg.cht.train_dim if isinstance(cfg.cht.train_dim, int) else None,
         nd2_chan=args.cht_nd2_chan,
         nd2_rgb_index=args.nd2_rgb_index,
     )
-    
 
-def preproc_hspc_wrapper(args, inf_dir: Path, cfg: dict[str, Any], utils: Any) -> dict[str, Any]:
-  
-    # ---- resize patch height based on cell area ----
+def compute_runtime_adjustments(
+    args: argparse.Namespace,
+    inf_dir: Path,
+    cfg,        # PipelineCfg
+    utils: Any,
+) -> dict[str, Any]:
+    """
+    Returns a runtime dict (rt) holding adjusted parameters.
+    Does NOT mutate cfg (cfg is frozen dataclasses).
+    """
+    # base/originals from cfg
+    base_ph = cfg.geometry.patch_height or cfg.hspc.patch_height
+    if base_ph is None:
+        raise ValueError("patch_height missing from cfg.geometry and cfg.hspc")
+
+    base_med = cfg.hspc.med_cell_area
+    base_p95 = cfg.hspc.ninety_five_perc_area
+    if base_med is None or base_p95 is None:
+        raise ValueError("med_cell_area / ninety_five_perc_area missing from HSPC model meta")
+
+    base_cht_final_dim = cfg.geometry.cht_final_dim
+
+    rt: dict[str, Any] = {
+        "adj_patch_height": int(base_ph),
+        "adj_med_cell_area": float(base_med),
+        "adj_p95_cell_area": float(base_p95),
+        "adj_cht_final_dim": base_cht_final_dim,   # int or dict
+        "hspc_post_proc_rescale": None,
+    }
+
+    # if user didn't request auto-rescale, we're done
+    if args.auto_rescale_cell_area is None:
+        return rt
+
     resize_output = utils.resize_patch_height_by_cell(
         train_dir=inf_dir,
-        original_ph=cfg["patch_height"],
-        original_cell_area=cfg["med_cell_area"],
-        min_ph=cfg["patch_height"],
-        max_ph= None,
+        original_ph=int(base_ph),
+        original_cell_area=float(base_med),
+        min_ph=int(base_ph),
+        max_ph=None,
         comp_area=args.auto_rescale_cell_area,
     )
 
     if isinstance(resize_output, int):
-        adj_ph = resize_output
-        adj_comp_area = cfg["med_cell_area"]
-        adj_p95 = cfg["ninety_five_perc_area"]
-
+        adj_ph = int(resize_output)
+        adj_comp_area = float(base_med)
+        adj_p95 = float(base_p95)
     elif isinstance(resize_output, (tuple, list)):
         if len(resize_output) == 1:
             adj_ph = int(resize_output[0])
-            adj_comp_area = cfg["med_cell_area"]
-            adj_p95 = cfg["ninety_five_perc_area"]
+            adj_comp_area = float(base_med)
+            adj_p95 = float(base_p95)
         elif len(resize_output) == 3:
             adj_ph, adj_comp_area, adj_p95 = resize_output
+            adj_ph = int(adj_ph)
+            adj_comp_area = float(adj_comp_area)
+            adj_p95 = float(adj_p95)
         else:
             raise ValueError(f"resize_patch_height_by_cell returned {len(resize_output)} items: {resize_output!r}")
-
     else:
         raise ValueError(f"resize_patch_height_by_cell returned unsupported type: {type(resize_output)} -> {resize_output!r}")
 
-    cfg["adj_patch_height"] = int(adj_ph)
-    cfg["adj_med_cell_area"] = float(adj_comp_area)
-    cfg["adj_p95_cell_area"] = float(adj_p95)
+    rt["adj_patch_height"] = int(adj_ph)
+    rt["adj_med_cell_area"] = float(adj_comp_area)
+    rt["adj_p95_cell_area"] = float(adj_p95)
 
-    # ---- compute adjusted CHT final dim ----
+    # rescale hint for HSPC inference (you already used this pattern)
+    rt["hspc_post_proc_rescale"] = int(adj_ph) if int(adj_ph) != int(base_ph) else None
+
+    # if ND2 mode, you already do special dim export
     if args.hspc_nd2_chan is not None:
+        rt["adj_cht_final_dim"] = utils.export_nd2_channel_mips(
+            nd2_dir=inf_dir,
+            out_dir=None,
+            nd2_rgb_index=args.nd2_rgb_index
+        )
+        return rt
 
-        cfg["adj_cht_final_dim"] = utils.export_nd2_channel_mips(nd2_dir=inf_dir,
-                                                                 out_dir=None,
-                                                                 nd2_rgb_index=args.nd2_rgb_index
-                                                                 )      
-        return cfg
-
-    # gather image 95th percentile dimensions
+    # else: compute 95th percentile max dimension + scale cht_final_dim
     widths: list[int] = []
     input_files = sorted(
         p for p in inf_dir.rglob("*")
@@ -430,71 +242,52 @@ def preproc_hspc_wrapper(args, inf_dir: Path, cfg: dict[str, Any], utils: Any) -
     for p in input_files:
         try:
             with Image.open(p) as im:
-                widths.append(max(im.size)) 
+                widths.append(max(im.size))
         except Exception:
             continue
 
     if not widths:
-        print(f"Could not calculate image dims: using original cht_final_dim={cfg['cht_final_dim']}")
-        if isinstance(cfg["cht_final_dim"], dict):
-            cfg["adj_cht_final_dim"] = {k: int(v) for k, v in cfg["cht_final_dim"].items()}
-        else:
-            cfg["adj_cht_final_dim"] = int(cfg["cht_final_dim"])
-        return cfg
+        rt["adj_cht_final_dim"] = base_cht_final_dim
+        return rt
 
     max_dim_95 = float(np.percentile(widths, 95))
+    scale = float(adj_ph) / float(base_ph)
 
-    ## scale cht_final_dim with patch_height ratio
-    scale = float(adj_ph) / float(cfg["patch_height"])
-    
-    ## supporting either cht_final_dim small, large or one!
-    if isinstance(cfg["cht_final_dim"], dict):
+    if isinstance(base_cht_final_dim, dict):
         adj = {}
-        for k, v in cfg["cht_final_dim"].items():
+        for k, v in base_cht_final_dim.items():
             poss_adj = int(round(float(v) * scale))
             adj[k] = int(min(poss_adj, max_dim_95))
-        cfg["adj_cht_final_dim"] = adj
+        rt["adj_cht_final_dim"] = adj
     else:
-        poss_adj = int(round(float(cfg["cht_final_dim"]) * scale))
-        cfg["adj_cht_final_dim"] = int(min(poss_adj, max_dim_95))
-        
-    print(f'Instance Segmentation will use average cell area of {cfg["adj_med_cell_area"]} pix and upper bound {cfg["adj_p95_cell_area"]} pix')
-    return cfg
+        poss_adj = int(round(float(base_cht_final_dim) * scale))
+        rt["adj_cht_final_dim"] = int(min(poss_adj, max_dim_95))
 
-def build_patches_for_splits(
-    *,
-    args: argparse.Namespace,
-    inf_dir: Path,
-    cfg: dict[str, Any],
-    cht_proc,
-):
-    """
-    After CHT masks exist, create crop_and_rotated + patches for each split (or root).
-    Returns roi_df (concat across splits).
-    """
+    return rt
+
+def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], cht_proc):
     import pandas as pd
 
-    # choose which roots to process
-    if cfg.get("split_small_dir") and cfg.get("split_large_dir") and isinstance(cfg.get("adj_cht_final_dim", cfg.get("cht_final_dim")), dict):
+    adj_cfd = rt["adj_cht_final_dim"]
+    if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
         jobs = [
-            (cfg["split_small_dir"], cfg["adj_cht_final_dim"]["small"]),
-            (cfg["split_large_dir"], cfg["adj_cht_final_dim"]["large"]),
+            (cfg.split_small_dir, int(adj_cfd["small"])),
+            (cfg.split_large_dir, int(adj_cfd["large"])),
         ]
-        if cfg.get("split_between_dir") and cfg.get("between_cht_path") is not None:
-            jobs.append((cfg["split_between_dir"], cfg["adj_cht_final_dim"]["large"]))
+        if cfg.split_between_dir and cfg.cht_between is not None:
+            jobs.append((cfg.split_between_dir, int(adj_cfd["large"])))
     else:
-        jobs = [("", int(cfg["adj_cht_final_dim"]))]  # only one cht final dimension
+        jobs = [("", int(adj_cfd))]
 
     roi_dfs = []
     for split_name, final_dim in jobs:
         root = inf_dir if split_name == "" else (inf_dir / split_name)
 
-        ### run with adjusted patch height + cht final dimensions
         _, _, roi_df = cht_proc.dir_image_proc_cht(
             root_dir=root,
             cht_train_dir=root / "crop_and_rotated",
             patch_dir=root / "patches",
-            patch_height=int(cfg["adj_patch_height"]),
+            patch_height=int(rt["adj_patch_height"]),
             cht_final_dim=int(final_dim),
             print_img=False,
             create_weight_maps=False,
@@ -503,21 +296,19 @@ def build_patches_for_splits(
         roi_dfs.append(roi_df)
 
     return pd.concat(roi_dfs, ignore_index=True) if roi_dfs else None
-  
+
 def run_hspc_for_split(
     *,
-    split_root: Path,          # e.g., inf_dir/"small"
-    split_name: str,           # "small"|"large"|"between" (for debugging/logs)
-    cht_final_dim: int,        # dimension to pass to assemble
+    split_root: Path,
+    split_name: str,
+    cht_final_dim: int,
     inf_dir: Path,
-    cfg: dict,
-    args: argparse.Namespace,
+    cfg,
+    rt: dict[str, Any],
+    args,
     unf,
-    cht_proc) -> Path:
-    """
-    Runs HSPC UNet on split_root/patches and assembles probs for split_root/crop_and_rotated.
-    Returns path to the produced cellcounts CSV.
-    """
+    cht_proc
+) -> Path:
     patches_dir = split_root / "patches"
     crop_dir = split_root / "crop_and_rotated"
 
@@ -528,62 +319,53 @@ def run_hspc_for_split(
     if not crop_dir.is_dir():
         raise FileNotFoundError(f"Missing crop_and_rotated dir for {split_name}: {crop_dir}")
 
-    ## predict hspc on patches
     unf.run_unet(
-        model_path=cfg["hspc_model_path"],
+        model_path=cfg.hspc.checkpoint_path,
         root_dir=patches_dir,
         output_path=inf_dir,
-        aug_type=cfg["hspc_aug_type"],
-        rgb_to_grey=cfg["hspc_rgb_to_grey"],
-        med_cell_area=cfg["adj_med_cell_area"],
-        ninety_five_perc_area=cfg["adj_p95_cell_area"],
+        aug_type=cfg.hspc.aug_type,
+        rgb_to_grey=cfg.hspc.rgb_to_grey,
+        med_cell_area=rt["adj_med_cell_area"],
+        ninety_five_perc_area=rt["adj_p95_cell_area"],
         batch_size=args.batch_size,
         fract_cell_threshold=0.7,
         mask_type="hspc",
-        implementation=cfg["hspc_model_arch"],
+        implementation=cfg.hspc.architecture,
         save_prob_maps=True,
         nd2_chan=args.hspc_nd2_chan,
         nd2_rgb_index=None,
+        post_proc_rescale=rt.get("hspc_post_proc_rescale"),
     )
-    
-    ## stitch + count
+
     cellcounts_csv = cht_proc.assemble_probs_per_dir(
         image_dir=crop_dir,
         patch_dir=patches_dir,
         cht_final_dim=int(cht_final_dim),
         validation=False,
-        cellprob_thresholds=[cfg["hspc_cellprob_threshold"]],
-        med_cell_area=cfg["adj_med_cell_area"],
-        ninety_five_perc_area=cfg["adj_p95_cell_area"],
-        aug_type=cfg["hspc_aug_type"],
-        rgb_to_grey=cfg["hspc_rgb_to_grey"]
+        cellprob_thresholds=[cfg.hspc.cellprob_threshold],
+        med_cell_area=rt["adj_med_cell_area"],
+        ninety_five_perc_area=rt["adj_p95_cell_area"],
+        aug_type=cfg.hspc.aug_type,
+        rgb_to_grey=cfg.hspc.rgb_to_grey,
     )
-    
     return Path(cellcounts_csv)
 
-def run_hspc_splits(
-    *, args: argparse.Namespace, inf_dir: Path, cfg: dict, unf, cht_proc):
+def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], unf, cht_proc):
     import pandas as pd
     import shutil
 
     (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
 
-    med_cell_area = cfg["med_cell_area"]
-    ninety_five_perc_area = cfg["ninety_five_perc_area"]
+    adj_cfd = rt["adj_cht_final_dim"]
 
-    #  which splits to run
     split_jobs: list[tuple[str, int]] = []
-
-    # split case: combined OR self_trained with large model (i.e., cfg["large_cht_model_path"] exists)
-    if cfg.get("split_small_dir") and cfg.get("split_large_dir") and isinstance(cfg.get("cht_final_dim"), dict):
-        split_jobs.append((cfg["split_small_dir"], cfg["adj_cht_final_dim"]["small"]))
-        split_jobs.append((cfg["split_large_dir"], cfg["adj_cht_final_dim"]["large"]))
-        if cfg.get("split_between_dir") and cfg.get("between_cht_path") is not None:
-            # "between" uses large dims -- due to chem_screen context
-            split_jobs.append((cfg["split_between_dir"], cfg["adj_cht_final_dim"]["large"]))
+    if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
+        split_jobs.append((cfg.split_small_dir, int(adj_cfd["small"])))
+        split_jobs.append((cfg.split_large_dir, int(adj_cfd["large"])))
+        if cfg.split_between_dir and cfg.cht_between is not None:
+            split_jobs.append((cfg.split_between_dir, int(adj_cfd["large"])))
     else:
-        # non-split case
-        split_jobs.append(("", int(cfg["adj_cht_final_dim"])))  # "" means inf_dir itself
+        split_jobs.append(("", int(adj_cfd)))
 
     dfs = []
     for split_name, final_dim in split_jobs:
@@ -595,9 +377,10 @@ def run_hspc_splits(
             cht_final_dim=final_dim,
             inf_dir=inf_dir,
             cfg=cfg,
+            rt=rt,
             args=args,
             unf=unf,
-            cht_proc=cht_proc
+            cht_proc=cht_proc,
         )
 
         stitched_src = Path(split_root / "stitched")
@@ -607,9 +390,49 @@ def run_hspc_splits(
 
         dfs.append(pd.read_csv(cellcounts_csv))
 
-    combined_df = pd.concat(dfs, ignore_index=True)
-    return combined_df
-    
+    return pd.concat(dfs, ignore_index=True)
+
+def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], unf, cht_proc):
+    import pandas as pd
+    import shutil
+
+    (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
+
+    adj_cfd = rt["adj_cht_final_dim"]
+
+    split_jobs: list[tuple[str, int]] = []
+    if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
+        split_jobs.append((cfg.split_small_dir, int(adj_cfd["small"])))
+        split_jobs.append((cfg.split_large_dir, int(adj_cfd["large"])))
+        if cfg.split_between_dir and cfg.cht_between is not None:
+            split_jobs.append((cfg.split_between_dir, int(adj_cfd["large"])))
+    else:
+        split_jobs.append(("", int(adj_cfd)))
+
+    dfs = []
+    for split_name, final_dim in split_jobs:
+        split_root = inf_dir if split_name == "" else (inf_dir / split_name)
+
+        cellcounts_csv = run_hspc_for_split(
+            split_root=split_root,
+            split_name=split_name or "root",
+            cht_final_dim=final_dim,
+            inf_dir=inf_dir,
+            cfg=cfg,
+            rt=rt,
+            args=args,
+            unf=unf,
+            cht_proc=cht_proc,
+        )
+
+        stitched_src = Path(split_root / "stitched")
+        stitched_dst = Path(inf_dir) / "stitched"
+        if stitched_src.is_dir() and stitched_src.resolve() != stitched_dst.resolve():
+            shutil.copytree(stitched_src, stitched_dst, dirs_exist_ok=True)
+
+        dfs.append(pd.read_csv(cellcounts_csv))
+
+    return pd.concat(dfs, ignore_index=True)
 
 def finalize_and_export_cellcounts(
     *,
@@ -710,7 +533,7 @@ def cli(args: argparse.Namespace) -> int:
     from . import a04_utils as utils
     from . import interactive_cli as int_cli
     from . import generate_config as gen_config
-
+    from . import model_setup
     img_dir = Path(args.img_dir).expanduser().resolve()
 
     ## where images will be moved and then model ran 
@@ -723,36 +546,21 @@ def cli(args: argparse.Namespace) -> int:
 
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
 
-    ## PRE-SETS DICTIONARY -- MODEL LOADING / HYPERPERAMs
-    cfg = load_cfg_from_img_type(args, model_root=model_root, utils=utils)
+    cfg = model_setup.load_pipeline_cfg(args)
     
-    ## function to select images based on chosen functions
     tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(
-        args, img_dir, inf_dir, utils, int_cli, gen_config)
+        args, img_dir, inf_dir, utils, int_cli, gen_config
+    )
     
-    if args.auto_rescale_cell_area is not None:
-        cfg = preproc_hspc_wrapper(args, inf_dir, cfg, utils)
-    else:
-        # still set defaults for downstream (optional but convenient)
-        cfg["adj_patch_height"] = cfg["patch_height"]
-        cfg["adj_med_cell_area"] = cfg["med_cell_area"]
-        cfg["adj_p95_cell_area"] = cfg["ninety_five_perc_area"]
-        cfg["adj_cht_final_dim"] = cfg["cht_final_dim"]
-
-    if cfg["adj_patch_height"] != cfg["patch_height"]:
-        cfg["hspc_post_proc_rescale"] = cfg["adj_patch_height"]
-    else:
-        cfg["hspc_post_proc_rescale"] = None
-
-    ## run CHT segmentation
-    run_cht_inference_cfg(args = args, inf_dir = inf_dir, cfg= cfg, unf=unf)
+    rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg, utils=utils)
+    
+    # run CHT segmentation
+    run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, unf=unf)
 
     if args.mode == "full":
-
-        roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, cht_proc=cht_proc)
+        roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, cht_proc=cht_proc)
     
-        ## run HSPC on multiple splits
-        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, unf=unf, cht_proc=cht_proc)
+        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, unf=unf, cht_proc=cht_proc)
     
         combined_df, exp_var = finalize_and_export_cellcounts(
             combined_df=combined_df,
@@ -764,12 +572,11 @@ def cli(args: argparse.Namespace) -> int:
             tf_df=tf_df,
             config_df=config_df,
         )
-
-        # calculate inter-human agreeement if specified
+    
         if args.roi_dir is not None:
             roi_dir = Path(args.roi_dir).expanduser().resolve()
             assert roi_dir.exists(), f".roi dir provided but not found: {roi_dir}"
-
+    
             utils.compute_annot_agreement_hungarian(
                 roi_dir=str(roi_dir),
                 root_dir=str(inf_dir / "stitched"),
@@ -777,15 +584,15 @@ def cli(args: argparse.Namespace) -> int:
                 name_of_annotator=args.name_of_annotator,
                 print_overlap_img=True,
                 min_pos_dis=3,
-                med_cell_area = cfg["adj_med_cell_area"], 
-                ninety_five_perc_area = cfg["adj_p95_cell_area"],
-                rgb_to_grey = cfg["hspc_rgb_to_grey"],
-                aug_type = cfg["hspc_aug_type"],
+                med_cell_area = rt["adj_med_cell_area"], 
+                ninety_five_perc_area = rt["adj_p95_cell_area"],
+                rgb_to_grey = cfg.hspc.rgb_to_grey,
+                aug_type = cfg.hspc.aug_type,
                 cht_rot_df=roi_df,
                 ground_truth="roi_dir",
                 save_dir="root_dir"
             )
-
+    
     return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:

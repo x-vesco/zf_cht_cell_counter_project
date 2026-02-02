@@ -4,6 +4,7 @@ import subprocess
 import os 
 from textwrap import dedent
 from typing import Iterable, Union, List, Literal
+import getpass
 
 def count_imgs(d, ext: str):
     d = Path(d)
@@ -165,8 +166,7 @@ def build_parser():
                                               but has not performed well on benchmarked images
                               - 'small_unet' : lightweight U-Net. For limited VRAM or fast inference on large tiles; best for
                                               screening, with small trade-off in fine detail recall""")                      
-    parser.add_argument('--cutoff', type=int, default=2048,
-                        help='Pixel size cutoff for routing images to small vs large CHT model.')
+    parser.add_argument("--cutoff", type=int, default=None, help='Pixel size cutoff for routing images to small vs large CHT model.')
     parser.add_argument(
         "--cht_nd2_chan",
         default=None,
@@ -212,6 +212,13 @@ labelme_instructions = dedent("""
     to cell segmenations
 """)
 
+def _max_dim(x):
+    if x is None: 
+        return None
+    if isinstance(x, dict):
+        return int(max(x.values()))
+    return int(x)
+
   ## command line interface executed code 
 def cli(args):
   
@@ -230,92 +237,44 @@ def cli(args):
     from . import a06_deployed_loops as unf
     from . import a04_utils as utils
     from . import interactive_cli as int_cli
-
-    ## so deal with default values
-    args.cht_rgb_to_grey  = args.cht_rgb_to_grey  or args.rgb_to_grey
-    args.hspc_rgb_to_grey = args.hspc_rgb_to_grey or args.rgb_to_grey
+    from . import model_setup
+    
     if args.cht_starting_model == "none":
         args.cht_starting_model = None
     if args.hspc_starting_model == "none":
         args.hspc_starting_model = None
     
-    model_root = Path('/workspace/ai_imaging_models/models')
+    ## safe defaults
+    retrained_large_cht_model_path = None
+    large_cht_high_threshold = None
     
-    hspc_model_name = None
-    cht_model_name = None 
-    large_cht_model_name = None
-
-    if args.cht_starting_model == "keyence":
-        cht_model_name = "keyence_cht_stdgreyconv_original_04_02_2025_ckpt.pth"
-        large_cht_model_name = None        
-        args.cht_aug_type = "original"
-        args.cht_rgb_to_grey = "stdgreyconv" 
-        args.cht_model_architecture = "Unet"
-    elif args.cht_starting_model == "chem_screen":
-        cht_model_name = "stdgreyconv_original_08_06_2025_chem_screen_cht_training_weight_tail_ckpt.pth"
-        large_cht_model_name = "stdgreyconv_original_08_07_2025_large_imgs_split_weight_tail_ckpt.pth"
-        args.cht_aug_type = "original"
-        args.cht_rgb_to_grey = "stdgreyconv"
-        args.cht_model_architecture = "Unet"
-    elif args.cht_starting_model is None:
-        cht_model_name = None ## all other variables are parsed 
-        large_cht_model_name = None
-    else:    
-        raise ValueError(f"Arguement --cht_starting_model is needed: currently {args.cht_starting_model}")        
-    
-    if args.hspc_starting_model == "keyence":
-        hspc_model_name = "stdgreyconv_original_08_06_2025_keyence_training_imgs_weight_hspc_ckpt.pth"
-        args.hspc_aug_type = "original"
-        args.hspc_rgb_to_grey = "stdgreyconv" 
-        args.cht_model_architecture = "Unet"
-        patch_height = int(96)
-        cht_final_dim = int(640)
-        med_cell_area = 9.239933101762512
-        ninety_five_perc_area = 14.0
-    elif args.hspc_starting_model == "chem_screen":
-        hspc_model_name = "stdgreyconv_original_08_05_2025_chem_screen_weight_ckpt.pth"
-        args.hspc_aug_type = "original"
-        args.hspc_rgb_to_grey = "stdgreyconv"
-        args.hspc_model_architecture = "Unet"
-        patch_height = int(128)
-        cht_final_dim = int(1286)
-        med_cell_area = 10.580242861831309
-        ninety_five_perc_area = 18.0
-    elif args.hspc_starting_model == "combined":
-        hspc_model_name = "stdgreyconv_original_08_13_2025_comb_cs_stch_weight_hspc_ckpt.pth"
-        args.hspc_aug_type = "original"
-        args.hspc_rgb_to_grey = "stdgreyconv"
-        args.hspc_model_architecture = "Unet"        
-        patch_height = int(128)
-        cht_final_dim = None
-        med_cell_area = 9.910088
-        ninety_five_perc_area = 16.0   
-    elif args.hspc_starting_model is None:
-        hspc_model_name = None
-        patch_height = None
-        cht_final_dim = None
-        med_cell_area = None
-        ninety_five_perc_area = None   
-    else:
-        raise ValueError(f"Arguement --hspc_starting_model is needed: currently {args.hspc_starting_model}")
-    
+    ## create needed directories
     img_dir = Path(args.img_dir).expanduser().resolve()
     inf_dir = Path(args.inf_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
     model_dir = Path(args.model_dir).expanduser().resolve()
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    ### allows us to get models from hugging face // finds repo after downloaded // then as last resort downloads
-    hf_id = "x-vesco"  ## my hugging_face id 
-    hf_repo = "zf_cell_counter" ## the repos name 
-
-    cht_model_path = utils.get_model_path(cht_model_name, model_root, hf_id, hf_repo)
-    large_cht_model_path = utils.get_model_path(large_cht_model_name, model_root, hf_id, hf_repo)
-    hspc_model_path = utils.get_model_path(hspc_model_name, model_root, hf_id, hf_repo)
-
-    ### THIS IS WHERE WE NEED TO OPEN LABELME
-    ### NOW OPEN CELLPOSE GUI FOR SEG.NPY ANNOTATION
+    ## way to load in all the model params!!
+    cfg = model_setup.load_pipeline_cfg(args)
     
+    ## our model paths -- will be NoneType if starting_model == None for type
+    cht_model_path = cfg.cht.checkpoint_path  # Optional[Path]
+    large_cht_model_path = cfg.cht_large.checkpoint_path if cfg.cht_large else None
+    hspc_model_path = cfg.hspc.checkpoint_path
+    patch_height = cfg.geometry.patch_height   # Optional[int]
+    cht_final_dim_cfg = cfg.geometry.cht_final_dim
+    cht_final_dim_max = _max_dim(cht_final_dim_cfg)
+    
+    ## creating cutoff
+    cutoff_prem = cfg.geometry.cutoff
+    route_cutoff = cutoff_prem[0] if isinstance(cutoff_prem, tuple) else cutoff_prem
+    cutoff = int(route_cutoff) if route_cutoff is not None else None
+
+    # hspc priors from cfg (may be None)
+    med_cell_area = cfg.hspc.med_cell_area
+    ninety_five_perc_area = cfg.hspc.ninety_five_perc_area
+
     if args.cht_nd2_chan is not None:
         needed_exts = ("_seg.npy", ".json")
     else:
@@ -328,47 +287,50 @@ def cli(args):
                             Path(inf_dir) / "full_img_split",
                             perc_test = args.perc_test,
                             perc_val = args.perc_val,
-                            max_dim = args.cutoff,
+                            max_dim = cutoff,
                             nd2_chan = args.cht_nd2_chan)
                             
-    retrained_cht_model_path=unf.train_unet(root_dir = inf_dir/ "full_img_split",
-                                            model_path = model_dir,
-                                            output_path = inf_dir,
-                                            aug_type= args.cht_aug_type,
-                                            rgb_to_grey=args.cht_rgb_to_grey,
-                                            train_aug_multiply = args.cht_train_aug_multiply,
-                                            batch_size = args.cht_batch_size,
-                                            learning_rate = args.cht_lr,
-                                            epochs = 100,
-                                            fract_cell_threshold=0.7,
-                                            needs_interpol = False,
-                                            mask_type = "tail",
-                                            implementation = args.cht_model_architecture,
-                                            weighted_BCEWithLogitsLoss = True,
-                                            starting_model = cht_model_path,
-                                            number_non_improve = args.cht_number_non_improve,
-                                            nd2_chan = args.cht_nd2_chan,
-                                            nd2_rgb_index = args.nd2_rgb_index)
+    retrained_cht_model_path = unf.train_unet(
+        root_dir=inf_dir / "full_img_split",
+        model_path=model_dir,
+        output_path=inf_dir,
+        aug_type=cfg.cht.aug_type,
+        rgb_to_grey=cfg.cht.rgb_to_grey,
+        train_aug_multiply=args.cht_train_aug_multiply,  
+        batch_size=args.cht_batch_size,
+        learning_rate=args.cht_lr,
+        epochs=100,
+        fract_cell_threshold=0.7,
+        needs_interpol=False,
+        mask_type="tail",
+        implementation=cfg.cht.architecture, 
+        weighted_BCEWithLogitsLoss=True,
+        starting_model=cfg.cht.checkpoint_path, 
+        number_non_improve=args.cht_number_non_improve,
+        nd2_chan=args.cht_nd2_chan,
+        nd2_rgb_index=args.nd2_rgb_index,
+    )
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
     ## test UNET and prints out and saves highest threshold for CHT model
-    cht_high_threshold = unf.test_unet(model_path = retrained_cht_model_path,
-                                      root_dir = inf_dir / "full_img_split",  
-                                      output_path = inf_dir,
-                                      aug_type = args.cht_aug_type,
-                                      rgb_to_grey = args.cht_rgb_to_grey, 
-                                      batch_size = args.cht_batch_size,
-                                      fract_cell_threshold = 0.7,
-                                      needs_interpol = False,
-                                      mask_type = "tail",
-                                      weighted_BCEWithLogitsLoss = True, 
-                                      implementation = "Unet", 
-                                      save_prob_maps = False, 
-                                      cellprob_thresholds = np.arange(0.2, 1.00, 0.05).round(2).tolist(),
-                                      validation = False,
-                                      nd2_chan = args.cht_nd2_chan,
-                                      nd2_rgb_index = args.nd2_rgb_index
-                                      )
+    cht_high_threshold = unf.test_unet(
+        model_path=retrained_cht_model_path,
+        root_dir=inf_dir / "full_img_split",
+        output_path=inf_dir,
+        aug_type=cfg.cht.aug_type,
+        rgb_to_grey=cfg.cht.rgb_to_grey,
+        batch_size=args.cht_batch_size,
+        fract_cell_threshold=0.7,
+        needs_interpol=False,
+        mask_type="tail",
+        weighted_BCEWithLogitsLoss=True,
+        implementation=cfg.cht.architecture,
+        save_prob_maps=False,
+        cellprob_thresholds=np.arange(0.2, 1.00, 0.05).round(2).tolist(),
+        validation=False,
+        nd2_chan=args.cht_nd2_chan,
+        nd2_rgb_index=args.nd2_rgb_index,
+    )
                                       
     if (Path(inf_dir) / "full_img_split" / "large_imgs").is_dir() and any((Path(inf_dir) / "full_img_split" / "large_imgs").glob("*.png")):
         if args.cht_nd2_chan is not None:
@@ -378,7 +340,7 @@ def cli(args):
                                 Path(inf_dir) / "full_img_split" / "large_img_split",
                                 perc_test = args.perc_test,
                                 perc_val = args.perc_val,
-                                max_dim = 4000)
+                                max_dim = None)
                                 
         retrained_large_cht_model_path=unf.train_unet(root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",
                                                       model_path = model_dir,
@@ -427,38 +389,37 @@ def cli(args):
 
     if args.mode.lower() == "tail":
         print("Mode=tail: generating CHT masks only")
-        if globals().get("retrained_large_cht_model_path") is not None:
-            # choose which threshold to use for large model
-            large_thr = float(globals().get("large_cht_high_threshold", cht_high_threshold))
+        if retrained_large_cht_model_path is not None:
+            large_thr = float(large_cht_high_threshold if large_cht_high_threshold is not None else cht_high_threshold)
     
             run_split_cht_unet(
-                root_dir=inf_dir / "full_img_split" / "validation", 
+                root_dir=inf_dir / "full_img_split" / "validation",
                 small_model_path=retrained_cht_model_path,
                 large_model_path=retrained_large_cht_model_path,
-                cutoff=int(args.cutoff),
+                cutoff=cutoff,
     
-                small_model_rgb_to_grey=args.cht_rgb_to_grey,
-                large_model_rgb_to_grey=args.cht_rgb_to_grey,
-                small_model_aug_type=args.cht_aug_type,
-                large_model_aug_type=args.cht_aug_type,
+                small_model_rgb_to_grey=cfg.cht.rgb_to_grey,
+                large_model_rgb_to_grey=cfg.cht.rgb_to_grey,
+                small_model_aug_type=cfg.cht.aug_type,
+                large_model_aug_type=cfg.cht.aug_type,
     
                 batch_size=int(args.cht_batch_size),
-                small_implementation=args.cht_model_architecture,
-                large_implementation=args.cht_model_architecture,
+                small_implementation=cfg.cht.architecture,
+                large_implementation=cfg.cht.architecture,
     
                 small_cellprob_threshold=float(cht_high_threshold),
                 large_cellprob_threshold=float(large_thr),
-                )
+            )
         else:
-            # No large model available -> just run the single model on everything
             unf.run_unet(
                 model_path=retrained_cht_model_path,
                 root_dir=inf_dir / "full_img_split" / "validation",
                 output_path=inf_dir,
-                aug_type=args.cht_aug_type,
-                batch_size=args.cht_batch_size,
+                aug_type=cfg.cht.aug_type,
+                rgb_to_grey=cfg.cht.rgb_to_grey,
+                batch_size=int(args.cht_batch_size),
                 mask_type="tail",
-                implementation=args.cht_model_architecture,
+                implementation=cfg.cht.architecture,
                 save_prob_maps=False,
                 cellprob_threshold=float(cht_high_threshold),
                 nd2_chan=args.cht_nd2_chan,
@@ -466,69 +427,62 @@ def cli(args):
             )
         return 0
 
+    cht_final_dim_local = None
     if args.hspc_nd2_chan is not None:
         poss_cht = 0
         for t in ("train", "test", "validation"):
-            cht_dim = utils.export_nd2_channel_mips(
-                inf_dir / "full_img_split" / t, 
-                nd2_rgb_index=args.nd2_rgb_index,
-            )
+            cht_dim = utils.export_nd2_channel_mips(inf_dir / "full_img_split" / t, nd2_rgb_index=args.nd2_rgb_index)
             poss_cht = max(poss_cht, int(cht_dim))
-    
-        cht_final_dim = poss_cht
+        cht_final_dim_local = int(poss_cht)
     
     comp_area = None
     p95_area = None
-    original_ph = patch_height
+    patch_height_local = patch_height
+    
     for t in ("train", "test", "validation"):
-        if t == "train" and args.hspc_starting_model is not None: ## cannot run when no base comparision 
-            resize_output =utils.resize_patch_height_by_cell(train_dir = inf_dir / "full_img_split" / t,
-                                                 original_ph = original_ph,
-                                                 original_cell_area = float(med_cell_area),
-                                                 min_ph = int(patch_height),
-                                                 max_ph = cht_final_dim,
-                                                 comp_area = None)
-            ## handling multiple outputs
+        if t == "train" and cfg.hspc.checkpoint_path is not None and med_cell_area is not None:
+            resize_output = utils.resize_patch_height_by_cell(
+                train_dir=inf_dir / "full_img_split" / t,
+                original_ph=int(patch_height),
+                original_cell_area=float(med_cell_area),
+                min_ph=int(patch_height),
+                max_ph=int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max),
+                comp_area=None,
+            )
             if isinstance(resize_output, int):
-                patch_height = resize_output
-            elif isinstance(resize_output, (tuple, list)):
-                if len(resize_output) == 3:
-                    patch_height, comp_area, p95_area = resize_output
-                    print(f"New cell area values: median {comp_area}, 95th percentile {p95_area}")
+                patch_height_local = int(resize_output)
+            elif isinstance(resize_output, (tuple, list)) and len(resize_output) == 3:
+                patch_height_local, comp_area, p95_area = resize_output
+                patch_height_local = int(patch_height_local)
             else:
-                raise ValueError(
-                    f"Resizing calc must return an int, or a tuple/list of length 1 or 3; "
-                    f"got length {len(resize_output)}: {resize_output!r}"
-                )
-            
-            ## making sure it is integer 
-            if isinstance(patch_height, int):
-                patch_height = patch_height
-            else: 
-                raise ValueError(f"Output from resizing calc for new patch height must be integer")
-                
-        print(f"PH: original:{original_ph} now:{patch_height}, cht_final_dim={cht_final_dim}")
-        patch_height, cht_final_dim, _ = cht_proc.dir_image_proc_cht(root_dir= inf_dir / "full_img_split" / t,
-                                                                  cht_train_dir = inf_dir / "crop_and_rotated" / t,
-                                                                  patch_dir =  inf_dir / "patches" / t,
-                                                                  patch_height = patch_height,
-                                                                  cht_final_dim = cht_final_dim,
-                                                                  print_img = False,
-                                                                  rotation_marigin = None)   
-                     
-    print("Now retraining HSPC image directory")  
+                raise ValueError(f"Unexpected resize output: {resize_output!r}")
+    
+        use_cht_dim = int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max)
+    
+        print(f"PH cfg:{patch_height} now:{patch_height_local}, cht_final_dim={use_cht_dim}")
+    
+        patch_height_local, cht_final_dim_local, _ = cht_proc.dir_image_proc_cht(
+            root_dir=inf_dir / "full_img_split" / t,
+            cht_train_dir=inf_dir / "crop_and_rotated" / t,
+            patch_dir=inf_dir / "patches" / t,
+            patch_height=int(patch_height_local),
+            cht_final_dim=int(use_cht_dim),
+            print_img=False,
+            rotation_marigin=None,
+        )
+        print("Now retraining HSPC image directory")  
     
     ## model must run on original dimensions
-    if original_ph != patch_height:
-        hspc_post_proc_rescale = original_ph
+    if patch_height is not None and patch_height_local is not None and patch_height_local != patch_height:
+        hspc_post_proc_rescale = int(patch_height)
     else:
         hspc_post_proc_rescale = None
       
     retrained_hspc_model_path  = unf.train_unet(root_dir = inf_dir / "patches",
                                                 model_path = model_dir,
                                                 output_path = inf_dir,
-                                                aug_type=args.hspc_aug_type,
-                                                rgb_to_grey=args.hspc_rgb_to_grey,
+                                                aug_type=cfg.hspc.aug_type,
+                                                rgb_to_grey=cfg.hspc.rgb_to_grey,
                                                 train_aug_multiply = args.hspc_train_aug_multiply,
                                                 batch_size = args.hspc_batch_size,
                                                 learning_rate = args.hspc_lr,
@@ -560,8 +514,8 @@ def cli(args):
     hspc_high_threshold = unf.test_unet(model_path=retrained_hspc_model_path,
                                         root_dir=inf_dir / "patches",  
                                         output_path=inf_dir,
-                                        aug_type=args.hspc_aug_type,
-                                        rgb_to_grey=args.hspc_rgb_to_grey, 
+                                        aug_type=cfg.hspc.aug_type,
+                                        rgb_to_grey=cfg.hspc.rgb_to_grey, 
                                         batch_size=args.hspc_batch_size,
                                         fract_cell_threshold=0.7,
                                         med_cell_area=use_cell_med, 
@@ -583,8 +537,8 @@ def cli(args):
     unf.run_unet(model_path = retrained_hspc_model_path,
                   root_dir = inf_dir / "patches" / "validation",
                   output_path = inf_dir,
-                  aug_type = args.hspc_aug_type,
-                  rgb_to_grey=args.hspc_rgb_to_grey,
+                  aug_type = cfg.hspc.aug_type,
+                  rgb_to_grey = cfg.hspc.rgb_to_grey,
                   batch_size = args.hspc_batch_size,
                   med_cell_area=use_cell_med, 
                   ninety_five_perc_area=use_cell_p95, 
@@ -594,112 +548,140 @@ def cli(args):
                   save_prob_maps = True, ## _probs.npy used in assembling
                   post_proc_rescale = hspc_post_proc_rescale)
                   
-    
+    cht_dim_for_assembly = int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max)
     validation_met_path = cht_proc.assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
                                                            patch_dir =  inf_dir / "patches" / "validation", 
-                                                           cht_final_dim = cht_final_dim,                           
+                                                           cht_final_dim = cht_dim_for_assembly,                           
                                                            validation = True,
                                                            cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
                                                            med_cell_area = use_cell_med,
-                                                           rgb_to_grey = args.hspc_rgb_to_grey,
-                                                           aug_type = args.hspc_aug_type,
+                                                           rgb_to_grey = cfg.hspc.rgb_to_grey,
+                                                           aug_type = cfg.hspc.aug_type,
                                                            ninety_five_perc_area = use_cell_p95)
-    if args.cht_nd2_chan is not None:
-        cht_ext = ".nd2"
-    else:
-        cht_ext = ".png"
 
-    ## loading all variables for train_dims for each model
-    retrained_cht_json_path = str(retrained_cht_model_path).replace("_ckpt.pth", ".json")
+    ## infer extension used for "full img" listing
+    cht_ext = ".nd2" if args.cht_nd2_chan is not None else ".png"
+
+     ## train_dim values: prefer reading from the newly produced jsons
+    def _read_train_dim_from_model_json(ckpt_path: Path) -> int:
+        meta_p = Path(str(ckpt_path).replace("_ckpt.pth", ".json"))
+        with meta_p.open("r") as f:
+            d = json.load(f)
+        td = d.get("train_dim")
+        if td is None:
+            raise KeyError(f"{meta_p} missing 'train_dim'")
+        return int(td)
     
-    with open(retrained_cht_json_path, "r") as f:
-        retrained_cht_meta = json.load(f)
-    cht_train_dim = int(retrained_cht_meta.get("train_dim")) 
-      ## if we have a large cht model trained   
+    cht_train_dim = _read_train_dim_from_model_json(Path(retrained_cht_model_path))
+    hspc_train_dim = _read_train_dim_from_model_json(Path(retrained_hspc_model_path))
+    
     large_cht_train_dim = None
-    if globals().get("retrained_large_cht_model_path"):
-        retrained_large_cht_json = str(retrained_large_cht_model_path).replace("_ckpt.pth", ".json")
-        with open(retrained_large_cht_json, "r") as f:
-            retrained_large_meta = json.load(f)
-        large_cht_train_dim = int(retrained_large_meta.get("train_dim"))
-      ## for hspc model
-    retrained_hspc_json_path = str(retrained_hspc_model_path).replace("_ckpt.pth", ".json")
-    with open(retrained_hspc_json_path, "r") as f:
-        retrained_hspc_meta = json.load(f)
-    hspc_train_dim = int(retrained_hspc_meta.get("train_dim"))
-
+    large_used = retrained_large_cht_model_path is not None
+    if large_used:
+        large_cht_train_dim = _read_train_dim_from_model_json(Path(retrained_large_cht_model_path))
+    
+    # starting checkpoint paths used for initialization (from cfg)
+    cht_start_ckpt = cfg.cht.checkpoint_path
+    hspc_start_ckpt = cfg.hspc.checkpoint_path
+    cht_large_start_ckpt = cfg.cht_large.checkpoint_path if cfg.cht_large else None
+    
+    now = datetime.now()
     global_dict = {
-        "date":  datetime.now().strftime("%m_%d_%Y"),
-        "time": datetime.now().strftime("%H:%M:%S"),
-        "mach_date_time": datetime.now().isoformat(timespec="seconds"),
+        "date": now.strftime("%m_%d_%Y"),
+        "time": now.strftime("%H:%M:%S"),
+        "mach_date_time": now.isoformat(timespec="seconds"),
         "user": getpass.getuser(),
+    
         "img_dir": str(img_dir),
         "inf_dir": str(inf_dir),
-        "train_size": count_imgs(Path(inf_dir) / "full_img_split"/ "train", ext=cht_ext),
-        "test_size": count_imgs(Path(inf_dir) / "full_img_split"/ "test", ext=cht_ext),
-        "validation_size": count_imgs(Path(inf_dir) / "full_img_split"/ "validation", ext=cht_ext),
-        "train_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "train", extensions = (cht_ext,)),
-        "test_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "test", extensions = (cht_ext,)),
-        "validation_full_imgs": list_images(Path(inf_dir) / "full_img_split"/ "validation", extensions = (cht_ext,)),
-        "cht_final_dim": int(cht_final_dim),
-        "patch_height": int(patch_height),
-        "med_cell_area": float(use_cell_med),
-        "cutoff": int(args.cutoff),
-        "ninety_five_perc_area": float(use_cell_p95),
-        "validation_ap_metrics_csv": validation_met_path,
+    
+        "train_size": count_imgs(inf_dir / "full_img_split" / "train", ext=cht_ext),
+        "test_size": count_imgs(inf_dir / "full_img_split" / "test", ext=cht_ext),
+        "validation_size": count_imgs(inf_dir / "full_img_split" / "validation", ext=cht_ext),
+    
+        "train_full_imgs": list_images(inf_dir / "full_img_split" / "train", extensions=(cht_ext,)),
+        "test_full_imgs": list_images(inf_dir / "full_img_split" / "test", extensions=(cht_ext,)),
+        "validation_full_imgs": list_images(inf_dir / "full_img_split" / "validation", extensions=(cht_ext,)),
+    
+        # geometry actually used
+        "cht_final_dim": int(cht_dim_for_assembly),
+        "patch_height": int(patch_height_local),
+        "cutoff": (int(cutoff) if cutoff is not None else None),
+    
+        # hspc post-proc parameters actually used
+        "med_cell_area": (float(use_cell_med) if use_cell_med is not None else None),
+        "ninety_five_perc_area": (float(use_cell_p95) if use_cell_p95 is not None else None),
+    
+        "validation_ap_metrics_csv": str(validation_met_path) if validation_met_path is not None else None,
+    
         "cht_model": {
-            "train_dim": cht_train_dim,
-            "image_type": args.cht_starting_model,
-            "architecture": getattr(args, "cht_model_architecture", "Unet"),
-            "aug_type": getattr(args, "cht_aug_type", None),
-            "rgb_to_grey": getattr(args, "cht_rgb_to_grey", None),
+            "train_dim": int(cht_train_dim),
+            "image_type": args.cht_starting_model,  # keep user-selected label
+            "architecture": cfg.cht.architecture,
+            "aug_type": cfg.cht.aug_type,
+            "rgb_to_grey": cfg.cht.rgb_to_grey,
+    
+            # training knobs
             "learning_rate": float(args.cht_lr),
             "batch_size": int(args.cht_batch_size),
             "train_aug_multiply": int(args.cht_train_aug_multiply),
             "number_non_improve": int(args.cht_number_non_improve),
-            "cellprob_threshold": cht_high_threshold,
-            "starting_model": str(cht_model_path) if cht_model_path is not None else None,
+    
+            # results
+            "cellprob_threshold": float(cht_high_threshold),
+            "starting_model": str(cht_start_ckpt) if cht_start_ckpt is not None else None,
             "checkpoint_path": str(retrained_cht_model_path),
-            "json_path": (str(retrained_cht_model_path)).replace("_ckpt.pth", ".json")
-        }, 
+            "json_path": str(retrained_cht_model_path).replace("_ckpt.pth", ".json"),
+        },
+    
         "cht_model_large": {
-            "train_dim": large_cht_train_dim,
-            "used": bool(globals().get("retrained_large_cht_model_path")),
-            "starting_model": str(large_cht_model_path) if large_cht_model_path is not None else None,
-            "architecture": getattr(args, "cht_model_architecture", "Unet"),
-            "cellprob_threshold": (
-                float(globals().get("large_cht_high_threshold"))
-                if globals().get("large_cht_high_threshold") is not None else None),
-            "checkpoint_path": (
-                str(globals().get("retrained_large_cht_model_path"))
-                if globals().get("retrained_large_cht_model_path") else None),
-            "json_path": (
-                str(globals().get("retrained_large_cht_model_path")).replace("_ckpt.pth", ".json")
-                if globals().get("retrained_large_cht_model_path") else None)},
+            "used": bool(large_used),
+            "train_dim": (int(large_cht_train_dim) if large_cht_train_dim is not None else None),
+            "image_type": args.cht_starting_model,  # same label
+            "architecture": (cfg.cht_large.architecture if cfg.cht_large else cfg.cht.architecture),
+            "aug_type": (cfg.cht_large.aug_type if cfg.cht_large else cfg.cht.aug_type),
+            "rgb_to_grey": (cfg.cht_large.rgb_to_grey if cfg.cht_large else cfg.cht.rgb_to_grey),
+    
+            # training knobs (same args)
+            "learning_rate": float(args.cht_lr),
+            "batch_size": int(args.cht_batch_size),
+            "train_aug_multiply": int(args.cht_train_aug_multiply),
+            "number_non_improve": int(args.cht_number_non_improve),
+    
+            # results (None if not used)
+            "cellprob_threshold": (float(large_cht_high_threshold) if large_cht_high_threshold is not None else None),
+            "starting_model": str(cht_large_start_ckpt) if cht_large_start_ckpt is not None else None,
+            "checkpoint_path": (str(retrained_large_cht_model_path) if large_used else None),
+            "json_path": (str(retrained_large_cht_model_path).replace("_ckpt.pth", ".json") if large_used else None),
+        },
+    
         "hspc_model": {
-            "train_dim": hspc_train_dim,
-            "cellprob_threshold": hspc_high_threshold,
+            "train_dim": int(hspc_train_dim),
             "image_type": args.hspc_starting_model,
-            "architecture": getattr(args, "hspc_model_architecture", "Unet"),
-            "aug_type": getattr(args, "hspc_aug_type", None),
-            "rgb_to_grey": getattr(args, "hspc_rgb_to_grey", None),
+            "architecture": cfg.hspc.architecture,
+            "aug_type": cfg.hspc.aug_type,
+            "rgb_to_grey": cfg.hspc.rgb_to_grey,
+    
+            # training knobs
             "learning_rate": float(args.hspc_lr),
             "batch_size": int(args.hspc_batch_size),
             "train_aug_multiply": int(args.hspc_train_aug_multiply),
             "number_non_improve": int(args.hspc_number_non_improve),
-            "starting_model": str(hspc_model_path) if hspc_model_path is not None else None,
+    
+            # results
+            "cellprob_threshold": float(hspc_high_threshold),
+            "starting_model": str(hspc_start_ckpt) if hspc_start_ckpt is not None else None,
             "checkpoint_path": str(retrained_hspc_model_path),
-            "json_path": (str(retrained_hspc_model_path)).replace("_ckpt.pth", ".json")
-    }    
+            "json_path": str(retrained_hspc_model_path).replace("_ckpt.pth", ".json"),
+        },
     }
-
-    ## save JSON
-    mdy = datetime.now().strftime("%m_%d_%Y")
-    out_json = Path(inf_dir) / f"train_zebrafish_counter_{mdy}.json"
-    with open(out_json, "w") as f:
+    
+    mdy = now.strftime("%m_%d_%Y")
+    out_json = inf_dir / f"train_zebrafish_counter_{mdy}.json"
+    with out_json.open("w") as f:
         json.dump(global_dict, f, indent=2)
+    
     print(f"Metadata saved to {out_json}:\n this .json is what is provided to run_unet")
-    return 0
 
 def main(argv=None):
     parser = build_parser()
