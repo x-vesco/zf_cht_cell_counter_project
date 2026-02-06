@@ -174,7 +174,7 @@ def build_parser():
         help=(
             "Color used for the CHT tissue when loading .nd2 files. "
             "R/G/B: map a single ND2 channel into that RGB slot (dataset decides which ND2 channel index). "
-            "GREY: collapse ND2 to grayscale (then typically replicated to 3 channels for the model)."
+            "GREY: collapse ND2 to grayscale"
         ),
     )
     parser.add_argument(
@@ -184,7 +184,7 @@ def build_parser():
         help=(
             "Color used for the HSPCells when loading .nd2 files. "
             "R/G/B: map a single ND2 channel into that RGB slot (dataset decides which ND2 channel index). "
-            "GREY: collapse ND2 to grayscale (then typically replicated to 3 channels for the model)."
+            "GREY: collapse ND2 to grayscale"
         ),
     )
     parser.add_argument(

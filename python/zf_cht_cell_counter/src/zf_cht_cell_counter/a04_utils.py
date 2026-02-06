@@ -697,6 +697,54 @@ def map_rois_full_to_canvas_simple(  # (N,2) as [[x,y],...] in ORIGINAL full ima
     print(y,x)
     return np.column_stack([y, x])
 
+def cc_watershed_cellwise(
+    img_np: np.ndarray,
+    yb: np.ndarray,
+    *,
+    min_distance: int,
+    thr_rel: float = 0.0,
+):
+    cc = sk_label(yb, return_num=False) ##  connected components
+    out = np.zeros_like(cc, dtype=np.int32) ## output 
+
+    next_id = 1 ## counter for ID
+    sub_to_cc = {}  # optional: map new_id -> original cc label
+
+    for lab in range(1, int(cc.max()) + 1):
+        region = (cc == lab) ## only where at index
+        if not np.any(region): ## skip if no pixels
+            continue
+
+        # only peaks inside this CC
+        coords = peak_local_max(
+            image=img_np,
+            labels=region.astype(np.int32),
+            min_distance=min_distance,
+            threshold_rel=thr_rel,
+            exclude_border=False,
+        )
+
+        # if 0 or 1 peak, keep as CC label
+        if coords.shape[0] <= 1:
+            out[region] = next_id
+            sub_to_cc[next_id] = lab
+            next_id += 1
+            continue
+
+        # many peaks -> watershed split INSIDE THIS CC ONLY
+        local_max = np.zeros_like(region, dtype=bool)
+        local_max[tuple(coords.T)] = True
+        markers = ndi.label(local_max)[0]
+        ws = watershed(-img_np, markers=markers, mask=region)
+        
+        # ws pieces written into new np out w/ new labels
+        for k in range(1, int(ws.max()) + 1):
+            out[ws == k] = next_id
+            sub_to_cc[next_id] = lab
+            next_id += 1
+
+    return out, cc
+
 def segment_cells_watershed_from_probs_rel(
     *,
     img_np: np.ndarray,
@@ -705,9 +753,9 @@ def segment_cells_watershed_from_probs_rel(
     med_cell_area: float,
     ninety_five_perc_area: float,
     cht_binary_np: Optional[np.ndarray] = None,
-    thr_percentile: float = 50.0, ## percentile to 50th 
-    minsize_frac_area: float = 0.25, ## minimal fraction area
-    min_distance_frac_radius: float = 0.33333333, ## minimum frac of cell radius to count as diff points in watershed
+    thr_percentile: float = 75, ## percentile to 750th 
+    minsize_frac_area: float = 0.05, ## minimal fraction area
+    min_distance_frac_radius: float = 0.25, ## minimum frac of cell radius to count as diff points in watershed
     niter: int = 20,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
@@ -728,9 +776,8 @@ def segment_cells_watershed_from_probs_rel(
             raise ValueError("cht_binary_np must match probabilty shape")
         yb &= (cht_binary_np > 0)
         
-        
     if med_cell_area is not None and math.isfinite(float(med_cell_area)):
-        # remove small objects
+        # remove small objects -- 4 is just  small for any cell to be confident
         min_size_px = max(4, int(round(minsize_frac_area * float(med_cell_area))))
     else:
         min_size_px = 4 
@@ -742,39 +789,16 @@ def segment_cells_watershed_from_probs_rel(
 
         return empty, empty, empty
 
-    # 3) connected components for label-wise peak selection
-    cc_label_mask = sk_label(yb, return_num=False)
-    n_cc = int(cc_label_mask.max())
-
-    # 4) min_distance from fraction of cell radius
+    ## min_distance from fraction of cell radius
     cell_radius = float(np.sqrt(float(med_cell_area) / np.pi))
     min_distance = max(1, int(round(min_distance_frac_radius * cell_radius)))
 
-    # 5) convert percentile intensity -> threshold_rel (0..1)
-    vals = img_np[yb]
-    vmax = float(np.max(vals)) if vals.size else 0.0
-    vperc = float(np.percentile(vals, thr_percentile)) if vals.size else 0.0
-    thr_rel = 0.0 if vmax <= 1e-12 else float(np.clip(vperc / (vmax + 1e-12), 0.0, 1.0))
-
-    coords = peak_local_max(
-        img_np,
-        labels=cc_label_mask,
-        min_distance=min_distance,
-        exclude_border=False,
+    watershed_mask, cc_label_mask = cc_watershed_cellwise(
+                                        img_np=img_np,
+                                        yb=yb,
+                                        min_distance=min_distance,
+                                        thr_rel=thr_percentile,
     )
-
-    local_max = np.zeros_like(yb, dtype=bool)
-    if coords.size:
-        local_max[tuple(coords.T)] = True
-    markers = ndi_label(local_max)[0]
-
-    # if no peaks found
-    if markers.max() == 0:
-        markers = cc_label_mask.copy()
-
-    watershed_mask = watershed(-img_np, markers=markers, mask=yb)
-    watershed_mask, _, _ = relabel_sequential(watershed_mask)
-
     fps_mask = fps_whole_one_img(
         wshd_mask=watershed_mask,
         img_np=img_np,

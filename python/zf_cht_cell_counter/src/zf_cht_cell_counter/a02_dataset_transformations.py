@@ -69,7 +69,8 @@ class InferenceDataset(Dataset):
         self.nd2_rgb_index = nd2_rgb_index
         self.rgb_to_grey = rgb_to_grey
         self.aug_type = aug_type ## adding in augmentation type 
-        self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(self.nd2_chan, self.rgb_to_grey)
+        self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
+                                                       current_rgb_to_grey = self.rgb_to_grey)
         
         if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
@@ -281,7 +282,8 @@ class TailDataset(Dataset):
         self.nd2_chan = nd2_chan
         self.nd2_rgb_index = nd2_rgb_index
         self.rgb_to_grey = rgb_to_grey
-        self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(self.nd2_chan, self.rgb_to_grey)
+        self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
+                                                       current_rgb_to_grey = self.rgb_to_grey)
         
         if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = utils._require_nd2() ## fail fast if needed
@@ -668,10 +670,11 @@ class TailDataset(Dataset):
         if mask_type == "tail":
             mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
             mask = (mask > 0).long()
-            cht_binary = torch.zeros_like(mask, dtype=torch.int8)
+            cht_binary = torch.zeros_like(mask, dtype=torch.float32)
         elif mask_type == "hspc":
             mask_np = np.load(mask_path, allow_pickle=True).astype(np.int32)
-            mask = torch.from_numpy(mask_np)
+            mask_np = np.ascontiguousarray(mask_np, dtype=np.int32)
+            mask = torch.from_numpy(mask_np.copy())
             cht_mask_path = str(img_path).replace(ref_ext, "_mask.png")
             cht_tensor = decode_image(cht_mask_path, mode=ImageReadMode.GRAY)
             cht_binary = (cht_tensor > 0).to(torch.float32)
@@ -681,7 +684,8 @@ class TailDataset(Dataset):
         wgt_npy_path = str(img_path).replace(ref_ext, "_weight.npy")
         if os.path.exists(wgt_npy_path):
             wgt_np = np.load(wgt_npy_path, allow_pickle=True).astype(np.float32)
-            wgt_t = torch.from_numpy(wgt_np).to(torch.float32)  # HxW (or 1xHxW depending on file)
+            wgt_np = np.ascontiguousarray(wgt_np, dtype=np.float32)
+            wgt_t = torch.from_numpy(wgt_np.copy()) # HxW (or 1xHxW depending on file)
         else:
             if mask_type == "tail":
                 wgt_t = torch.ones((mask.shape[-2], mask.shape[-1]), dtype=torch.float32)

@@ -4,10 +4,10 @@ from typing import Any, Dict, Optional, Union, Literal, Tuple, Mapping
 import json
 
 KEYENCE_GLOBAL_DEFAULT = {
-  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv/train_zebrafish_counter_01_18_2026.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv/best_stdgreyconv_normalize_original_01_18_2026_patches_normalize_originalX3e-4Xstdgreyconv_weight_hspc.json",
-  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv/train_zebrafish_counter_01_18_2026.json",
-  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv/best_stdgreyconv_normalize_original_01_18_2026_full_img_split_weight_tail.json"
+  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/train_zebrafish_counter_01_18_2026.json",
+  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/best_pick_red_original_01_18_2026_patches_originalX3e-4Xpick_red_weight_hspc.json",
+  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/train_zebrafish_counter_01_18_2026.json",
+  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/best_pick_red_original_01_18_2026_full_img_split_weight_tail.json"
 }
 
 CS_GLOBAL_DEFAULT = {

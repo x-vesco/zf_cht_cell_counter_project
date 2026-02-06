@@ -2,7 +2,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torchvision.transforms.functional as TF
-
+import torch.nn.functional as F
 ## Many of the basic U-Net functions were from https://medium.com/@fernandopalominocobo/mastering-u-net-a-step-by-step-guide-to-segmentation-from-scratch-with-pytorch-6a17c5916114
 ##------------------------START OF SAID FUNCTIONS-------------------------------
 class DoubleConv(nn.Module):
@@ -194,7 +194,7 @@ class AttentionUpSample(nn.Module):
 class Attention_Unet(nn.Module):
     def __init__(self, in_channels, num_classes, rgb_to_grey: str):
         super().__init__()
-        
+
         self.rgb_to_grey = rgb_to_grey
         # Handle the two grayscale modes:
         if self.rgb_to_grey == 'learn_grey':
@@ -412,3 +412,113 @@ class R2U_Net(nn.Module):
         d1 = self.Conv_1x1(d2)
 
         return d1
+
+
+class ConvBNAct(nn.Module): ## ConvBNAct = Convolution --> BatchNorm --> Activation
+    def __init__(self, in_ch, out_ch, k=3, p=1):
+        super().__init__()
+
+        self.block = nn.Sequential(
+            nn.Conv2d(in_ch, out_ch, kernel_size=k, padding=p, bias=False),
+            Norm(out_ch),
+            nn.ReLU(inplace=True),
+        )
+
+    def forward(self, x):
+        return self.block(x)
+
+
+class DecoderBlock(nn.Module):
+    def __init__(self, in_ch, skip_ch, out_ch):
+        super().__init__()
+        # after upsample, concat with skip => in_ch + skip_ch
+        self.conv1 = ConvBNAct(in_ch + skip_ch, out_ch)
+        self.conv2 = ConvBNAct(out_ch, out_ch)
+
+    def forward(self, x, skip):
+        x = F.interpolate(x, size=skip.shape[-2:], mode="bilinear", align_corners=False)
+        x = torch.cat([x, skip], dim=1)
+        x = self.conv1(x)
+        x = self.conv2(x)
+        return x
+
+
+class ResUNet(nn.Module):
+    """
+    ResNet encoder + UNet decoder.
+    - in_channels: 1 or 3
+    - num_classes: output channels (1 for logits mask, or K for multiclass)
+    """
+    def __init__(self, in_channels=1, num_classes=1, backbone="resnet18", pretrained=True, rgb_to_grey: str = "rgb"):
+        super().__init__()
+        
+        ## only needed if doing ResUNet
+        from torchvision.models import resnet18, resnet50, ResNet18_Weights, ResNet50_Weights
+        assert backbone in ("resnet18", "resnet50")
+        
+        # Handle the two grayscale modes:
+        if self.rgb_to_grey in {"none", "rgb", "rep_red", "rep_green", "rep_blue"}:
+            in_channels = 3
+        elif self.rgb_to_grey in {"stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
+            in_channels = 1
+            print(f"USING {in_channels} CHANNELS")
+        else:
+            raise ValueError(f"Unsupported rgb_to_grey mode: {self.rgb_to_grey}")
+
+        ## encoder  (RESNET)
+        if backbone == "resnet18":
+            weights = ResNet18_Weights.DEFAULT if pretrained else None
+            enc = resnet18(weights=weights)
+            enc_chs = [64, 64, 128, 256, 512]
+        else:
+            weights = ResNet50_Weights.DEFAULT if pretrained else None
+            enc = resnet50(weights=weights)
+            enc_chs = [64, 256, 512, 1024, 2048]
+
+        # adapt conv for grayscale if needed
+        # makes encoders and its intital weights applicable for 1 chan
+        if in_channels == 1:
+            old = enc.conv1
+            enc.conv1 = nn.Conv2d(
+                1, old.out_channels,
+                kernel_size=old.kernel_size,
+                stride=old.stride,
+                padding=old.padding,
+                bias=False
+            )
+            #  averaging RGB weights if greyscale or 1 channel
+            if pretrained and weights is not None:
+                with torch.no_grad():
+                    enc.conv1.weight[:] = old.weight.mean(dim=1, keepdim=True)
+
+        self.encoder = enc
+        ## this is the decoder
+        # x0: after conv1+bn+relu (H/2)
+        # x1: after layer1 (H/4)  (because maxpool before layer1), x2: after layer2 (H/8), x3: after layer3 (H/16), x4: after layer4  (H/32)
+        self.dec4 = DecoderBlock(in_ch=enc_chs[4], skip_ch=enc_chs[3], out_ch=256)
+        self.dec3 = DecoderBlock(in_ch=256,       skip_ch=enc_chs[2], out_ch=128)
+        self.dec2 = DecoderBlock(in_ch=128,       skip_ch=enc_chs[1], out_ch=64)
+        self.dec1 = DecoderBlock(in_ch=64,        skip_ch=enc_chs[0], out_ch=64)
+
+        # final up to input resolution (x0 is H/2, so one more upsample gives H)
+        self.head = nn.Conv2d(64, num_classes, kernel_size=1)
+
+    def forward(self, x):
+        # ---- encoder forward with skips ----
+        # stem
+        x0 = self.encoder.relu(self.encoder.bn1(self.encoder.conv1(x)))   # H/2, 64
+        x1p = self.encoder.maxpool(x0)                                     # H/4
+        x1 = self.encoder.layer1(x1p)                                      # H/4, 64
+        x2 = self.encoder.layer2(x1)                                       # H/8, 128
+        x3 = self.encoder.layer3(x2)                                       # H/16, 256
+        x4 = self.encoder.layer4(x3)                                       # H/32, 512
+
+        # ---- decoder ----
+        d4 = self.dec4(x4, x3)                                             # -> H/16
+        d3 = self.dec3(d4, x2)                                             # -> H/8
+        d2 = self.dec2(d3, x1)                                             # -> H/4
+        d1 = self.dec1(d2, x0)                                             # -> H/2
+
+        out = F.interpolate(d1, scale_factor=2, mode="bilinear", align_corners=False)  # -> HxW
+        out = self.head(out)                                               # logits
+        return out

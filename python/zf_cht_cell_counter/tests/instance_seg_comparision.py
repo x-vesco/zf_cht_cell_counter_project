@@ -20,18 +20,23 @@ from zf_cht_cell_counter.a02_dataset_transformations import path_to_np_rgbconv
 mdy = datetime.now().strftime("%m%d%y")
 
 ## expand path - list all files in directory
-root_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/full_img_split/train')
+uw_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/uw_images_training_green2/full_img_split/train')
+keyence_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv/full_img_split/train')
+root_dir = keyence_dir
+
 all_files = os.listdir(root_dir)
 
 ## output path
 output_path = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output')
 
+grandparent_dir = os.path.basename(os.path.dirname(os.path.dirname(root_dir)))
 ## using parent dir name b/c more descriptive
-output_file = (f"comparing_instance_seg_metrics_{os.path.basename(os.path.dirname(root_dir))}_{mdy}.csv")
+output_file = (f"comparing_instance_seg_metrics_{grandparent_dir}_{mdy}.csv")
 output_csv = os.path.join(output_path, output_file)
 
 root_names = sorted({
     f.removesuffix("_mask.png") if f.endswith("_mask.png")
+    else f.removesuffix("_full.png") if f.endswith("_full.png")
     else f.removesuffix(".json") if f.endswith(".json")
     else f.removesuffix(".tif") if f.endswith(".tif")
     else f.removesuffix(".png") if f.endswith(".png")
@@ -215,10 +220,6 @@ def eval_combo_cached(
             min_distance_frac_radius=min_distance_frac_radius,
             niter=niter,
         )
-
-        # IMPORTANT: your original used seg_npy_flt but that wasn't defined.
-        # Here we pass y_probs (same thing: binary-0.1 float map).
-
         for thresh in thresholds:
             ap_recop, tp_recop, fp_recop, fn_recop = [to_scalar_float(v) for v in utils.average_precision(seg, recop_mask, threshold=thresh)]
             ap_cc, tp_cc, fp_cc, fn_cc       = [to_scalar_float(v) for v in utils.average_precision(seg, cc_label_mask, threshold=thresh)]
@@ -244,22 +245,18 @@ def eval_combo_cached(
             })
 
         if print_image:
-            # keep your plotting block here if you want, but DO NOT do it during full grid search
+            # IF WANTED TO ADD IN PRINTING
             pass
 
     return rows
 
-
-# -----------------------
-# root_names: filter None
-# -----------------------
 root_names = [rn for rn in root_names if rn is not None]
 
 grid = {
     "min_distance_frac_radius": [0.25, 0.5, 0.75],
     "minsize_frac_area": [0.01, 0.02, 0.05],
     "thr_percentile": [25, 50, 75],
-    "rgb_to_grey": ["pick_red", "stdgreyconv"],
+    "rgb_to_grey": ["pick_green", "stdgreyconv"],
     "aug_type": ["original", "normalize_original"],
 }
 thresholds = [0.25, 0.5, 0.75]

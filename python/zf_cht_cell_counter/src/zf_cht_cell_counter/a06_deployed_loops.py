@@ -194,7 +194,14 @@ def train_unet(root_dir,
                              shuffle=False, 
                              num_workers=8,
                              persistent_workers=True)
+    stat_loader = DataLoader(
+                            train_dataset,
+                            batch_size=1,      
+                            shuffle=False,
+                            num_workers=0,   
+                            pin_memory=False)
 
+                             
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
   
@@ -205,7 +212,7 @@ def train_unet(root_dir,
         dims.append((int(imgk.shape[-2]), int(imgk.shape[-1])))
 
     if mask_type == "hspc":
-        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95_from_loader(train_loader)
+        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95_from_loader(stat_loader)
         
     # ensure all same + square
     hws = set(dims)
@@ -218,12 +225,16 @@ def train_unet(root_dir,
 
     
     # using Adam optomizer 
-    if implementation == "attention":
+    if implementation == "small_UNet":
+        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "attention":
         model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     elif implementation == "r2unet":
         model = model_arch.R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "small_UNet":
-        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "resnet18_resunet":
+        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet18", rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "resnet50_resunet":
+        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet50", rgb_to_grey=rgb_to_grey).to(device)
     else:    
         model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     

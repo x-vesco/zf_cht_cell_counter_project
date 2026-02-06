@@ -115,6 +115,12 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
         return x[1:2]
     if rgb_to_grey == "pick_blue":
         return x[2:3]
+    if rgb_to_grey == "rep_red":
+        return x[0:1].expand(3, -1, -1)
+    if rgb_to_grey == "rep_green":
+        return x[1:2].expand(3, -1, -1)
+    if rgb_to_grey == "rep_blue":
+        return x[2:3].expand(3, -1, -1)
 
     if rgb_to_grey == "auto": ## from CHAT-GPT
         v = x.flatten(1).var(dim=1)

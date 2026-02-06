@@ -6,8 +6,10 @@ library(patchwork)
 library(cowplot)
 
 ## ground truth
-## gtruth_chemscreen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_train_011926.csv")
-gtruth_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_full_img_split_012126.csv")
+# gtruth_chemscreen <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_train_011926.csv")
+# gtruth_uw <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_full_img_split_020426.csv")
+# gtruth_uw_updated <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_uw_images_training_green2_020426.csv")
+gtruth_keyence <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/comparing_instance_seg_metrics_normalize_originalX3e-4Xstdgreyconv_020426.csv")
 
 metric_hash <- c(
   'ap'="Precision",
@@ -82,7 +84,7 @@ lm_keyence <- lm(f1 ~ factor(inst_type) + factor(rgb_to_grey) + factor(aug_type)
 summary(lm_keyence)
 
 fps_05_f <- ith05 %>%
-  filter(inst_type == "fps") |>
+  filter(inst_type == "fps" & rgb_to_grey  == "stdgreyconv") |>
   mutate(
     rgb_to_grey = factor(rgb_to_grey),
     aug_type = factor(aug_type),
@@ -92,11 +94,11 @@ fps_05_f <- ith05 %>%
   )
 
 lm_keyence_fps <- lm(
-  f1 ~ rgb_to_grey + aug_type + thr_percentile + minsize_frac_area + min_distance_frac_radius,
+  f1 ~ aug_type + thr_percentile + minsize_frac_area + min_distance_frac_radius,
   data = fps_05_f
 )
 
-# prediction grid = all unique factor combos in your data
+# prediction grid: all unique factor combos in data
 newdat <- fps_05_f %>%
   distinct(rgb_to_grey, aug_type, thr_percentile, minsize_frac_area, min_distance_frac_radius) %>%
   mutate(
@@ -118,12 +120,9 @@ ggplot(pred_df, aes(x = combo, y = fit, color = interaction(rgb_to_grey, aug_typ
   geom_point() +
   geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.15) +
   coord_flip() +
-  labs(x = "thr_percentile | minsize_frac_area | min_distance_frac_radius",
+  labs(x = "thr_percentile|minsize_frac_area|min_distance_frac_radius",
        y = "Predicted f1 (± 95% CI)")
-
-
 
 inst_labs <- c(cc = "Connected\nComponents",
                recop = "Cellpose\nCompute Masks",
                fps = "Watershed + FPS")
-
