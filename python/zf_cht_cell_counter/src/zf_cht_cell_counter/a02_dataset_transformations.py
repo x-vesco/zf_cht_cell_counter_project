@@ -52,7 +52,19 @@ def size_filter(path, cutoff_small, cutoff_large, direction):
 
     else:
         raise ValueError(f"Unknown direction: {direction}")
-      
+
+def load_image_tensor(path: str, *, nd2_rgb_index: Optional[str], out_mode="float01"):
+    path_lower = path.lower()
+    if nd2_rgb_index is not None and path_lower.endswith(".nd2"):
+        arr = utils.one_channel_mip_nd2(file=path, nd2_rgb_index=nd2_rgb_index, out_mode=out_mode)
+        t = TF.to_tensor(arr) # CHW float
+        if t.ndim == 2: t = t.unsqueeze(0)
+        return t
+
+    t = decode_image(path, mode=ImageReadMode.RGB)  # uint8 CHW
+    t = TF.convert_image_dtype(t, torch.float32)   # float 0-1
+    return t
+
 class InferenceDataset(Dataset):
     def __init__(self, 
                 image_dir, 
@@ -163,9 +175,9 @@ class InferenceDataset(Dataset):
       
         img_tensor = TF.pad(img_tens, padding=padding, fill=0)  # [L, T, R, B]
 
-        if self.limiting_dim_16 >= 1056:
+        if self.limiting_dim_16 >= 1024:
             #  compute the new height/width
-            target = min(1056, math.ceil(self.limiting_dim_16 / 32) * 16)
+            target = min(1024, math.ceil(self.limiting_dim_16 / 32) * 16)
             # defining  resize transforms:
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
             # image_tensor is already a Tensor (C,H,W) in [0..1]:
@@ -211,6 +223,7 @@ class InferenceDataset(Dataset):
         return len(self.image_paths)
 
     def __getitem__(self, idx):
+  
       img_path = str(self.image_paths[idx])
   
       if self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
@@ -634,7 +647,7 @@ class TailDataset(Dataset):
             wgt_patch  = resize_mask(wgt_patch)
             cht_binary  = resize_mask(cht_binary)
 
-        if self.aug_type in ("normalize_rotation", "normalize_original"):
+        if "normalize" in self.aug_type:
             image_patch = normalize9999(image_patch, channel_axis=0)  # CHW tensor in, CHW tensor out
             
         return image_patch, mask_patch, padding, wh_og_dim, cht_binary, wgt_patch

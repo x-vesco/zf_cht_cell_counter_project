@@ -17,6 +17,7 @@ from torchvision.io import decode_image, ImageReadMode
 
 from . import a04_utils as utils
 from .a02_dataset_transformations import path_to_np_rgbconv
+from .a08_io_utils import normalize9999
 
 def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
     y0 = (cht_final_dim - patch_height) // 2
@@ -108,7 +109,9 @@ def create_crops(img,
                  center_r, 
                  center_c, 
                  cht_final_dim, 
-                 patch_dir):
+                 patch_dir, 
+                 aug_type: str):
+
     half_cht_dim = cht_final_dim // 2
     half_patch_dim = patch_height // 2
     ## bounding box dimensions dealing with sizing issues
@@ -149,6 +152,14 @@ def create_crops(img,
         raise ValueError(f"Expected 2D or 3D crop_img, got shape {crop_img.shape}")
     ## now actually pad
     crop_and_pad_img = np.pad(crop_img, pad_width, mode="constant")
+    
+    ## creating normalized region
+    normalize_crop_pad_img = None
+    if "normalize" in aug_type:
+        normalize_crop_pad_img = normalize9999(
+            crop_and_pad_img,
+            channel_axis=(-1 if crop_and_pad_img.ndim == 3 else None)
+        )
 
     if seg_npy is not None:
         crop_cell_seg =  seg_npy[bb_minr:bb_maxr, bb_minc:bb_maxc]
@@ -164,7 +175,7 @@ def create_crops(img,
             patch_img = crop_and_pad_img[:, p[0]:p[1], :] 
         else:
             raise ValueError(f"Expected 2D or 3D crop_img, got shape {crop_img.shape}")
-
+          
         patch_mask = crop_and_pad_mask[:, p[0]:p[1]]
         stride_patch_dc = patch_height - (p[1] - p[0])
         if stride_patch_dc > 0: ## patch right side with 0s if that disconnect
@@ -185,12 +196,25 @@ def create_crops(img,
                 patch_seg_npy = np.pad(patch_seg_npy, ((0, 0), (0, stride_patch_dc)), mode='constant')
             new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
             np.save(new_seg_npy_path, patch_seg_npy)
-
+            
+        # save normalized patch too (CHT-global normalization)
+        if normalize_crop_pad_img is not None:
+            if normalize_crop_pad_img.ndim == 2:
+                patch_norm = normalize_crop_pad_img[:, p[0]:p[1]]
+            else:  ## rgb images!!
+                patch_norm = normalize_crop_pad_img[:, p[0]:p[1], :]
+        
+            if stride_patch_dc > 0:
+                if patch_norm.ndim == 2:
+                    patch_norm = np.pad(patch_norm, ((0, 0), (0, stride_patch_dc)), mode="constant")
+                else:
+                    patch_norm = np.pad(patch_norm, ((0, 0), (0, stride_patch_dc), (0, 0)), mode="constant")
+            new_norm_path = os.path.join(patch_dir, f"{root_name}{patch_suffix}_norm.npy")
+            np.save(new_norm_path, patch_norm)
 
         new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
         new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
-        ## saving mask, image, and seg_npy to new, specified directory
-        
+
         patch_img_uint8 = to_uint8_for_pil(patch_img) 
         patch_mask_uint8 = to_uint8_for_pil(patch_mask) 
         patch_img_png = Image.fromarray(patch_img_uint8)
@@ -200,12 +224,14 @@ def create_crops(img,
         
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
+                      aug_type: str,
                       patch_dir = None, 
                       patch_height = None, 
                       cht_final_dim = None, 
                       print_img = True, 
                       create_weight_maps = True,
-                      rotation_marigin = None):
+                      rotation_marigin = None
+                      ):
   """
   root_dir (str):
   In this directory we need three aspects to each image in the same directory:
@@ -449,7 +475,8 @@ def dir_image_proc_cht(root_dir,
                       center_r = center_r, 
                       center_c = center_c, 
                       cht_final_dim = cht_final_dim,
-                      patch_dir = patch_dir)
+                      patch_dir = patch_dir,
+                      aug_type = aug_type)
   
       ## getting height and width for rotated image
       height_img, width_img = img_np_rot.shape[:2]

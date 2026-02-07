@@ -80,7 +80,7 @@ def normalize9999(
             v = (arr[fg_mask] - lo) / denom_safe        # (N, C)
             out[fg_mask] = np.clip(v, 0.0, 1.0)
 
-    # Move channels back if we moved them
+    # move channels back if we moved them
     if need_move:
         out = np.moveaxis(out, -1, channel_axis)
 
