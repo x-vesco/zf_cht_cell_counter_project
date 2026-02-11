@@ -338,7 +338,6 @@ train_count \
   --cht_starting_model keyence \
   --hspc_starting_model keyence
 
-  ## LOOPS FOR ALL IMAGES (KEYENCE+CHEM SCREEN) COMBINED
 python train_micro_sam.py \
   --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches \
   --model_dir /workspace/ai_imaging_models/models/micro_sam \
@@ -355,6 +354,7 @@ CUDA_VISIBLE_DEVICES=1 python run_micro_sam.py --dir_path $HOME/network/X/Labs/B
     --final_hw 512 \
     --model_type "vit_b_lm"
 
+  ## LOOPS FOR ALL IMAGES (KEYENCE+CHEM SCREEN) COMBINED
 CUDA_VISIBLE_DEVICES=1 python train_micro_sam.py \
   --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches \
   --model_dir /workspace/ai_imaging_models/models/micro_sam \
@@ -372,4 +372,17 @@ CUDA_VISIBLE_DEVICES=1 python train_stardist.py \
   --starting_stardist_model 2D_versatile_fluo \
   --final_hw 256 \
   --total_memory 30000
+
+CUDA_VISIBLE_DEVICES=1 python SAM_by_epoch.py \
+  --parent_dir  $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches \
+  --model_save_path /workspace/ai_imaging_models/models/cellpose_sam \
+  --output_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam \
+  --flow_thresholds 0.4 0.7 1.0 \
+  --cellprob_thresholds -0.5 0.0 \
+  --learning_rates 5e-5 \
+  --max_epochs 500 \
+  --epoch_interval 10 \
+  --weight_decay 0.01 \
+  --final_hw 256 \
+  --starting_model cpsam
 

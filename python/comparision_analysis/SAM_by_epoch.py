@@ -282,8 +282,8 @@ def cli_builder() -> argparse.ArgumentParser:
     p.add_argument('--epoch_interval', type=int, default=10,
                         help='# of epochs between instance segmentation metrics analysis')
     # scalers + flags for image proccessing
-    p.add_argument("--weight_decay", type=float, default=0.01,
-                   help="Weight decay.")
+    p.add_argument("--weight_decay", type=float, default=0.1,
+                   help="Weight decay -- this is default from Cellpose docs.")
     p.add_argument("--final_hw", type=int, default=256,
                    help="Images scaled to this size for cellpose-sam")
     p.add_argument("--as_gray", action="store_true", default=False,

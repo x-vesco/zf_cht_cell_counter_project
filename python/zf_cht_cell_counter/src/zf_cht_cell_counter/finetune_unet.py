@@ -92,7 +92,7 @@ def build_parser():
                                 - tail: outputs just predicted CHT (img_mask.png) for each region                             
                                 - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
                                 """)   
-    parser.add_argument('--cht_lr', metavar='cht_learning_rate', type=float, default=5e-5,
+    parser.add_argument('--cht_lr', metavar='cht_learning_rate', type=float, default=1e-4,
                         help='how quickly CHT model learns during retraining -- default 5e-5')
     parser.add_argument('--hspc_lr', metavar='hspc_learning_rate', type=float, default=5e-5,
                         help='how quickly HSPC model learns during retraining -- default 5e-5')
@@ -112,8 +112,7 @@ def build_parser():
                         help='percentage of images used for in-training testing')
     parser.add_argument('--perc_val', metavar='percentage_validation_imgs', type=float, default=0.1,
                         help='hpercentage of images used for post-training validation')
-    parser.add_argument('--cht_aug_type', choices=['original','normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs'],
-        default='original',
+    parser.add_argument('--cht_aug_type', default='original',
         help=dedent("""\
             CHT Augmentations:
               just_rotation: ±30° rot
@@ -125,8 +124,7 @@ def build_parser():
             (Color, brightness, and intensity jitter always on)
         """)
     )
-    parser.add_argument('--hspc_aug_type', choices=['original', 'hspcs', 'normalize_original','just_rotation','normalize_rotation','flip_rotate','original_hspcs', "normalize_hspcs"],
-        default='original',
+    parser.add_argument('--hspc_aug_type', default='original',
         help=dedent("""\
             HSPC Augmentations:
               just_rotation: ±30° rot
@@ -445,8 +443,8 @@ def cli(args):
                 train_dir=inf_dir / "full_img_split" / t,
                 original_ph=int(patch_height),
                 original_cell_area=float(med_cell_area),
-                min_ph=int(patch_height),
-                max_ph=int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max),
+                min_ph= patch_height,
+                max_ph= cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max,
                 comp_area=None,
             )
             if isinstance(resize_output, int):
@@ -457,7 +455,7 @@ def cli(args):
             else:
                 raise ValueError(f"Unexpected resize output: {resize_output!r}")
     
-        use_cht_dim = int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max)
+        use_cht_dim = cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max
     
         print(f"PH cfg:{patch_height} now:{patch_height_local}, cht_final_dim={use_cht_dim}")
     
@@ -465,10 +463,12 @@ def cli(args):
             root_dir=inf_dir / "full_img_split" / t,
             cht_train_dir=inf_dir / "crop_and_rotated" / t,
             patch_dir=inf_dir / "patches" / t,
-            patch_height=int(patch_height_local),
-            cht_final_dim=int(use_cht_dim),
+            patch_height=patch_height_local,
+            cht_final_dim=use_cht_dim,
             print_img=False,
             rotation_marigin=None,
+            aug_type=cfg.hspc.aug_type,
+            rgb_to_grey=cfg.hspc.rgb_to_grey,
         )
         print("Now retraining HSPC image directory")  
     

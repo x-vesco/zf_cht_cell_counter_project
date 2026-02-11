@@ -536,9 +536,7 @@ def make_and_save_weights(dir,
                   ## saving mask as 2d np(float32) array 
                   rescale_mask = rescale_mask.astype(np.float32)
                   np.save(weight_npy_path, rescale_mask)
-                  if os.path.exists(weight_npy_path):
-                      print(f"weight map saved: {os.path.basename(weight_npy_path)}")
-      
+
                   if print_img:
                       import matplotlib
                       matplotlib.use('Agg')   

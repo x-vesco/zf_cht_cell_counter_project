@@ -17,7 +17,7 @@ from torchvision.io import decode_image, ImageReadMode
 
 from . import a04_utils as utils
 from .a02_dataset_transformations import path_to_np_rgbconv
-from .a08_io_utils import normalize9999
+from .a08_io_utils import proccess_global_norm_patches
 
 def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
     y0 = (cht_final_dim - patch_height) // 2
@@ -110,7 +110,8 @@ def create_crops(img,
                  center_c, 
                  cht_final_dim, 
                  patch_dir, 
-                 aug_type: str):
+                 aug_type: Optional[str] = None,
+                 rgb_to_grey: Optional[str] = None):
 
     half_cht_dim = cht_final_dim // 2
     half_patch_dim = patch_height // 2
@@ -153,13 +154,30 @@ def create_crops(img,
     ## now actually pad
     crop_and_pad_img = np.pad(crop_img, pad_width, mode="constant")
     
-    ## creating normalized region
     normalize_crop_pad_img = None
-    if "normalize" in aug_type:
-        normalize_crop_pad_img = normalize9999(
-            crop_and_pad_img,
-            channel_axis=(-1 if crop_and_pad_img.ndim == 3 else None)
+    do_global_norm = (
+        aug_type is not None
+        and ("normalize" in aug_type)
+        and ("global" in aug_type)
+    )
+    if do_global_norm:
+        if rgb_to_grey is None:
+            raise ValueError("rgb_to_grey must be specified if using global normalization")
+        norm_t = proccess_global_norm_patches(
+            img_np=crop_and_pad_img,
+            mask_np=crop_and_pad_mask,
+            root_name=root_name,
+            aug_type=aug_type,
+            rgb_to_grey=rgb_to_grey,
+            patch_dir=patch_dir,
         )
+        norm_np = norm_t.detach().cpu().numpy()  # CHW
+        if norm_np.ndim != 3:
+            raise ValueError(f"Expected CHW tensor from proccess_global_norm_patches, got shape {norm_np.shape}")
+        if norm_np.shape[0] == 1:
+            normalize_crop_pad_img = norm_np[0]  # HW
+        else:
+            normalize_crop_pad_img = np.transpose(norm_np, (1, 2, 0))  # HWC
 
     if seg_npy is not None:
         crop_cell_seg =  seg_npy[bb_minr:bb_maxr, bb_minc:bb_maxc]
@@ -224,7 +242,8 @@ def create_crops(img,
         
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
-                      aug_type: str,
+                      aug_type: Optional[str] = None,
+                      rgb_to_grey: Optional[str] = None,
                       patch_dir = None, 
                       patch_height = None, 
                       cht_final_dim = None, 
@@ -476,7 +495,8 @@ def dir_image_proc_cht(root_dir,
                       center_c = center_c, 
                       cht_final_dim = cht_final_dim,
                       patch_dir = patch_dir,
-                      aug_type = aug_type)
+                      aug_type = aug_type,
+                      rgb_to_grey = rgb_to_grey)
   
       ## getting height and width for rotated image
       height_img, width_img = img_np_rot.shape[:2]
@@ -854,8 +874,9 @@ def assemble_prob_maps(large_img_filepath: str,
                 reconfig_cht_seg_map)
 
 def assemble_probs_per_dir(image_dir: str, 
-                           patch_dir : str, 
+                           patch_dir : str,
                            cht_final_dim: Union[int, Tuple[int, int]],
+                           target_dir: Optional[str] = None, 
                            validation: bool = True,
                            cellprob_thresholds: list = [0.5],
                            med_cell_area: float = 10,
@@ -864,8 +885,8 @@ def assemble_probs_per_dir(image_dir: str,
                            metric_save_name = None,
                            target_sub_dir = None,
                            ext_interest: str = "_probs.npy",
-                           rgb_to_grey: str = "stdgreyconv",
                            aug_type: str = "original",
+                           rgb_to_grey: str = "rgb",
                            cutoff: Optional[int] = None):
     '''
     args:
@@ -887,9 +908,11 @@ def assemble_probs_per_dir(image_dir: str,
         os.path.expanduser(image_dir)
     if not os.path.isdir(patch_dir):
         os.path.expanduser(patch_dir)
-    target_dir = image_dir.replace(os.path.basename(image_dir), "stitched")
-    if target_sub_dir is not None:
-        target_dir = os.path.join(target_dir, target_sub_dir)
+        
+    if target_dir is None:
+        target_dir = image_dir.replace(os.path.basename(image_dir), "stitched")
+        if target_sub_dir is not None:
+            target_dir = os.path.join(target_dir, target_sub_dir)
 
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok = True)

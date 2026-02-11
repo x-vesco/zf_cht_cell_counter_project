@@ -1,0 +1,403 @@
+---
+title: "blaser_02_10"
+output: html_document
+---
+
+```{r, echo = FALSE, message = FALSE}
+library(reticulate)
+library(tidyverse)
+library(knitr)
+library(ggExtra)
+library(patchwork)
+
+use_condaenv("tail_label", required = TRUE)
+
+source("~/xavier_workspace/cellpose_r_modeling/R/plot_helpers/hash.R")
+source("~/xavier_workspace/cellpose_r_modeling/R/plot_helpers/plot_generalist_comp.R")
+```
+
+## Documentation for all combined image runs
+
+
+### Cellpose 
+
+#### Training
+```{bash}
+python SAM_by_epoch.py \
+  --parent_dir  $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches \
+  --model_save_path /workspace/ai_imaging_models/models/cellpose_sam \
+  --output_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam \
+  --flow_thresholds 0.4 0.7 1.0 \
+  --cellprob_thresholds -0.5 0.0 \
+  --learning_rates 5e-5 \
+  --max_epochs 500 \
+  --epoch_interval 10 \
+  --final_hw 256 \
+  --starting_model cpsam
+```
+
+#### Finding best model 
+```{r}
+cpsam_results <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_sam/cpsam_020926_loop_results.csv")
+
+model_int <- cpsam_results |>
+  slice_max(f1_score_0.5, n=3) |>
+  select(flow_threshold, cellprob_threshold, epoch, f1_score_0.5)
+
+## Using b/c trained for greater epochs and uses more standard ft and cpt
+use <- model_int[2,]
+
+cpsam_results |>
+  ggplot(aes(
+    x = epoch,
+    y = f1_score_0.5,
+    color = as.factor(flow_threshold),
+    shape = as.factor(cellprob_threshold)
+  )) +
+  geom_line() +
+  geom_point(size = 2) +
+  # circle the selected combo (hollow point with thick outline)
+  geom_point(
+    data = cpsam_results |>
+      dplyr::filter(
+        flow_threshold == use$flow_threshold,
+        cellprob_threshold == use$cellprob_threshold
+      ) |>
+      dplyr::filter(epoch == max(epoch)),
+    shape = 21,          # circle that can have outline
+    fill = NA,           # hollow
+    color = "black",     # outline color
+    stroke = 1.3,
+    size = 5,
+    inherit.aes = FALSE,
+    aes(x = epoch, y = f1_score_0.5)
+  ) +
+  theme_minimal()
+```
+
+#### Running model
+```{bash}
+conda activate tail_label
+python run_SAM.py \
+  --test_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation \
+  --pretrained_model $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches_cpsam_020926_lr5e-05_ft0.4_ct-0.5_ep70 \
+  --pred_path  $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_cellpose_sam \
+  --final_hw 256 \
+  --flow_threshold 0.4 \
+  --cellprob_threshold -0.5 \
+  --validation True
+```
+
+#### Stitching
+```{bash}
+python combine_instance_segs.py \
+    --image_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation \
+    --patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_cellpose_sam \
+    --save_name validation_cellpose_sam \
+    --cht_final_dim 640,1286 \
+    --cutoff 641
+```
+
+### Micro-Sam 
+
+#### Training
+```{bash}
+conda activate micro-sam_env
+python train_micro_sam.py \
+  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches \
+  --model_dir /workspace/ai_imaging_models/models/micro_sam \
+  --output_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam \
+  --dest_dir_name micro_sam_comb_all \
+  --model_type vit_b_lm \
+  --max_epochs 100 \
+  --patch_shape 512
+```
+
+#### Running Model
+```{bash}
+cp -a $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation/.  $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_micro_sam
+```
+
+```{bash}
+conda activate micro-sam_env
+CUDA_VISIBLE_DEVICES=1 python run_micro_sam.py \
+    --dir_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation \
+    --pred_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_micro_sam \
+    --model_dir /workspace/ai_imaging_models/models/micro_sam \
+    --checkpoint_name "micro_sam_comb_all_vit_b_lm_01282026" \
+    --final_hw 512 \
+    --model_type "vit_b_lm"
+```
+
+#### Stitching
+```{bash}
+python combine_instance_segs.py \
+    --image_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation \
+    --patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_micro_sam \
+    --save_name validation_micro_sam \
+    --cht_final_dim 640,1286 \
+    --cutoff 641
+```
+
+### Stardist
+
+#### Training
+```{bash}
+conda activate sdst_env
+CUDA_VISIBLE_DEVICES=1 python train_stardist.py \
+  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches \
+  --model_dir /workspace/ai_imaging_models/models/stardist \
+  --local_name all_comb_vers_fluo_2d \
+  --starting_stardist_model 2D_versatile_fluo \
+  --final_hw 256 \
+  --total_memory 30000
+```
+
+#### Running Model
+```{bash}
+mkdir -p "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_stardist"
+cp -a "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation/." \
+      "$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_stardist/"
+```
+
+```{bash}
+conda activate sdst_env
+CUDA_VISIBLE_DEVICES=1 python run_stardist.py \
+  --patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_stardist \
+  --model_dir /workspace/ai_imaging_models/models/stardist \
+  --local_name all_comb_vers_fluo_2d \
+  --final_hw 256
+```
+
+#### Stitching
+```{bash}
+python combine_instance_segs.py \
+    --image_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation \
+    --patch_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation_stardist \
+    --save_name validation_stardist \
+    --cht_final_dim 640,1286 \
+    --cutoff 641
+```
+
+
+```{r}
+chem_specs <- tibble::tribble(
+  ~method,        ~path,                                                                                                                         ~filter_fps,
+  "own_method",  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/hspcs__stdgreyconv_cellcounts_02_11_2026.csv",    TRUE,
+  "cellpose_sam", "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation_cellpose_sam_cellcounts_02_10_2026.csv", FALSE,
+  "stardist",     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation_stardist_cellcounts_02_10_2026.csv", FALSE,
+  "micro_sam",    "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation_micro_sam_cellcounts_02_10_2026.csv", FALSE
+)
+
+comb_comp <- plot_metrics_from_specs(
+  specs      = chem_specs,
+  color_map  = color_map,
+  label_map  = label_map,
+  metric_hash= metric_hash,
+  ref_df     = ref_df,
+)
+comb_comp
+```
+
+
+```{bash}
+#!/usr/bin/env bash
+set -euo pipefail
+
+conda init
+conda activate zfcc_clone
+
+IMAGE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation"
+PATCH_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/patches/validation"
+BASE_OUT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/output"
+
+for folder in "$BASE_OUT"/*; do
+  [[ -d "$folder" ]] || continue
+  name="$(basename "$folder")"
+
+  json="$(find "$folder" -type f -name '*_hspc.json' | head -n 1)"
+  [[ -n "$json" ]] || { echo "skip (no *_hspc.json): $folder"; continue; }
+
+  python combine_instance_segs.py \
+    --image_dir "$IMAGE_DIR" \
+    --patch_dir "$PATCH_DIR" \
+    --save_name "$name" \
+    --json_path "$json" \
+    --cht_final_dim "640,1286" \
+    --cutoff 641
+done
+```
+
+```{r}
+base_p <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/global_normalize_comp"
+ending_p <- "crop_and_rotated/crop_and_rotated_cellcounts_02_10_2026.csv"
+all_specs <- tibble::tribble(
+  ~method,        ~path,                                                                                                                         ~filter_fps,
+  "own_method",  file.path(base_p, "keyence/normalize_original_global", "", ending_p),    TRUE,
+  "keyence", file.path(base_p, "keyence/normalize_original", ending_p),    TRUE,
+  "stardist",     file.path(base_p, "chemscreen/normalize_original_global", ending_p),    TRUE,
+  "chem_screen",    file.path(base_p, "chemscreen/normalize_original", ending_p),    TRUE,
+)
+
+all_comp <- plot_metrics_from_specs(
+  specs      = all_specs,
+  color_map  = color_map,
+  label_map  = label_map,
+  metric_hash= metric_hash,
+  ref_df     = ref_df,
+)
+all_comp
+
+
+base_p <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/global_normalize_comp"
+ending_p <- "crop_and_rotated/crop_and_rotated_cellcounts_02_10_2026.csv"
+key_global_specs <- tibble::tribble(
+  ~method,        ~path,  ~filter_fps,
+  "global",  file.path(base_p, "keyence/normalize_original_global", "", ending_p),    TRUE,
+  "keyence", file.path(base_p, "keyence/normalize_original", ending_p),    TRUE,
+)
+
+key_global_comp <- plot_metrics_from_specs(
+  specs      = key_global_specs,
+  color_map  = color_map,
+  label_map  = label_map,
+  metric_hash= metric_hash,
+  ref_df     = ref_df,
+)
+key_global_comp
+
+
+base_p <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/global_normalize_comp"
+ending_p <- "crop_and_rotated/crop_and_rotated_cellcounts_02_10_2026.csv"
+cs_global_specs <- tibble::tribble(
+  ~method,        ~path,  ~filter_fps,
+  "global",     file.path(base_p, "chemscreen/normalize_original_global", ending_p),    TRUE,
+  "chem_screen",    file.path(base_p, "chemscreen/normalize_original", ending_p),    TRUE,
+)
+
+cs_global_comp <- plot_metrics_from_specs(
+  specs      = cs_global_specs,
+  color_map  = color_map,
+  label_map  = label_map,
+  metric_hash= metric_hash,
+  ref_df     = ref_df,
+)
+cs_global_comp
+```
+
+```{r}
+out_pth <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/global_normalize_comp/output"
+img_types = c("keyence", "chemscreen")
+aug_types = c("normalize_original_0.001", "normalize_original_0.0005", "normalize_original_global_0.001", "normalize_original_global_0.0005")
+
+met_list <- list()
+ap_list  <- list()
+
+for (img_type in img_types) {
+  interest_dir <- file.path(out_pth, img_type)
+
+  img_type2 <- if (img_type == "chemscreen") "chem_screen" else img_type
+
+  for (aug_type in aug_types) {
+    true_dir <- file.path(interest_dir, aug_type)
+
+    # ---- met df ----
+    met_files <- list.files(path = true_dir, pattern = "_met\\.csv$", full.names = TRUE)
+    if (length(met_files) > 0) {
+      met_list[[paste(img_type, aug_type, "met", sep = "__")]] <-
+        read_csv(met_files[1], show_col_types = FALSE) %>%
+        mutate(img_type = img_type2, aug_type = aug_type)
+    }
+
+    # ---- ap df ----
+    ap_files <- list.files(path = true_dir, pattern = "_ap_metrics\\.csv$", full.names = TRUE)
+    if (length(ap_files) > 0) {
+      ap_list[[paste(img_type, aug_type, "ap", sep = "__")]] <-
+        read_csv(ap_files[1], show_col_types = FALSE) %>%
+        mutate(img_type = img_type2, aug_type = aug_type)
+    }
+  }
+}
+
+met_df <- bind_rows(met_list)
+ap_df  <- bind_rows(ap_list)
+
+ggplot(met_df, aes(x = epochs_list, y = test_dc, color = aug_type)) +
+  facet_wrap(~ img_type) +
+  geom_line()
+
+
+```
+
+```{r}
+out_pth <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/loss_fxn_comp/output"
+img_types = c("keyence", "chemscreen")
+
+intermed_dir <- c(
+  "tversky__0.001",
+  "soft_dice__0.001",
+  "weighted_bce_no_cht__0.001",
+  "weighted_bce_w_cht__0.001",
+  "bce_w_cht__0.001",
+  "bce_no_cht__0.001",
+  "dice_bce__0.0005",
+  "tversky__0.0005",
+  "soft_dice__0.0005",
+  "weighted_bce_no_cht__0.0005",
+  "weighted_bce_w_cht__0.0005",
+  "bce_w_cht__0.0005",
+  "bce_no_cht__0.0005",
+  "dice_bce__0.001"
+)
+
+met_list <- list()
+ap_list  <- list()
+
+for (img_type in img_types) {
+  interest_dir <- file.path(out_pth, img_type)
+
+  img_type2 <- if (img_type == "chemscreen") "chem_screen" else img_type
+
+  for (fxn_lr_name in intermed_dir) {
+    true_dir <- file.path(interest_dir, fxn_lr_name)
+    
+    fxn_lr_vec <- strsplit(fxn_lr_name, "__")[[1]]
+    fxn <- fxn_lr_vec[1]
+    lr  <- fxn_lr_vec[2]
+
+    # ---- met df ----
+    met_files <- list.files(path = true_dir, pattern = "_met\\.csv$", full.names = TRUE)
+    if (length(met_files) > 0) {
+        met_df <- read_csv(met_files[1]) |>
+        mutate(img_type = img_type2, 
+               loss_function = fxn, 
+               learning_rate = lr)
+        
+    met_list[[paste(img_type, fxn_lr_name, sep="__")]] <- met_df
+
+    }
+
+    # # ---- ap df ----
+    # ap_files <- list.files(path = true_dir, pattern = "_ap_metrics\\.csv$", full.names = TRUE)
+    # if (length(ap_files) > 0) {
+    #   ap_list[[paste(img_type, aug_type, "ap", sep = "__")]] <-
+    #     read_csv(ap_files[1], show_col_types = FALSE) %>%
+    #     mutate(img_type = img_type2, loss_function = fxn, learning_rate = lr)
+    }
+  }
+
+loss_fxn_met_df <- bind_rows(met_list)
+loss_fxn_ap_df  <- bind_rows(ap_list)
+
+loss_fxn_met_df |>
+  filter(learning_rate == "0.0005") |>
+  ggplot(aes(x = epochs_list, y = test_dc, color = loss_function)) +
+  facet_wrap(~ img_type) +
+  geom_line() +
+  scale_color_manual(values = c(
+    "#0072B2", "#D55E00", "#009E73", "#CC79A7",
+    "#E69F00", "#56B4E9", "#F0E442", "#000000"
+  )) +
+  theme_minimal()
+```
+

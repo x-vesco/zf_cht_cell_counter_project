@@ -8,8 +8,21 @@ from PIL import Image
 import random
 from typing import Optional
 import shutil
-import nd2
 import re
+
+def _require_nd2():
+    """Lazy import for nd2. Called if ND2 actually used."""
+    try:
+        import nd2
+    except ImportError as e:
+        raise ImportError(
+            "ND2 functionality requires the 'nd2' package.\n"
+            "Install it via your optional extras, e.g.:\n"
+            "    pip install zf_cht_cell_counter[nd2]\n"
+            "or\n"
+            "    pip install nd2"
+        ) from e
+    return nd2
 
 ###---------------------------CREATING MASK PNGS FROM .JSONS-----------------###
 # PULLED DIRECTLY FROM THIS REPO:: https://gist.github.com/frakw/bec9e3a4ce5576bdff6721bb0ea204f6
@@ -23,6 +36,7 @@ def _first_hw_from_nd2(nd2_path: str) -> tuple[int, int]:
     """
     Read ND2 and return (H, W) from the first plane.
     """
+    _require_nd2()
     arr = nd2.imread(nd2_path)  # shape varies: (T, Z, C, Y, X) or (Z, C, Y, X) etc.
     if arr.ndim < 2:
         raise ValueError(f"Unexpected ND2 array shape: {arr.shape}")
@@ -34,8 +48,8 @@ def _first_hw_from_nd2(nd2_path: str) -> tuple[int, int]:
     Read ND2 and return (H, W) from the first plane.
     Works with the `nd2` package: pip install nd2
     """
-    import nd2  # <- pip install nd2
-
+    _require_nd2()
+  
     arr = nd2.imread(nd2_path)  # shape varies: (T, Z, C, Y, X) or (Z, C, Y, X) etc.
 
     # Find the last two dims as Y, X (most common for nd2.imread)
@@ -216,6 +230,9 @@ def png_train_test_part(root_dir,
                     checked_root_names.append(root_name)
                 else:
                     large_root_names.append(root_name)
+            else:
+                    checked_root_names.append(root_name)
+
 
     for checked_name in checked_root_names:
       if os.path.exists(os.path.join(root_dir,checked_name+'_seg.npy')): 

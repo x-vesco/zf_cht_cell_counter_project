@@ -3,6 +3,9 @@ import numpy as np
 from typing import Optional, Literal
 from torchvision.io import decode_image, ImageReadMode
 import torchvision.transforms.functional as TF
+import torchvision.transforms as T
+import random 
+import os 
 
 def normalize9999(
     X,
@@ -187,5 +190,85 @@ def resolve_nd2_rgb_to_grey(
         return mapping[nd2_chan]
     except KeyError:
         raise ValueError(f"nd2_chan must be one of {list(mapping)}, got {nd2_chan!r}")
-      
 
+def apply_photometric_jitter(
+    image_patch: torch.Tensor,
+    mask_patch: "torch.Tensor | np.ndarray",
+    *,
+    is_hspcs: bool,
+) -> torch.Tensor:
+    """
+    Apply brightness/contrast/gamma/saturation jittering.
+    Args:
+        image_patch: float tensor 
+        mask_patch:  torch.Tensor or np.ndarray (used only for mask.max() check in hspcs mode)
+        is_hspcs:    True if using the "hspcs" augmentation regime
+
+    Returns:
+        Augmented image_patch (same shape/type).
+    """
+    if torch.is_tensor(mask_patch):
+        mask_max = float(mask_patch.max().item())
+    else:
+        # treats as numpy arrays
+        mask_max = float(np.asarray(mask_patch).max())
+
+    if is_hspcs:
+        if mask_max == 0.0:
+            if random.random() < 0.3:
+                image_patch = TF.adjust_brightness(image_patch, random.uniform(0.97, 1.03))
+        else:
+            if random.random() < 0.5:
+                image_patch = TF.adjust_brightness(image_patch, random.uniform(0.92, 1.08))
+            if random.random() < 0.5:
+                image_patch = TF.adjust_contrast(image_patch, random.uniform(0.92, 1.08))
+            if random.random() < 0.3:
+                image_patch = TF.adjust_gamma(image_patch, gamma=random.uniform(0.95, 1.07))
+    else:
+        if random.random() < 0.8:
+            image_patch = TF.adjust_brightness(image_patch, random.uniform(0.8, 1.2))
+        if random.random() < 0.8:
+            image_patch = TF.adjust_contrast(image_patch, random.uniform(0.8, 1.2))
+        if image_patch.shape[0] == 3 and random.random() < 0.3:
+            image_patch = TF.adjust_saturation(image_patch, random.uniform(0.95, 1.05))
+
+    return image_patch
+
+
+def proccess_global_norm_patches(
+    img_np: np.ndarray,
+    mask_np: np.ndarray,
+    root_name: str,
+    aug_type: str,
+    rgb_to_grey: str,
+    patch_dir: str,
+):
+    parent_dir = os.path.basename(os.path.abspath(patch_dir))
+    train_aug = (parent_dir == "train")
+
+    # numpy -> torch CHW float in [0,1]
+    image_patch = T.ToTensor()(img_np)
+
+    # optional channel conversion
+    if rgb_to_grey not in ("none", "rgb"):
+        image_patch = rgb_to_one_channel(image_patch, rgb_to_grey)
+
+    # train-only photometric jitter
+    if train_aug:
+        image_patch = apply_photometric_jitter(
+            image_patch,
+            mask_np,
+            is_hspcs=("hspcs" in aug_type),
+        )
+
+    # global normalization
+    image_patch = normalize9999(image_patch, channel_axis=0)
+
+    return image_patch
+
+    
+    
+    
+
+
+    

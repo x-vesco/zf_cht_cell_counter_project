@@ -292,6 +292,8 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], ch
             print_img=False,
             create_weight_maps=False,
             rotation_marigin=None,
+            aug_type=cfg.hspc.aug_type,
+            rgb_to_grey=cfg.hspc.rgb_to_grey,
         )
         roi_dfs.append(roi_df)
 

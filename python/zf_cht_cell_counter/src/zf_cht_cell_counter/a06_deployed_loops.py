@@ -20,6 +20,7 @@ from typing import Optional, Union, Literal
 from .a02_dataset_transformations import TailDataset, InferenceDataset
 from . import a04_utils as utils
 from . import a05_model_architecture as model_arch
+from .a09_lossopt_utils import resolve_loss_var_conflict, custom_criterion_loader, AdamS
 
   ## function for dice coefficent 
 def dice_coefficient(prediction, target, epsilon=1e-07):
@@ -65,14 +66,18 @@ def train_unet(root_dir,
                output_path,
                aug_type,
                rgb_to_grey='rgb', 
+               mask_type: str = "tail",
                train_aug_multiply = 5, 
                batch_size = 16,
                learning_rate = 3e-4,
                epochs = 20,
                fract_cell_threshold = 0.7,
                needs_interpol = True,
-               mask_type = "tail",
-               weighted_BCEWithLogitsLoss = False, 
+               loss_function: str = "weighted_bce", 
+               loss_cht_only: bool = True,
+               loss_weightmap_use: bool = True, 
+               weighted_BCEWithLogitsLoss: bool = False,
+               optimizer: str = "AdamW",
                starting_model = None,
                number_non_improve = 10, 
                implementation = "Unet",
@@ -120,6 +125,7 @@ def train_unet(root_dir,
     n_stagnent = 0
     ## for best checkpoint
     comp_score = 0
+    best_global_t = 0
     
     poss_thresh = np.arange(0.20, 0.85, 0.05).tolist()
     if mask_type == "hspc":
@@ -132,14 +138,7 @@ def train_unet(root_dir,
     if root_base == "crop_and_rotated" or root_base == "validation" or root_base == "stitched" or root_base == "patches":
         root_base = f"{root_base}_{os.path.basename(os.path.dirname(root_dir))}"
       
-    if weighted_BCEWithLogitsLoss:
-      weighted_tf = "weight"
-    else:
-      weighted_tf = "noweight"
-    if implementation != "Unet":
-        save_name = (f"{implementation}_{rgb_to_grey}_{aug_type}_{learning_rate}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
-    else:
-        save_name = (f"{rgb_to_grey}_{aug_type}_{learning_rate}_{date_mm_dd_yyyy}_{root_base}_{weighted_tf}_{mask_type}")
+    save_name = (f"{implementation}_{mask_type}_{rgb_to_grey}_{aug_type}_{learning_rate}_{root_base}_loss_{loss_function}_chtonly{loss_cht_only}_{loss_weightmap_use}_{date_mm_dd_yyyy}")
     save_pth = (f"{save_name}_ckpt.pth")
     best_save_pth = f"best_{save_name}_ckpt.pth"
     metric_csv = (f"{save_name}_met.csv")
@@ -204,7 +203,24 @@ def train_unet(root_dir,
                              
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-  
+
+    loss_resolve_output = resolve_loss_var_conflict(mask_type=mask_type,
+                                                    loss_function=loss_function, 
+                                                    loss_cht_only=loss_cht_only,
+                                                    loss_weightmap_use=loss_weightmap_use,
+                                                    weighted_BCEWithLogitsLoss=weighted_BCEWithLogitsLoss
+                                  )
+    loss_function, loss_cht_only, loss_weightmap_use = loss_resolve_output
+    
+    criterion = custom_criterion_loader(
+                    mask_type=mask_type,
+                    loss_function=loss_function,
+                    loss_cht_only=loss_cht_only,
+                    loss_weightmap_use=loss_weightmap_use,
+                    loader=test_loader,
+                    calc_chosen_weight=calc_chosen_weight
+                    )
+
     ## saving training image dimensions for model reloading
     dims = []
     for k in range(min(10, len(train_dataset))):
@@ -222,7 +238,6 @@ def train_unet(root_dir,
     if H != W:
         raise ValueError(f"Train images must be square, got H={H}, W={W}")
     train_dim = int(H)
-
     
     # using Adam optomizer 
     if implementation == "small_UNet":
@@ -243,18 +258,14 @@ def train_unet(root_dir,
         model.load_state_dict(torch.load(starting_model))
         print(f"Loading model {starting_model}")
     
-    optimizer = AdamW(model.parameters(), lr=learning_rate)
-
-
-    # i do not know if i need optomizer 
-    if weighted_BCEWithLogitsLoss and mask_type == "hspc":
-          criterion = nn.BCEWithLogitsLoss(reduction='none')
-    elif weighted_BCEWithLogitsLoss and mask_type == "tail":
-          # calculating average weight for class imbalence
-          chosen_weight = calc_chosen_weight(loader=train_loader, squareroot = True, device=device)
-          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
+    if optimizer == "AdamW":
+        optimizer = AdamW(model.parameters(), lr=learning_rate)
+        optimizer_name = "AdamW"
+    elif optimizer == "AdamS":
+        optimizer = AdamS(model.parameters(), lr=learning_rate)
+        optimizer_name = "AdamS"
     else:
-          criterion = nn.BCEWithLogitsLoss()
+        raise ValueError('optimizer = {optimizer} currently supported optomizers are AdamS, AdamW')
 
     # emptying cache 
     torch.cuda.empty_cache()
@@ -323,22 +334,17 @@ def train_unet(root_dir,
                 y_pred = y_pred_small
                 
             if mask_type == "hspc":
-                if torch.any(cht_binary > 0):
-                    cht_binary = cht_binary.float().to(device)
-                    wgt_map = wgt_map.float().to(device)
-                    per_pix_loss = criterion(y_pred, mask)
-                    scale_loss = per_pix_loss * cht_binary * wgt_map
-                    loss = scale_loss.sum() / cht_binary.sum()
-                else:
-                    # if no CHT region, fallback to full loss
-                    loss = criterion(y_pred, mask)
-                    wgt_map = wgt_map.float().to(device)
-                    scale_loss = loss * wgt_map
-                    loss = torch.mean(scale_loss)
-            elif mask_type == "tail":
-                loss = criterion(y_pred, mask)
+                cht_binary = cht_binary.float().to(device)
+                wgt_map = wgt_map.float().to(device)
+            
+                loss = criterion(
+                    y_pred,
+                    mask,
+                    weightmap=wgt_map,
+                    cht_mask=cht_binary,
+                )
             else:
-                print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
+                loss = criterion(y_pred, mask)
 
             dc = dice_coefficient(y_pred, mask)
 
@@ -393,11 +399,7 @@ def train_unet(root_dir,
                         pl.lit("train").alias("train_test_type")
                   ])
                   hspcs_counts_df_list.append(hspcs_comb)
-                # else:
-                #     # if print_hspcs == False:
-                #     #     print("No HSPCs annotation")
-                #     #     print_hspcs = True
-                    
+
                 single_left = int(lefts[i].item())
                 single_top = int(tops[i].item())
                 single_right = int(rights[i].item())
@@ -487,22 +489,11 @@ def train_unet(root_dir,
                     y_pred = y_pred_small
                     
                 if mask_type == "hspc":
-                    if torch.any(cht_binary > 0):
-                        cht_binary = cht_binary.float().to(device)
-                        wgt_map = wgt_map.float().to(device)
-                        per_pix_loss = criterion(y_pred, mask)
-                        scale_loss = per_pix_loss * cht_binary * wgt_map
-                        loss = scale_loss.sum() / cht_binary.sum()
-                    else:
-                        # if no CHT region, fallback to full loss
-                        loss = criterion(y_pred, mask)
-                        wgt_map = wgt_map.float().to(device)
-                        scale_loss = loss * wgt_map
-                        loss = torch.mean(scale_loss)
-                elif mask_type == "tail":
-                    loss = criterion(y_pred, mask)
+                    cht_binary = cht_binary.float().to(device)
+                    wgt_map = wgt_map.float().to(device)
+                    loss = criterion(y_pred, mask, weightmap=wgt_map, cht_mask=cht_binary)
                 else:
-                    print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
+                    loss = criterion(y_pred, mask)
             
                 dc = dice_coefficient(y_pred, mask)
                 
@@ -759,6 +750,10 @@ def train_unet(root_dir,
         "needs_interpol": needs_interpol,
         "mask_type": mask_type,
         "weighted_BCEWithLogitsLoss": weighted_BCEWithLogitsLoss,
+        "loss_function": loss_function,
+        "loss_cht_only": loss_cht_only,
+        "loss_weightmap_use": loss_weightmap_use,
+        "optimizer": optimizer_name,
         "number_non_improve": number_non_improve,
     
         # results
@@ -814,7 +809,10 @@ def test_unet(model_path,
               fract_cell_threshold = 0.7,
               needs_interpol = False,
               mask_type = "tail",
-              weighted_BCEWithLogitsLoss = False, 
+              loss_function: str = "weighted_bce", 
+              loss_cht_only: bool = True,
+              loss_weightmap_use: bool = True, 
+              weighted_BCEWithLogitsLoss: bool = False,
               implementation = "Unet", 
               save_prob_maps = False, 
               cellprob_thresholds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
@@ -909,13 +907,34 @@ def test_unet(model_path,
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    ## setting up what model is first
-    if implementation == "attention":
+    loss_resolve_output = resolve_loss_var_conflict(mask_type=mask_type,
+                                                    loss_function=loss_function, 
+                                                    loss_cht_only=loss_cht_only,
+                                                    loss_weightmap_use=loss_weightmap_use,
+                                                    weighted_BCEWithLogitsLoss=weighted_BCEWithLogitsLoss
+                                  )
+    loss_function, loss_cht_only, loss_weightmap_use = loss_resolve_output
+
+    criterion = custom_criterion_loader(
+                    mask_type=mask_type,
+                    loss_function=loss_function,
+                    loss_cht_only=loss_cht_only,
+                    loss_weightmap_use=loss_weightmap_use,
+                    loader=test_loader,
+                    calc_chosen_weight=calc_chosen_weight
+                    )
+
+    # using Adam optomizer 
+    if implementation == "small_UNet":
+        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "attention":
         model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     elif implementation == "r2unet":
         model = model_arch.R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "small_UNet":
-        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "resnet18_resunet":
+        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet18", rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "resnet50_resunet":
+        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet50", rgb_to_grey=rgb_to_grey).to(device)
     else:    
         model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
 
@@ -927,16 +946,6 @@ def test_unet(model_path,
     epoch_counts = None
     if mask_type == "hspc":
         epoch_counts = {t: {"tp": 0, "fp": 0, "fn": 0} for t in cellprob_thresholds}
-
-
-    # i do not know if i need optomizer 
-    if weighted_BCEWithLogitsLoss and mask_type == "hspc":
-          criterion = nn.BCEWithLogitsLoss(reduction='none')
-    elif weighted_BCEWithLogitsLoss and mask_type == "tail":
-          chosen_weight = calc_chosen_weight(loader=test_loader, squareroot = True, device=device)
-          criterion = nn.BCEWithLogitsLoss(pos_weight = chosen_weight)
-    else:
-          criterion = nn.BCEWithLogitsLoss()
 
     model.eval()
     
@@ -991,22 +1000,17 @@ def test_unet(model_path,
                 print(f"Mask type: {mask_type} must be hspc or tail")
         
             if mask_type == "hspc":
-                if torch.any(cht_binary > 0):
-                    cht_binary = cht_binary.float().to(device)
-                    wgt_map = wgt_map.float().to(device)
-                    per_pix_loss = criterion(y_pred, mask)
-                    scale_loss = per_pix_loss * cht_binary * wgt_map
-                    loss = scale_loss.sum() / cht_binary.sum()
-                else:
-                    # if no CHT region, fallback to full loss
-                    loss = criterion(y_pred, mask)
-                    wgt_map = wgt_map.float().to(device)
-                    scale_loss = loss * wgt_map
-                    loss = torch.mean(scale_loss)
-            elif mask_type == "tail":
-                loss = criterion(y_pred, mask)
+                cht_binary = cht_binary.float().to(device)
+                wgt_map = wgt_map.float().to(device)
+            
+                loss = criterion(
+                    y_pred,
+                    mask,
+                    weightmap=wgt_map,
+                    cht_mask=cht_binary,
+                )
             else:
-                print(f"Mask_type {mask_type} current logic only supports hspcs or tail")
+                loss = criterion(y_pred, mask)
         
             dc = dice_coefficient(y_pred, mask)
             
@@ -1249,12 +1253,16 @@ def run_unet(model_path,
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # using Adam optomizer 
-    if implementation == "attention":
+    if implementation == "small_UNet":
+        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "attention":
         model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
     elif implementation == "r2unet":
         model = model_arch.R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "small_UNet":
-        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "resnet18_resunet":
+        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet18", rgb_to_grey=rgb_to_grey).to(device)
+    elif implementation == "resnet50_resunet":
+        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet50", rgb_to_grey=rgb_to_grey).to(device)
     else:    
         model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
 
@@ -1554,7 +1562,3 @@ def run_split_cht_unet(root_dir,
                 hw_og_dim=hw_og_dim, 
                 cellprob_threshold=large_cellprob_threshold, 
                 down_path = split_between_dir)
-
-
-
- 

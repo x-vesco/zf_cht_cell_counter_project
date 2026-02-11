@@ -16,8 +16,22 @@ from torchvision.transforms import InterpolationMode, GaussianBlur
 from typing import Optional, Union, Literal
 
 from . import a04_utils as utils
-from .a08_io_utils import path_to_np_rgbconv, normalize9999, rgb_to_one_channel, resolve_nd2_rgb_to_grey, _require_nd2
-   
+from .a08_io_utils import path_to_np_rgbconv, normalize9999, rgb_to_one_channel, resolve_nd2_rgb_to_grey, _require_nd2, apply_photometric_jitter
+
+
+def _load_seg_mask(mask_path: str) -> np.ndarray:
+    obj = np.load(mask_path, allow_pickle=True)
+
+    if isinstance(obj, np.ndarray) and obj.shape == ():
+        obj = obj.item()
+    if isinstance(obj, dict):
+        if "masks" in obj:
+            obj = obj["masks"]
+        else:
+            raise KeyError(f"Expected key 'masks' in {mask_path}, got keys={list(obj.keys())}")
+    arr = np.asarray(obj)
+    return arr.astype(np.int32, copy=False)
+
 def size_filter(path, cutoff_small, cutoff_large, direction):
     """
     bol for if image matches requested cutoff dimensions
@@ -53,17 +67,76 @@ def size_filter(path, cutoff_small, cutoff_large, direction):
     else:
         raise ValueError(f"Unknown direction: {direction}")
 
-def load_image_tensor(path: str, *, nd2_rgb_index: Optional[str], out_mode="float01"):
+from pathlib import Path
+import numpy as np
+import torch
+import torchvision.transforms.functional as TF
+from torchvision.io import decode_image, ImageReadMode
+
+def _norm_path_for_image(path: str) -> Path:
+    p = Path(path)
+    return p.with_suffix("")  # drops .png/.nd2/etc
+
+def _candidate_norm_path(path: str) -> Path:
+    p = Path(path)
+    return p.with_suffix("") .with_name(p.stem + "_norm.npy")
+    # simpler/safer: use stem directly
+
+def _np_to_chw_float01(arr: np.ndarray) -> torch.Tensor:
+    """
+    Accepts HW, HWC, or CHW. Returns torch float32 CHW.
+    """
+    arr = np.asarray(arr)
+    if arr.ndim == 2:
+        t = torch.from_numpy(arr)[None, ...]  # 1xHxW
+        return t
+    if arr.ndim == 3:
+        # if looks like CHW
+        if arr.shape[0] in (1, 3) and arr.shape[1] > 4 and arr.shape[2] > 4:
+            return torch.from_numpy(arr)  # CxHxW
+        # else assume HWC
+        return torch.from_numpy(arr).permute(2, 0, 1)  # CxHxW
+
+    raise ValueError(f"Unsupported norm array shape: {arr.shape}")
+
+def load_image_tensor(
+    path: str,
+    *,
+    nd2_rgb_index: Optional[str],
+    out_mode: str = "float01",
+    prefer_norm_npy: bool = True,
+) -> torch.Tensor:
+    """
+    Loads image as CHW float32 in [0,1] from
+      1. <stem>_norm.npy if present
+      2.  nd2 mip if .nd2
+      3.  decode_image for regular images
+    """
+    if prefer_norm_npy:
+        norm_path = _candidate_norm_path(path)
+        if norm_path.exists():
+            arr = np.load(norm_path, allow_pickle=True)
+            ref_ext = ".png"
+            return _np_to_chw_float01(arr), ref_ext
+
     path_lower = path.lower()
     if nd2_rgb_index is not None and path_lower.endswith(".nd2"):
-        arr = utils.one_channel_mip_nd2(file=path, nd2_rgb_index=nd2_rgb_index, out_mode=out_mode)
-        t = TF.to_tensor(arr) # CHW float
-        if t.ndim == 2: t = t.unsqueeze(0)
-        return t
+        ref_ext = ".nd2"
+        arr = utils.one_channel_mip_nd2(
+            file=path,
+            nd2_rgb_index=nd2_rgb_index,
+            out_mode=out_mode,
+        )
+        t = TF.to_tensor(arr)  # CHW float
+        if t.ndim == 2:
+            t = t.unsqueeze(0)
+        return t, ref_ext
 
-    t = decode_image(path, mode=ImageReadMode.RGB)  # uint8 CHW
-    t = TF.convert_image_dtype(t, torch.float32)   # float 0-1
-    return t
+    t = decode_image(path, mode=ImageReadMode.RGB)   # uint8 CHW
+    t = TF.convert_image_dtype(t, torch.float32)     # float 0,1
+    ref_ext = ".png"
+    
+    return t, ref_ext
 
 class InferenceDataset(Dataset):
     def __init__(self, 
@@ -170,7 +243,7 @@ class InferenceDataset(Dataset):
         ## adds even # of pixels on each test image + mask
         ## saving padding later to use compute_cell_percentage function
         ## image patch channel conversion
-        if self.adj_rgb_to_grey not in ("none", "rgb"):
+        if self.adj_rgb_to_grey not in ("none", "rgb") and "global" not in self.aug_type:
             img_tens = rgb_to_one_channel(img_tens, self.adj_rgb_to_grey)
       
         img_tensor = TF.pad(img_tens, padding=padding, fill=0)  # [L, T, R, B]
@@ -226,19 +299,7 @@ class InferenceDataset(Dataset):
   
       img_path = str(self.image_paths[idx])
   
-      if self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
-          img_arr = utils.one_channel_mip_nd2(
-              file=img_path,
-              nd2_rgb_index=self.nd2_rgb_index,
-              out_mode="float01",
-          )
-          img_t = TF.to_tensor(img_arr)
-          if img_t.ndim == 2:
-              img_t = img_t.unsqueeze(0)
-
-      else:
-          img_t = decode_image(img_path, mode=ImageReadMode.RGB)
-          img_t = TF.convert_image_dtype(img_t, torch.float32)
+      img_t, ref_ext=load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
 
       img, padding, wh_og_dim = self.segmentation_transform(img_t)
       padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
@@ -460,7 +521,7 @@ class TailDataset(Dataset):
         wh_og_dim = (W, H)
     
         ## image patch channel conversion
-        if self.adj_rgb_to_grey not in ("none", "rgb"):
+        if self.adj_rgb_to_grey not in ("none", "rgb") and "global" not in self.aug_type:
             image_patch = rgb_to_one_channel(image_patch, self.adj_rgb_to_grey)
 
         ## needs to be CxHxW
@@ -493,7 +554,7 @@ class TailDataset(Dataset):
             wgt_patch   = resize_mask(wgt_patch)
     
         # ---- augmentation flags ----
-        do_norm   = "normalize" in self.aug_type
+        do_norm =  ("normalize" in self.aug_type) and ("global" not in self.aug_type)
         do_v_flip = ("hspcs" in self.aug_type) or ("original" in self.aug_type)
         do_h_flip = ("hspcs" in self.aug_type) or ("original" in self.aug_type)
         do_rot30  = "rotation" in self.aug_type
@@ -559,24 +620,13 @@ class TailDataset(Dataset):
                     wgt_patch   = TF.vflip(wgt_patch)
                     cht_binary  = TF.vflip(cht_binary)
                     did_geom = True
-        if "hspcs" in self.aug_type:
-            if mask_patch.max() == 0:
-                if random.random() < 0.3:
-                    image_patch = TF.adjust_brightness(image_patch, random.uniform(0.97, 1.03))
-            else:
-                if random.random() < 0.5:
-                    image_patch = TF.adjust_brightness(image_patch, random.uniform(0.92, 1.08))
-                if random.random() < 0.5:
-                    image_patch = TF.adjust_contrast(image_patch, random.uniform(0.92, 1.08))
-                if random.random() < 0.3:
-                    image_patch = TF.adjust_gamma(image_patch, gamma=random.uniform(0.95, 1.07))
-        else:
-            if random.random() < 0.8:
-                image_patch = TF.adjust_brightness(image_patch, random.uniform(0.8, 1.2))
-            if random.random() < 0.8:
-                image_patch = TF.adjust_contrast(image_patch, random.uniform(0.8, 1.2))
-            if image_patch.shape[0] == 3 and random.random() < 0.3:
-                image_patch = TF.adjust_saturation(image_patch, random.uniform(0.95, 1.05))
+        
+        if "global" not in self.aug_type:
+            image_patch = apply_photometric_jitter(
+                image_patch,
+                mask_patch,
+                is_hspcs=("hspcs" in self.aug_type),
+            )
         
         ## normalize
         if do_norm:
@@ -611,7 +661,7 @@ class TailDataset(Dataset):
         wh_og_dim = (W, H)
     
         ## image patch channel conversion
-        if self.adj_rgb_to_grey not in ("none", "rgb"):
+        if self.adj_rgb_to_grey not in ("none", "rgb") and "global" not in self.aug_type:
             image_patch = rgb_to_one_channel(image_patch, self.adj_rgb_to_grey)
         
         ## needs to be CxHxW
@@ -665,27 +715,14 @@ class TailDataset(Dataset):
         img_path, mask_path = self.file_pairs[original_idx]
         mask_type = self.mask_type ## getting mask_type from class
         
-        if self.nd2_chan is not None and self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
-            ref_ext = ".nd2"
-            img_arr = utils.one_channel_mip_nd2(file=img_path,
-                                                nd2_rgb_index=self.nd2_rgb_index, #GR means: nd2 channel0->G, channel1->R
-                                                out_mode="float01")
-            img_t = TF.to_tensor(img_arr)                                    
-            ## ensure that it is CHW
-            if img_t.ndim == 2:
-                img_t = img_t.unsqueeze(0) # 1xHxW
-          
-        else:    
-            ref_ext = ".png"
-            img_t = decode_image(img_path, mode=ImageReadMode.RGB)
-            img_t = TF.convert_image_dtype(img_t, torch.float32)
-        
+        img_t, ref_ext=load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+
         if mask_type == "tail":
             mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
             mask = (mask > 0).long()
             cht_binary = torch.zeros_like(mask, dtype=torch.float32)
         elif mask_type == "hspc":
-            mask_np = np.load(mask_path, allow_pickle=True).astype(np.int32)
+            mask_np = _load_seg_mask(mask_path)
             mask_np = np.ascontiguousarray(mask_np, dtype=np.int32)
             mask = torch.from_numpy(mask_np.copy())
             cht_mask_path = str(img_path).replace(ref_ext, "_mask.png")
