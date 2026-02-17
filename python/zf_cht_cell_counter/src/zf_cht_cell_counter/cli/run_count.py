@@ -1,0 +1,146 @@
+import argparse
+from pathlib import Path
+from typing import Optional
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
+    parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
+                        help='Image directory: All images in this directory will be evaluated')
+    parser.add_argument('--img_type', metavar='image_type', type=str, choices = ["keyence", "chem_screen", "combined", "self_trained"], 
+                        default="keyence",  # nargs='+',
+                        help="""Currently supported trained models by training images:
+                                "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
+                                  - denser HSPCs in CHT region / consistent orientation
+                                "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
+                                  - much more spaced out with large areas of black space
+                                "combined": trained on both of these directories
+                                  - best to use if unsure on fit but is less effective at predicting CHT region
+                                 "self_trained": provide .json of newly trained models from train_zf_counter
+                                  - if planning to using this function, please keep models (_ckpt.pth) and model .json
+                                    in same location or change filepaths if moved in main .json""")
+    parser.add_argument('--specify_images', metavar='image_variable_specification', type=str, default="none", 
+                        choices = ["interactive", "config", "none"], 
+                        help="""Running mode. Valid values:
+                                - interactive: interactive tool in CLI that allows for file exclusion and variable parsing
+                                - config: in `img_dir`, need a zf_counter_config.csv with columns (file, run) where file is filename and run is T/F
+                                  on running image ***note: no figure creation as right now does not support other variables***
+                                      - this config file can be created by first running generate_config.py with --img_dir arg 
+                                      - do not use this config choice unless this file has been created 
+                                - none: inference will be ran on all images without figure creation      
+                                  """)                                 
+    parser.add_argument('--mode', metavar='mode', type=str, default="full", choices=["full", "tail"],
+                        help="""Running mode. Valid values:
+                                - tail: outputs just predicted CHT (img_mask.png) for each region                             
+                                - full: outputs predicted CHT, and directory with HSPCs imgs, and csv of HSPC counts
+                                """)                                  
+    parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
+                        help='''Inference directory: All images will be coppied to here, with CHT and HSPC infernence
+                              -cell-counts will be found at this directory''')
+    parser.add_argument('--roi_dir', metavar='imagej.roi_dir', type=str, default=None,
+                        help='''Directory with imageJ .roi for points of comparision if running inter-human agreement analysis without segmented cells\
+                                defaults to NoneType''')
+    parser.add_argument('--name_of_annotator', type=str, default="Unknown",
+                        help='Name of annotator of cell-counter that created .rois')                                
+    parser.add_argument('--json_path', type=str, default=Path.cwd(),
+                        help='''If --img_type == "self_trained" need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json 
+                                      note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
+    parser.add_argument('--batch_size', type=int, default=1,
+                        help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument('--cht_nd2_chan', type=str, default=None, choices = ["R", "G", "B", "GREY"], 
+                        help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for CHT tissue reporting transgene')
+    parser.add_argument('--hspc_nd2_chan', type=str, default=None, choices = ["R", "G", "B", "GREY"], 
+                        help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for HSPC reporting transgene')
+    parser.add_argument('--nd2_rgb_index', metavar='nd2_idx', type=str, default="GR",
+                        help=("ND2 channel-to-RGB mapping (R/G/B). String length must equal ND2 channel count. "
+                        "Typical 2-channel Nikon: 'GR' means GFP (ch0)→Green and mCherry (ch1)→Red."
+                        ))
+    parser.add_argument('--auto_rescale_cell_area', type=float, default=None,
+                        help='Auto-rescale of patches and CHT region to reflect this provided median cell area')
+    return parser
+
+  ## the actual compiled commands
+def cli(args: argparse.Namespace) -> int:
+    import copy
+    import shutil
+    from datetime import datetime
+    import numpy as np
+    import pandas as pd
+    from pathlib import Path
+    
+    ## loading in all functions to complete pipeline
+    from . import a03_cht_patch_proc as cht_proc
+    from . import a06_deployed_loops as unf
+    from . import a04_utils as utils
+    from . import interactive_cli as int_cli
+    from . import generate_config as gen_config
+    from . import model_setup
+    img_dir = Path(args.img_dir).expanduser().resolve()
+
+    ## where images will be moved and then model ran 
+    ## do not want to overwrite original images
+    inf_dir = Path(args.inf_dir).expanduser().resolve()
+    inf_dir.mkdir(parents=True, exist_ok=True)
+
+    ## root directory where models are kept locally in lab
+    model_root = Path('/workspace/ai_imaging_models/models')
+
+    date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
+
+    cfg = model_setup.load_pipeline_cfg(args)
+    
+    tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(
+        args, img_dir, inf_dir, utils, int_cli, gen_config
+    )
+    
+    rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg, utils=utils)
+    
+    # run CHT segmentation
+    run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, unf=unf)
+
+    if args.mode == "full":
+        roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, cht_proc=cht_proc)
+    
+        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, unf=unf, cht_proc=cht_proc)
+    
+        combined_df, exp_var = finalize_and_export_cellcounts(
+            combined_df=combined_df,
+            inf_dir=inf_dir,
+            date_mm_dd_yyyy=date_mm_dd_yyyy,
+            img_dir=img_dir,
+            specify_images=args.specify_images,
+            parse_var_df=parse_var_df,
+            tf_df=tf_df,
+            config_df=config_df,
+        )
+    
+        if args.roi_dir is not None:
+            roi_dir = Path(args.roi_dir).expanduser().resolve()
+            assert roi_dir.exists(), f".roi dir provided but not found: {roi_dir}"
+    
+            utils.compute_annot_agreement_hungarian(
+                roi_dir=str(roi_dir),
+                root_dir=str(inf_dir / "stitched"),
+                simp_npy=False,
+                name_of_annotator=args.name_of_annotator,
+                print_overlap_img=True,
+                min_pos_dis=3,
+                med_cell_area = rt["adj_med_cell_area"], 
+                ninety_five_perc_area = rt["adj_p95_cell_area"],
+                rgb_to_grey = cfg.hspc.rgb_to_grey,
+                aug_type = cfg.hspc.aug_type,
+                cht_rot_df=roi_df,
+                ground_truth="roi_dir",
+                save_dir="root_dir"
+            )
+    
+    return 0 ## ensures ran               
+          
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return cli(args)
+
+### supports both main function and and python - .py running 
+if __name__ == "__main__":
+    raise SystemExit(main())

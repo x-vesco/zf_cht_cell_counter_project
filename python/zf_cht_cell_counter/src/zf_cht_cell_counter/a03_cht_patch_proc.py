@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 import os
+import re
 from datetime import datetime
 from skimage.draw import ellipse
 from skimage.measure import label, regionprops, regionprops_table
@@ -14,6 +15,7 @@ from skimage.transform import rotate
 from skimage.io import imread
 from typing import Union, Tuple, Optional
 from torchvision.io import decode_image, ImageReadMode
+from pathlib import Path
 
 from . import a04_utils as utils
 from .a02_dataset_transformations import path_to_np_rgbconv
@@ -668,6 +670,19 @@ def assemble_prob_maps(large_img_filepath: str,
     
     patches = sorted(os.listdir(patch_dir))
     large_img_rootname = large_img_filepath.replace(".png", "")
+
+    def _patch_idx_for_root(name: str, root: str):
+        m = re.fullmatch(rf"{re.escape(root)}_p(\d+)" + re.escape(ext_interest), name)
+        if m is None:
+            return None
+        return int(m.group(1))
+
+    patches = [
+        nm for nm in os.listdir(patch_dir)
+        if _patch_idx_for_root(nm, large_img_rootname) is not None
+    ]
+    patches.sort(key=lambda nm: _patch_idx_for_root(nm, large_img_rootname))
+    
     ## loads in as the Inference should
     large_img_np = path_to_np_rgbconv(path=os.path.join(large_img_dir, large_img_filepath), rgb_to_grey=rgb_to_grey, aug_type=aug_type)
     ## getting height and width depending on arrangement
@@ -760,13 +775,16 @@ def assemble_prob_maps(large_img_filepath: str,
     reconfig_img_map = np.zeros((patch_dims[0][0], W_final, img_channels))
     reconfig_count_map = np.zeros((patch_dims[0][0], W_final))
     reconfig_cht_seg_map = np.zeros((patch_dims[0][0], W_final))
-    if img_norm_nps[0].ndim == 3:
-        reconfig_img_norm_map = np.zeros((patch_dims[0][0], W_final, img_norm_nps[0].shape[2]), dtype=img_norm_nps[0].dtype)
-    elif img_norm_nps[0].ndim == 2:  
-        reconfig_img_norm_map = np.zeros((patch_dims[0][0], W_final), dtype=img_norm_nps[0].dtype)
+    ndim_norm = img_norm_nps[0].ndim
+    H0 = patch_dims[0][0]
+    if ndim_norm == 3:
+        Cn = img_norm_nps[0].shape[2]
+        reconfig_img_norm_map = np.zeros((H0, W_final, Cn), dtype=img_norm_nps[0].dtype)
+    elif ndim_norm == 2:
+        reconfig_img_norm_map = np.zeros((H0, W_final), dtype=img_norm_nps[0].dtype)
     else:
-        print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
-      
+        print(f"img_norm must be 2D or 3D, got ndim={ndim_norm}, shape={img_norm_nps[0].shape}")
+        
     if validation:
         reconfig_hspcs_mask_map = np.zeros((patch_dims[0][0], W_final), dtype=np.uint16)
 
@@ -826,12 +844,12 @@ def assemble_prob_maps(large_img_filepath: str,
         # always accumulate these; average/binarize later
         reconfig_img_map[:, sl_x, :] += np.asarray(img).astype(np.float32, copy=False)
         if img_norm.ndim == 3:
-            reconfig_img_norm_map[:, sl_x, :] += np.asarray(img_norm)
-        if img_norm.ndim == 2:
-              reconfig_img_norm_map[:, sl_x] += np.asarray(img_norm)
+            reconfig_img_norm_map[:, sl_x, :] += img_norm[:, :diff_x, :]
+        elif img_norm.ndim == 2:
+            reconfig_img_norm_map[:, sl_x] += img_norm[:, :diff_x]
         else:
-            print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
-              
+            print(f"img_norm must be 2D or 3D, got {img_norm.ndim=} {img_norm.shape=}")
+
         reconfig_cht_seg_map[:, sl_x] += np.asarray(cht)[:, :diff_x].astype(np.float32, copy=False)
         reconfig_count_map[:, sl_x]   += 1.0
 
@@ -841,12 +859,13 @@ def assemble_prob_maps(large_img_filepath: str,
     
     reconfig_img_map  /= reconfig_count_map[:, :, np.newaxis]
     reconfig_cht_seg_map = (reconfig_cht_seg_map / reconfig_count_map >= 0.5).astype(np.uint8)
-    if img_norm_nps[0].ndim == 3:
-        reconfig_img_norm_map  /= reconfig_count_map[:, :, np.newaxis]
-    if img_norm_nps[0].ndim == 2:
-        reconfig_img_norm_map /= reconfig_count_map
+    denom2d = np.maximum(reconfig_count_map, 1.0) 
+    if reconfig_img_norm_map.ndim == 3:
+        reconfig_img_norm_map /= denom2d[:, :, None]
+    elif reconfig_img_norm_map.ndim == 2:
+        reconfig_img_norm_map /= denom2d
     else:
-        print(f"Normalized image must be 2 or 3D SHAPE {np.shape(reconfig_img_norm_map)}")
+        print(f"reconfig_img_norm_map must be 2D or 3D, got {reconfig_img_norm_map.ndim=} {reconfig_img_norm_map.shape=}")
 
     ## saving images
     img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8).squeeze() # clamp and convert
@@ -930,8 +949,15 @@ def assemble_probs_per_dir(image_dir: str,
         metric_output_csv = os.path.join(image_dir,metric_save_name)
           
     ## get images
-    images = [f for f in os.listdir(image_dir) if f.endswith(".png") and not (f.endswith("_mask.png") or f.endswith("_cellseg.png") or  f.endswith("_full.png"))]
+    EXCLUDE_SUFFIXES = ("_mask.png", "_cellseg.png", "_croprot.png", "_full.png")
     
+    images = [
+        p.name
+        for p in Path(image_dir).iterdir()
+        if p.is_file()
+        and p.suffix.lower() == ".png"
+        and not any(p.name.endswith(s) for s in EXCLUDE_SUFFIXES)
+    ]    
     all_probs = []
     all_imgs = []
     all_hspcs = []

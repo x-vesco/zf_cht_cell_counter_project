@@ -10,20 +10,6 @@ from typing import Optional
 import shutil
 import re
 
-def _require_nd2():
-    """Lazy import for nd2. Called if ND2 actually used."""
-    try:
-        import nd2
-    except ImportError as e:
-        raise ImportError(
-            "ND2 functionality requires the 'nd2' package.\n"
-            "Install it via your optional extras, e.g.:\n"
-            "    pip install zf_cht_cell_counter[nd2]\n"
-            "or\n"
-            "    pip install nd2"
-        ) from e
-    return nd2
-
 ###---------------------------CREATING MASK PNGS FROM .JSONS-----------------###
 # PULLED DIRECTLY FROM THIS REPO:: https://gist.github.com/frakw/bec9e3a4ce5576bdff6721bb0ea204f6
 
@@ -31,69 +17,6 @@ def _require_nd2():
 # Date : 2023-12-04
 # Description : Convert all labelme generated json into mask image in every subdirectory
 # Usage : python labelme_gen_mask_img.py
-
-def _first_hw_from_nd2(nd2_path: str) -> tuple[int, int]:
-    """
-    Read ND2 and return (H, W) from the first plane.
-    """
-    _require_nd2()
-    arr = nd2.imread(nd2_path)  # shape varies: (T, Z, C, Y, X) or (Z, C, Y, X) etc.
-    if arr.ndim < 2:
-        raise ValueError(f"Unexpected ND2 array shape: {arr.shape}")
-    h, w = arr.shape[-2], arr.shape[-1]
-    return int(h), int(w)
-
-def _first_hw_from_nd2(nd2_path: str) -> tuple[int, int]:
-    """
-    Read ND2 and return (H, W) from the first plane.
-    Works with the `nd2` package: pip install nd2
-    """
-    _require_nd2()
-  
-    arr = nd2.imread(nd2_path)  # shape varies: (T, Z, C, Y, X) or (Z, C, Y, X) etc.
-
-    # Find the last two dims as Y, X (most common for nd2.imread)
-    if arr.ndim < 2:
-        raise ValueError(f"Unexpected ND2 array shape: {arr.shape}")
-
-    h, w = arr.shape[-2], arr.shape[-1]
-    return int(h), int(w)
-
-
-def _resolve_image_path(json_filename: str, image_path_in_json: str) -> str | None:
-    """
-    Resolve the actual image path to use for dimension benchmarking.
-    - strips directories from imagePath
-    - removes '_full' from basename
-    - tries png/tif/tiff/nd2 in the json's directory
-    """
-    target_dir = os.path.dirname(json_filename)
-
-    # LabelMe often stores just a filename, but sometimes includes a subpath
-    base_name = os.path.basename(image_path_in_json)
-
-    stem = Path(base_name).stem
-    stem = re.sub(r"_full$", "", stem)  
-    stem = stem.replace("_full", "")  
-
-    # If the JSON says an extension, try it too (but with cleaned stem)
-    # Try common raster first, then ND2.
-    candidates = [
-        os.path.join(target_dir, stem + ".png"),
-        os.path.join(target_dir, stem + ".tif"),
-        os.path.join(target_dir, stem + ".tiff"),
-        os.path.join(target_dir, stem + ".jpg"),
-        os.path.join(target_dir, stem + ".jpeg"),
-        os.path.join(target_dir, stem + ".nd2"),
-    ]
-    candidates.insert(0, os.path.join(target_dir, base_name))
-
-    for p in candidates:
-        if os.path.exists(p):
-            return p
-
-    return None
-
 
 def gen_mask_img(root_dir, json_filename):
     """

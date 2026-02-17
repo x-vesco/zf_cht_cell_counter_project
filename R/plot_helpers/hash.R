@@ -1,4 +1,5 @@
 library(tidyverse)
+
 color_map <- c(
   "stardist"     = "#009E73",
   "micro_sam"    = "#56B4E9",
@@ -7,16 +8,35 @@ color_map <- c(
   "keyence"      = "#E41A1C",
   "cellpose_sam" = "#0072B2",
   "global"       = "black",
+  "uw" = "#984EA3"
 )
 
-label_map <- c(
+method_label_map <- c(
   "stardist"    = "StarDist",
   "micro_sam"   = "Micro-SAM",
   "own_method"  = "Custom (Combined)",
-  "chem_screen" = "Custom (Chem-Screen Only)",
-  "keyence"     = "Custom (Keyence Only)",
+  "chem_screen" = "In-Lab (Chem-Screen Only)",
+  "keyence"     = "In-Lab (Keyence Only)",
   "cellpose_sam"= "Cellpose SAM",
-  "global"      = "Full-Img Normalization"
+  "uw"      = "Cross Genotype (Alt Micrscope, Reporter)"
+)
+
+short_dataset_map <- c(
+  "chem_screen" = "Chem-Screen",
+  "keyence"     = "Keyence",
+  "uw"          = "OOB: Cross Genotype"
+)
+
+inst_label_map <- c(
+  "cc"    = "CC",
+  "recop" = "Cellpose",
+  "fps"   = "Marker\nWatershed"
+)
+
+inst_pattern_map <- c(
+  "cc"    = "stripe",
+  "recop" = "crosshatch",
+  "fps"   = "none"
 )
 
 metric_hash <- c(
@@ -27,7 +47,8 @@ metric_hash <- c(
   'recall'="Recall",
   'f1' = "F-1 Score",
   'dc'= "DICE coefficient",
-  'loss' = "Weighted Loss"
+  'loss' = "Weighted Loss",
+  'f1_per_img'="Mean F1 per Image"
 )
 
 ref_df <- tibble::tribble(

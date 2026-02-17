@@ -1,0 +1,245 @@
+import argparse
+import os
+import sys
+import json
+import shutil
+from pathlib import Path
+from typing import Any, Optional, Tuple, Dict, Iterable, Union, List
+
+def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any], unf) -> None:
+    # split case if large model exists
+    if cfg.cht_large is not None:
+        print("Running inference using split CHT models")
+
+        kwargs = dict(
+            root_dir=inf_dir,
+            small_model_path=cfg.cht.checkpoint_path,
+            large_model_path=cfg.cht_large.checkpoint_path,
+            cutoff=cfg.geometry.cutoff,  # int or tuple
+            small_model_rgb_to_grey=cfg.cht.rgb_to_grey,
+            large_model_rgb_to_grey=cfg.cht_large.rgb_to_grey,
+            small_model_aug_type=cfg.cht.aug_type,
+            large_model_aug_type=cfg.cht_large.aug_type,
+            batch_size=args.batch_size,
+            small_implementation=cfg.cht.architecture,
+            large_implementation=cfg.cht_large.architecture,
+            small_cellprob_threshold=cfg.cht.cellprob_threshold,
+            large_cellprob_threshold=cfg.cht_large.cellprob_threshold,
+            split_small_dir=cfg.split_small_dir,
+            split_large_dir=cfg.split_large_dir,
+            small_post_proc_rescale=(cfg.cht.train_dim.get("small") if isinstance(cfg.cht.train_dim, dict) else cfg.cht.train_dim),
+            large_post_proc_rescale=(cfg.cht_large.train_dim.get("large") if isinstance(cfg.cht_large.train_dim, dict) else cfg.cht_large.train_dim),
+        )
+
+        if cfg.cht_between is not None:
+            kwargs.update(dict(
+                between_model_path=cfg.cht_between.checkpoint_path,
+                between_model_rgb_to_grey=cfg.cht_between.rgb_to_grey,
+                between_model_aug_type=cfg.cht_between.aug_type,
+                split_between_dir=cfg.split_between_dir,
+                between_implementation=cfg.cht_between.architecture,
+                between_cellprob_threshold=cfg.cht_between.cellprob_threshold,
+                between_post_proc_rescale=(cfg.cht_between.train_dim.get("between") if isinstance(cfg.cht_between.train_dim, dict) else cfg.cht_between.train_dim),
+            ))
+
+        unf.run_split_cht_unet(**kwargs)
+        return
+
+    # single CHT model
+    unf.run_unet(
+        model_path=cfg.cht.checkpoint_path,
+        root_dir=inf_dir,
+        output_path=inf_dir,
+        aug_type=cfg.cht.aug_type,
+        rgb_to_grey=cfg.cht.rgb_to_grey,
+        batch_size=args.batch_size,
+        fract_cell_threshold=0.7,
+        mask_type="tail",
+        implementation=cfg.cht.architecture,
+        save_prob_maps=False,
+        cellprob_threshold=cfg.cht.cellprob_threshold,
+        post_proc_rescale=cfg.cht.train_dim if isinstance(cfg.cht.train_dim, int) else None,
+        nd2_chan=args.cht_nd2_chan,
+        nd2_rgb_index=args.nd2_rgb_index,
+    )
+
+def run_hspc_for_split(
+    *,
+    split_root: Path,
+    split_name: str,
+    cht_final_dim: int,
+    inf_dir: Path,
+    cfg,
+    rt: dict[str, Any],
+    args,
+    unf,
+    cht_proc
+) -> Path:
+    patches_dir = split_root / "patches"
+    crop_dir = split_root / "crop_and_rotated"
+
+    if not split_root.is_dir() or not any(split_root.iterdir()):
+        raise FileNotFoundError(f"Split dir missing/empty: {split_root}")
+    if not patches_dir.is_dir():
+        raise FileNotFoundError(f"Missing patches dir for {split_name}: {patches_dir}")
+    if not crop_dir.is_dir():
+        raise FileNotFoundError(f"Missing crop_and_rotated dir for {split_name}: {crop_dir}")
+
+    unf.run_unet(
+        model_path=cfg.hspc.checkpoint_path,
+        root_dir=patches_dir,
+        output_path=inf_dir,
+        aug_type=cfg.hspc.aug_type,
+        rgb_to_grey=cfg.hspc.rgb_to_grey,
+        med_cell_area=rt["adj_med_cell_area"],
+        ninety_five_perc_area=rt["adj_p95_cell_area"],
+        batch_size=args.batch_size,
+        fract_cell_threshold=0.7,
+        mask_type="hspc",
+        implementation=cfg.hspc.architecture,
+        save_prob_maps=True,
+        nd2_chan=args.hspc_nd2_chan,
+        nd2_rgb_index=None,
+        post_proc_rescale=rt.get("hspc_post_proc_rescale"),
+    )
+
+    cellcounts_csv = cht_proc.assemble_probs_per_dir(
+        image_dir=crop_dir,
+        patch_dir=patches_dir,
+        cht_final_dim=int(cht_final_dim),
+        validation=False,
+        cellprob_thresholds=[cfg.hspc.cellprob_threshold],
+        med_cell_area=rt["adj_med_cell_area"],
+        ninety_five_perc_area=rt["adj_p95_cell_area"],
+        aug_type=cfg.hspc.aug_type,
+        rgb_to_grey=cfg.hspc.rgb_to_grey,
+    )
+    return Path(cellcounts_csv)
+
+def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], unf, cht_proc):
+    import pandas as pd
+    import shutil
+
+    (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
+
+    adj_cfd = rt["adj_cht_final_dim"]
+
+    split_jobs: list[tuple[str, int]] = []
+    if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
+        split_jobs.append((cfg.split_small_dir, int(adj_cfd["small"])))
+        split_jobs.append((cfg.split_large_dir, int(adj_cfd["large"])))
+        if cfg.split_between_dir and cfg.cht_between is not None:
+            split_jobs.append((cfg.split_between_dir, int(adj_cfd["large"])))
+    else:
+        split_jobs.append(("", int(adj_cfd)))
+
+    dfs = []
+    for split_name, final_dim in split_jobs:
+        split_root = inf_dir if split_name == "" else (inf_dir / split_name)
+
+        cellcounts_csv = run_hspc_for_split(
+            split_root=split_root,
+            split_name=split_name or "root",
+            cht_final_dim=final_dim,
+            inf_dir=inf_dir,
+            cfg=cfg,
+            rt=rt,
+            args=args,
+            unf=unf,
+            cht_proc=cht_proc,
+        )
+
+        stitched_src = Path(split_root / "stitched")
+        stitched_dst = Path(inf_dir) / "stitched"
+        if stitched_src.is_dir() and stitched_src.resolve() != stitched_dst.resolve():
+            shutil.copytree(stitched_src, stitched_dst, dirs_exist_ok=True)
+
+        dfs.append(pd.read_csv(cellcounts_csv))
+
+    return pd.concat(dfs, ignore_index=True)
+
+def finalize_and_export_cellcounts(
+    *,
+    combined_df: pd.DataFrame,
+    inf_dir: Path,
+    date_mm_dd_yyyy: str,
+    img_dir: Path,
+    specify_images: str,
+    parse_var_df: Optional[pd.DataFrame] = None,
+    tf_df: Optional[pd.DataFrame] = None,
+    config_df: Optional[pd.DataFrame] = None,
+    output_basename: Optional[str] = None,
+) -> Tuple[pd.DataFrame, Optional[str]]:
+    """
+    Post-processes `combined_df` by merging (interactive/config/index) metadata 
+    exporting to a single final CSV into inf_dir
+
+    Returns:
+        (combined_df, exp_var)
+    """
+    import pandas as pd
+
+    if output_basename is None:
+        output_basename = f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv"
+
+    out_path = inf_dir / output_basename
+    exp_var: Optional[str] = None
+
+    ## reused fxn -- get stem for file names
+    def _add_stem(df: pd.DataFrame, file_col: str = "file") -> pd.DataFrame:
+        df = df.copy()
+        df["stem"] = df[file_col].apply(lambda p: Path(p).stem if pd.notna(p) else pd.NA)
+        return df
+
+    ## nteractive merge
+    if specify_images == "interactive" and isinstance(parse_var_df, pd.DataFrame) and parse_var_df.shape[1] > 2:
+        combined_df2 = _add_stem(combined_df, "file")
+        parse_var_df2 = _add_stem(parse_var_df, "file")
+        combined_df2 = pd.merge(combined_df2, parse_var_df2, how="left", on="stem")
+        combined_df2.to_csv(out_path, index=False)
+        return combined_df2, exp_var
+
+    ## config merge
+    if specify_images == "config" and isinstance(tf_df, pd.DataFrame) and len(tf_df.columns) > 2:
+        combined_df2 = _add_stem(combined_df, "file")
+        tf_df2 = _add_stem(tf_df, "file")
+
+        # NOTE: your original code had td_df (typo). Should be tf_df.
+        combined_df2 = pd.merge(combined_df2, tf_df2, how="left", on="stem")
+
+        # pick first metadata column beyond run/file/stem
+        for col in tf_df2.columns:
+            if col in {"run", "file", "stem"}:
+                continue
+            exp_var = col
+            break
+
+        combined_df2.to_csv(out_path, index=False)
+        return combined_df2, exp_var
+
+    # merging config w/counts
+    if str(img_dir).lower().endswith((".csv", ".xlsx")) and isinstance(config_df, pd.DataFrame):
+        combined_df2 = combined_df.copy()
+        combined_df2["stem"] = combined_df2["file"].apply(
+            lambda p: Path(p).stem if pd.notna(p) else pd.NA
+        ).astype("string")
+
+        config_df2 = config_df.copy()
+        config_df2["stem"] = config_df2["file"].apply(
+            lambda p: Path(p).stem if pd.notna(p) else pd.NA
+        ).astype("string")
+
+        # keeping original file-name
+        config_df2 = config_df2.rename(columns={"file": "original_file"})
+
+        combined_df2 = pd.merge(combined_df2, config_df2, how="left", on="stem")
+        combined_df2 = combined_df2.drop_duplicates()
+
+        combined_df2.to_csv(out_path, index=False)
+        return combined_df2, exp_var
+
+    # defaults to exporing as it
+    combined_df.to_csv(out_path, index=False)
+    return combined_df, exp_var
+
+

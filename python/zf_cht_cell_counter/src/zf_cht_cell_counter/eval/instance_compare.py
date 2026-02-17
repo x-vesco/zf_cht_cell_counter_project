@@ -1,0 +1,280 @@
+import os
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import torch
+from PIL import Image
+from statistics import stdev
+
+from skimage.measure import regionprops
+from skimage.segmentation import relabel_sequential
+
+from zf_cht_cell_counter.eval.metrics import average_precision
+from zf_cht_cell_counter.utils.image_check import check_sigmoid, is_instance_labelled
+from zf_cht_cell_counter.utils.viz import randomized_label_map
+from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+
+## function for instance segmenation approaches 
+def compare_instance_seg(y_pred, 
+                         img, 
+                         mask, 
+                         image_path, 
+                         cht_binary, 
+                         thresholds, 
+                         epoch, 
+                         train_test,
+                         cellprob_thresholds: list  = [0.5],
+                         med_cell_area: float = 9, 
+                         ninety_five_perc_area: float = 14, 
+                         rgb_to_grey: str = "stdgreyconv",
+                         save_prob_maps = False,
+                         save_fps_dir = None):
+    '''
+    Args:
+        y_pred (): binary segmentation probability map
+        img (tensor): the original image 
+        mask (tensor): ground-truth HSPC segmentation
+        image_path (str): image's filepath
+        cht_binary (): binary 1=cht, 0=bg
+        thresholds (list of ints): I.O.U >= thresholds for metrics (ap, tp, fn, fp)
+        epoch (int): epoch in training loop
+        train_test (str): training or testing loop
+        med_cell_area (flt): mean size of cells 
+                              for training: calculated from true masks 
+                              for testing:  taken from batch calculation
+        ninety_five_perc_area (flt): 95th percentile in cell size
+        save_prob_maps (bol): save probability maps of model
+        save_fps_dir (str): directory to save images of instance segementation procured 
+                            through CC and FPS proccesses
+    Output:
+        metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
+            3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
+    '''
+    all_metrics = [] ## where all dictionaries will be appended to
+    cell_areas = [] ## all cell areas
+    if mask is not None and med_cell_area is None and ninety_five_perc_area is None:
+        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=mask,
+                                                                 med_cell_area=med_cell_area,
+                                                                 ninety_five_perc_area=ninety_five_perc_area)
+
+    # iteration
+    if mask is not None and cht_binary is not None:
+        iterator = zip(y_pred, img, mask, image_path, cht_binary)
+
+    elif mask is None and cht_binary is not None:    
+          iterator = zip(y_pred, img, image_path, cht_binary)
+    else:
+        iterator = zip(y_pred, img, image_path)
+        
+    
+    # iterate
+    for items in iterator:
+        if mask is not None and cht_binary is not None:
+            ypd, ig, mk, im_pth, cht_bin = items
+        elif mask is None and cht_binary is not None:    
+            ypd, ig, im_pth, cht_bin = items
+            mk = None
+        else:
+            ypd, ig, im_pth = items
+            mk = None
+            cht_bin = None          
+        ## img/mask vars must be np.arrays
+        img_name = os.path.basename(im_pth)
+            
+        ## img/mask/cht_binary vars must be np.arrays
+        if isinstance(ig, torch.Tensor):
+            img_np = ig.cpu().numpy().squeeze() ## squeeze so no (1,1024,1024)
+        elif isinstance(ig, np.ndarray):
+            img_np = ig.squeeze()
+        else:
+            raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
+        
+        if mk is not None:
+            if isinstance(mk, torch.Tensor):
+                mask_np = mk.cpu().numpy().squeeze()
+            elif isinstance(mk, np.ndarray):
+                mask_np = mk.squeeze()
+            else:
+                raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
+                  ## since cropping -- need to relabel the crops
+            if not np.issubdtype(mask_np.dtype, np.integer):
+                mask_np = mask_np.astype(np.int32)
+            mask_np, _, _ = relabel_sequential(mask_np)
+
+        if cht_bin is not None:
+            if isinstance(cht_bin, torch.Tensor):
+                cht_binary_np = cht_bin.cpu().numpy().squeeze()
+            elif isinstance(cht_bin, np.ndarray):
+                cht_binary_np = cht_bin
+            else:
+                raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
+            cht_binary_np = cht_binary_np.squeeze()
+            if cht_binary_np.ndim == 3:
+                if cht_binary_np.shape[0] == 1:      # (1,H,W)
+                    cht_binary_np = cht_binary_np[0]
+                elif cht_binary_np.shape[-1] == 1:   # (H,W,1)
+                    cht_binary_np = cht_binary_np[..., 0]
+                else:
+                    raise ValueError(f"Expected single-channel mask, got shape {cht_binary_np.shape}")
+            if cht_binary_np.ndim != 2:
+                raise ValueError(f"Expected 2D mask after squeezing, got shape {cht_binary_np.shape}")
+            if np.issubdtype(cht_binary_np.dtype, np.floating):
+                cht_binary_np = np.rint(cht_binary_np).astype(np.int32, copy=False)
+            
+            cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
+        else:
+            cht_binary_np = None
+
+        if isinstance(ypd, torch.Tensor):
+            y_probs = check_sigmoid(ypd)
+            y_probs = y_probs.detach().cpu().numpy()  ## cleaning up y_pred to be binary label
+            y_probs = y_probs.squeeze()
+        elif isinstance(ypd, np.ndarray):
+            y_probs = ypd.squeeze()
+        else:
+            raise TypeError("y_probs map type is {type(ypd)} not np.ndarray or .Tensor")   
+        
+        if save_prob_maps:
+            probs_path = str(Path(im_pth).with_suffix("")) + "_probs.npy"
+            np.save(probs_path, y_probs)
+            assert os.path.exists(probs_path), f"probs_path {probs_path} did not save"
+
+        if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
+            raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
+        
+        if is_instance_labeled(y_probs):
+            inst_seg = y_probs
+            if cht_bin is not None:
+                if isinstance(cht_binary_np, np.ndarray):
+                  inst_seg[cht_binary_np == 0] = 0
+                  
+            if mk is None:
+                print(f"min: {np.min(inst_seg)} max: {np.max(inst_seg)}")
+
+                all_max_feret_diams = []
+                all_min_ax_lens = []
+                for i in regionprops(inst_seg):
+                    all_max_feret_diams.append(i.feret_diameter_max) 
+                    all_min_ax_lens.append(i.minor_axis_length) ## approx lower minimum
+                sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
+                sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
+                avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
+                avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
+                cell_count = len(np.unique(inst_seg)) - 1 
+                cell_max = np.max(inst_seg)
+                metric_dict = {
+                  "file": img_name,
+                  "method": "connected_comp_fps",
+                  "cellprob_threshold": float("nan"),
+                  "cell_count": cell_count,
+                  "sd_max_feret": sd_max_feret,
+                  "sd_min_ax_len": sd_min_ax_len,
+                  "avg_max_feret": avg_max_feret,
+                  "avg_min_ax_len": avg_min_ax_len,
+                }
+                all_metrics.append(metric_dict)
+            else:    
+                for thresh in thresholds:
+                    ap, tp, fp, fn = map(float, average_precision(mask_np, inst_seg, threshold=thresh))
+                    metric_dict = {
+                        "file": img_name,
+                        "threshold": thresh,
+                        "cellprob_threshold": float("nan"),
+                        "epoch": epoch,
+                        "inst_seg_type": "NA",
+                        "train_test": train_test,
+                        "ap": ap,
+                        "tp": tp,
+                        "fp": fp,
+                        "fn": fn
+                        }
+                    all_metrics.append(metric_dict)
+            metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
+        else:  
+            ## make sure only predicted cells are in cht  
+            for cell_prob in cellprob_thresholds:
+                cc_label_mask, watershed_mask, fps_mask = segment_cells_watershed_from_probs_rel(
+                                                          img_np=img_np,
+                                                          y_probs=y_probs,
+                                                          cell_prob=cell_prob, ##iterate thru
+                                                          cht_binary_np=cht_binary_np,
+                                                          med_cell_area=med_cell_area,
+                                                          ninety_five_perc_area=ninety_five_perc_area
+                                                          )
+
+                if mk is None:
+                    fps_cellseg = regionprops(fps_mask)
+                    
+                    all_max_feret_diams = []
+                    all_min_ax_lens = []
+                    for f in fps_cellseg:
+                        all_max_feret_diams.append(f.feret_diameter_max) 
+                        all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
+                    sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
+                    sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
+                    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
+                    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
+                    cell_count = len(np.unique(fps_mask)) - 1 
+                    cell_max = np.max(fps_mask)
+                    metric_dict = {
+                      "file": img_name,
+                      "method": "connected_comp_fps",
+                      "cellprob_threshold": cell_prob,
+                      "cell_count": cell_count,
+                      "sd_max_feret": sd_max_feret,
+                      "sd_min_ax_len": sd_min_ax_len,
+                      "avg_max_feret": avg_max_feret,
+                      "avg_min_ax_len": avg_min_ax_len,
+                    }
+                    all_metrics.append(metric_dict)
+      
+                else:    
+                    inst_masks =  {
+                    "connected_comp": cc_label_mask,
+                    "watershed_min_4": watershed_mask,
+                    "fps": fps_mask,
+                    }
+                    
+                    for name, array in inst_masks.items(): 
+                        for thresh in thresholds:
+                            ap, tp, fp, fn = map(float, average_precision(mask_np, array, threshold=thresh))
+                            all_metrics.append({
+                                "file": img_name,
+                                "threshold": float(thresh),
+                                "cellprob_threshold": float(cell_prob),
+                                "epoch": int(epoch),
+                                "inst_seg_type": name,
+                                "train_test": train_test,
+                                "ap": ap,
+                                "tp": tp,
+                                "fp": fp,
+                                "fn": fn,                            
+                                })
+
+        if save_fps_dir is not None:
+            splatter_img = randomized_label_map(inst_seg if is_instance_labeled(y_probs) else fps_mask)  # PIL
+        
+            base_img = Image.open(im_pth)
+            if base_img.mode != "RGB":
+                base_img = base_img.convert("RGB")
+            if splatter_img.mode != "RGB":
+                splatter_img = splatter_img.convert("RGB")
+        
+            base = os.path.splitext(os.path.basename(im_pth))[0]
+            save_path = os.path.join(save_fps_dir, f"{base}_cellseg.png")
+        
+            w = max(base_img.width, splatter_img.width)
+            h = base_img.height + splatter_img.height
+        
+            canvas = Image.new("RGB", (w, h), (0, 0, 0))
+            canvas.paste(base_img, (0, 0))
+            canvas.paste(splatter_img, (0, base_img.height))
+            canvas.save(save_path)
+        
+            canvas.close()
+            base_img.close()
+            splatter_img.close()
+                
+    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
+    return metrics_df, med_cell_area, ninety_five_perc_area

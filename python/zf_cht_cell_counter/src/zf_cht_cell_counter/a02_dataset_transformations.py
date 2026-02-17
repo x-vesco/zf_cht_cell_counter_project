@@ -597,13 +597,14 @@ class TailDataset(Dataset):
         else:
             # ---- rotation (±30) ----
             if do_rot30:
-                rot_angle  = random.randint(-30, 30)
-                image_patch = TF.rotate(image_patch, rot_angle, interpolation=InterpolationMode.BILINEAR)
-                mask_patch  = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
-                wgt_patch   = TF.rotate(wgt_patch,  rot_angle, interpolation=InterpolationMode.NEAREST)
-                cht_binary  = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
-                did_geom = True
-    
+                if random.random() > 0.25:
+                    rot_angle  = random.randint(-30, 30)
+                    image_patch = TF.rotate(image_patch, rot_angle, interpolation=InterpolationMode.BILINEAR)
+                    mask_patch  = TF.rotate(mask_patch, rot_angle, interpolation=InterpolationMode.NEAREST)
+                    wgt_patch   = TF.rotate(wgt_patch,  rot_angle, interpolation=InterpolationMode.NEAREST)
+                    cht_binary  = TF.rotate(cht_binary, rot_angle, interpolation=InterpolationMode.NEAREST)
+                    did_geom = True
+                    
             # ---- flips ----
             if do_h_flip:
                 if random.random() > 0.50:

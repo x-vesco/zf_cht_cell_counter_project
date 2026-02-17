@@ -49,7 +49,6 @@ class AdamS(Optimizer):
     @torch.no_grad()
     def step(self, closure=None):
         """Performs a single optimization step.
-
         Arguments:
             closure (callable, optional): A closure that reevaluates the model
                 and returns the loss.
@@ -260,7 +259,7 @@ def custom_criterion_loader(
                 device = torch.device("cuda" if torch.cuda.is_available() else "cpu") 
             pos_w = calc_chosen_weight(loader=loader, squareroot=True, device=device) 
             base = nn.BCEWithLogitsLoss(pos_weight=pos_w) # scalar 
-            return _LossWrapper(
+            return LossWrapper(
                     base_loss=base, 
                     base_returns_map=False, 
                     allow_cht_mask=allow_cht_mask, 
