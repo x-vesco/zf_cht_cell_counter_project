@@ -1,33 +1,21 @@
 import os
 import re
-import math
-import random
+from math import sin, cos, radians, sqrt
 from datetime import datetime
-from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import pandas as pd
-import torch
-
 from PIL import Image
 
 from torchvision.io import decode_image, ImageReadMode
-
 from scipy.optimize import linear_sum_assignment
-from scipy.spatial.distance import cdist
-
-from skimage.measure import regionprops
-from skimage.segmentation import relabel_sequential
-from skimage.feature import peak_local_max
-
-from statistics import stdev
 
 # For reading ImageJ .roi files
-from read_roi import read_roi_file
+from zf_cht_cell_counter.eval.read_roi import read_roi_file
 
-from zf_cht_cell_counter.CHANGEME  import path_to_np_rgbconv
-from zf_cht_cell_counter.CHANGEME import segment_cells_watershed_from_probs_rel, average_precision, calc_med_cell_p95
+from zf_cht_cell_counter.utils.image_io  import path_to_np_rgbconv, _load_seg_mask
+from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
 
 def match_cells_to_rois_hungarian(cell_seg, 
                                   notperf_cell_indices, 
@@ -75,15 +63,6 @@ def match_cells_to_rois_hungarian(cell_seg,
             used_rois.append(notperf_roi_pairs[j])
     
     return used_cells, used_rois
-import random
-import numpy as np
-xs, ys = [], []
-for _ in range(0, 1000, 1):
-    x = random.uniform(0,1000)
-    y = random.uniform(0,1000)
-    xs.append(x)
-    ys.append(y)
-roi_pairs_np = np.column_stack([xs, ys])
 
 def rotate_points_like_skimage(pts_xy: np.ndarray, cx: float, cy: float, angle_deg: float) -> np.ndarray:
     """
@@ -91,8 +70,8 @@ def rotate_points_like_skimage(pts_xy: np.ndarray, cx: float, cy: float, angle_d
     Note: image coords have y pointing down, so we use -angle here.
     """
     pts = np.asarray(pts_xy, dtype=np.float32)
-    th = -math.radians(angle_deg)  ## CCW rotation https://scikit-image.org/docs/0.23.x/api/skimage.transform.html#skimage.transform.rotate
-    c, s = math.cos(th), math.sin(th)
+    th = -radians(angle_deg)  ## CCW rotation https://scikit-image.org/docs/0.23.x/api/skimage.transform.html#skimage.transform.rotate
+    c, s = cos(th), sin(th)
     dx = pts[:, 0] - cx
     dy = pts[:, 1] - cy
     x_new = cx + c*dx - s*dy
@@ -180,7 +159,6 @@ def map_rois_full_to_canvas_simple(  # (N,2) as [[x,y],...] in ORIGINAL full ima
 
 def compute_annot_agreement_hungarian(roi_dir: str, 
                                       root_dir: str, 
-                                      simp_npy: bool = False, 
                                       name_of_annotator = "johndoe",
                                       print_overlap_img = True, 
                                       min_pos_dis:int = 3,
@@ -197,7 +175,6 @@ def compute_annot_agreement_hungarian(roi_dir: str,
     arg:
     roi_dir (str): path to file directory with .roi for images of interest 
     root_dir (str): path to file directory with _seg.npy for images of interest
-    simp_npy (bol): if TRUE, _seg.npy file is not directory.item()
     name_of_annotator: name of whoever did .roi annotations -- Konur is our gt atm
     print_overlap_img (bol): print images that overlay masks according to agreement
     min_pos_dis (flt): minimum distance between center-center and point to consider same cell
@@ -205,13 +182,6 @@ def compute_annot_agreement_hungarian(roi_dir: str,
     return:
     roi_dir/inter_human_agreement_results/NAME.csv -- csv with results
     '''
-    from read_roi import read_roi_file
-    import numpy as np
-    from datetime import datetime
-    import pandas as pd
-    from math import sqrt
-    import re
-    import random
     
     if not os.path.exists(roi_dir):
       roi_dir = os.path.expanduser(roi_dir)
@@ -296,11 +266,8 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                                               )
                                                               
                 else:
-                    cell_seg = np.load(npy_path, allow_pickle=True)
-                    if not simp_npy:
-                      cell_seg = cell_seg.item()
-                      cell_seg = cell_seg["masks"]
-                    
+                    cell_seg = _load_seg_mask(npy_path)
+
                 ## loading in .roi to readable format    
                 roi_loaded = read_roi_file(file_path)
                 roi_basename = os.path.basename(file_path)
@@ -394,14 +361,12 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                     # Save ONCE per root_name (or skip if file already exists)
                     if (root_name in saved_imgs) or os.path.exists(out_png):
                         continue
-                
-                    from PIL import Image
+                      
                     import matplotlib
                     matplotlib.use('Agg')
                     import matplotlib.pyplot as plt
                     from matplotlib.colors import ListedColormap
-                    import numpy as np
-                
+
                     img_png = os.path.join(root_dir, f"{basename}.png")
                     img_tif = os.path.join(root_dir, f"{basename}.tif")
                 
@@ -556,463 +521,3 @@ def euclidean_dist(point, centroids):
     dist = np.sqrt(np.sum((point - centroids) ** 2, axis=1))
     return dist
 
-def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
-    '''
-    args:
-    region: from regionprops -- should be one cell label w/ uniq integer
-    med_cell_area:  for training: mean cell size of batch from ground truth
-                     for testing: take from training batch
-    start_index: index used in cell labelling
-    full_mask (np.array): 0 like array of CC array
-    niter (int): number of iterations of fps to find most "even" split of region
-                - needed because fps starts w/ random seed
-    returns:
-      full_mask but w/ relabelled area at region label
-    '''
-    best_mask = None
-    best_score = np.inf
-    n_pos_cell = max(1, round(region.area / med_cell_area))
-    coords = region.coords
-    for itr in range(niter+1):
-        fps = [coords[np.random.choice(len(coords))]]
-        for _ in range(1, n_pos_cell):
-            dists = cdist(coords, np.array(fps))
-            min_dists = np.min(dists, axis=1)
-            next_pt = coords[np.argmax(min_dists)]
-            fps.append(next_pt)
-            
-        dists_all = cdist(coords, fps)
-        nearest = np.argmin(dists_all, axis=1)
-        ## finding those with less variance b/w proportions
-        score = np.std(np.bincount(nearest, minlength = n_pos_cell))
-        if score < best_score:
-            best_score = score
-            best_mask = nearest.copy()
-    ## relabelling based on start_index
-    for i, pt in enumerate(coords):
-        full_mask[pt[0], pt[1]] = best_mask[i] + start_index
-    ## need idx for next cells         
-    return start_index + n_pos_cell, n_pos_cell 
-
-def fps_whole_one_img(wshd_mask, 
-                      img_np,
-                      med_cell_area, 
-                      ninety_five_perc_area,
-                      niter = 20):
-    '''
-    args:
-    wshd_mask: watershed mask from compute_instance
-    med_cell_area (flt):  for training: mean cell size of batch from ground truth
-                     for testing: take from training batch
-    ninety_five_perc_area (flt):  same as above but 95th percentile of cell area  
-    niter (int): number of iterations of fps to find most "even" split of region
-                - needed because fps starts w/ random seed point
-    returns:
-      full_mask but w/ relabelled area at region label
-    '''
-    start_index = 1    
-    wshd_mask_binary = (wshd_mask > 0).astype('int')
-    props_wshd = regionprops(wshd_mask)
-    after_fps_mask = np.zeros(wshd_mask_binary.shape, dtype=int)
-    for p in props_wshd:
-        minr, minc, maxr, maxc = p.bbox
-        img_local = img_np[minr:maxr, minc:maxc]
-        mask = np.zeros_like(img_local, dtype=bool)
-        coords_shift = p.coords - np.array([minr, minc])
-        mask[tuple(coords_shift.T)] = True
-        peaks = peak_local_max(
-            img_local,
-            labels=mask.astype(np.uint8),
-        )
-        peak_count = peaks.shape[0]
-        
-        cond_mid = (2*med_cell_area < p.area < 50*med_cell_area) and (peak_count > 1)
-        cond_large = (2.5*med_cell_area < p.area < 50*med_cell_area)
-        
-        if p.area > ninety_five_perc_area and (cond_mid or cond_large):
-            start_index, n_pos_cell = fps_split(region = p, 
-                                                full_mask = after_fps_mask, 
-                                                med_cell_area = med_cell_area, 
-                                                start_index = start_index, 
-                                                niter = niter)
-        else:
-            for pt in p.coords: ## just relabelling to create unique labels
-                after_fps_mask[pt[0], pt[1]] = start_index
-            start_index += 1
-    
-    after_fps_mask, fw, inv = relabel_sequential(after_fps_mask)
-    return after_fps_mask        
-
-def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
-    """
-    returns True if `arr` looks like an instance label image (0, 1,...N)
-    accepts:
-      - all zeros (empty label image)
-      - binary {0,1}
-      - multi-instance {0..N, N >= 2}
-    """
-    if arr is None:
-        return False
-    # integer or boolean arrays
-    if np.issubdtype(arr.dtype, np.integer) or arr.dtype == np.bool_:
-        return True  
-    # float arrays that might hold integer-like labels
-    if np.issubdtype(arr.dtype, np.floating):
-        return False
-    
-    ## deafult is not instance
-    return False  
-
-def check_sigmoid(x, threshold: float = 0.95):
-    """
-    Apply sigmoid only if x does NOT already look like probabilities.
-
-    - If x is integer/bool: return as-is.
-    - If x is float and all finite and in [0,1]:
-        - If it looks like a *mask* (mostly exactly 0/1), return as-is.
-        - Else if enough values are strictly inside (0.01,0.99), assume already sigmoid and return.
-    - Otherwise apply sigmoid.
-    """
-    if isinstance(x, torch.Tensor):
-        if x.dtype in (torch.bool, torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8):
-            return x
-
-        # sigmoid for all non-finite
-        if not torch.isfinite(x).all():
-            return torch.sigmoid(x)
-
-        in_range = (x >= 0) & (x <= 1)
-        if torch.all(in_range):
-            # checking if binary mask
-            prop_binary = ((x == 0) | (x == 1)).float().mean()
-            if prop_binary > 0.98:
-                return x
-
-            prop_midrange = ((x > 0.01) & (x < 0.99)).float().mean()
-            if prop_midrange > threshold:
-                return x
-
-        return torch.sigmoid(x)
-
-    elif isinstance(x, np.ndarray):
-        # integer/bool arrays: leave alone
-        if np.issubdtype(x.dtype, np.integer) or x.dtype == np.bool_:
-            return x
-
-        # only should be float arrays if need transformation
-        if not np.issubdtype(x.dtype, np.floating):
-            return x
-
-        if not np.isfinite(x).all():
-            return 1.0 / (1.0 + np.exp(-x))
-
-        in_range = (x >= 0) & (x <= 1)
-        if np.all(in_range):
-            prop_binary = np.mean((x == 0) | (x == 1))
-            if prop_binary > 0.98:
-                return x
-
-            prop_midrange = np.mean((x > 0.01) & (x < 0.99))
-            if prop_midrange > threshold:
-                return x
-
-        # sigmoid (simple; can swap for stable sigmoid if needed)
-        return 1.0 / (1.0 + np.exp(-x))
-
-    else:
-        raise TypeError("Input must be a torch.Tensor or numpy.ndarray")
-
-def randomized_label_map(label_image: np.ndarray, seed: int = 42):
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    from PIL import Image
-    import numpy as np
-
-    """
-    Remap each non-zero label in `label_image` to a unique random value in [0, 1).
-    Zeros remain zeros.
-    """
-    unique_labels = np.unique(label_image)
-    labels_to_shuffle = unique_labels[unique_labels != 0]
-
-    rng = np.random.default_rng(seed)
-    # changed: sample floats in [0,1) no 255 limit
-    new_values = rng.random(len(labels_to_shuffle))
-
-    # changed: map to floats (and background to 0.0)
-    label_remap = {0: 0.0}
-    label_remap.update(zip(labels_to_shuffle.tolist(), new_values.tolist()))
-
-    # changed: produce float array directly (no uint8, no /255)
-    remapped_flt = np.vectorize(label_remap.get, otypes=[float])(label_image)
-
-    cmap = plt.get_cmap("nipy_spectral")
-    remapped_color = cmap(remapped_flt)
-
-    remapped_255 = (remapped_color[..., :3] * 255).astype(np.uint8)
-    return Image.fromarray(remapped_255, mode="RGB")
-  
-## function for instance segmenation approaches 
-def compare_instance_seg(y_pred, 
-                         img, 
-                         mask, 
-                         image_path, 
-                         cht_binary, 
-                         thresholds, 
-                         epoch, 
-                         train_test,
-                         cellprob_thresholds: list  = [0.5],
-                         med_cell_area: float = 9, 
-                         ninety_five_perc_area: float = 14, 
-                         rgb_to_grey: str = "stdgreyconv",
-                         save_prob_maps = False,
-                         save_fps_dir = None):
-    '''
-    Args:
-        y_pred (): binary segmentation probability map
-        img (tensor): the original image 
-        mask (tensor): ground-truth HSPC segmentation
-        image_path (str): image's filepath
-        cht_binary (): binary 1=cht, 0=bg
-        thresholds (list of ints): I.O.U >= thresholds for metrics (ap, tp, fn, fp)
-        epoch (int): epoch in training loop
-        train_test (str): training or testing loop
-        med_cell_area (flt): mean size of cells 
-                              for training: calculated from true masks 
-                              for testing:  taken from batch calculation
-        ninety_five_perc_area (flt): 95th percentile in cell size
-        save_prob_maps (bol): save probability maps of model
-        save_fps_dir (str): directory to save images of instance segementation procured 
-                            through CC and FPS proccesses
-    Output:
-        metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
-            3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
-    '''
-    all_metrics = [] ## where all dictionaries will be appended to
-    cell_areas = [] ## all cell areas
-    if mask is not None and med_cell_area is None and ninety_five_perc_area is None:
-        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=mask,
-                                                                 med_cell_area=med_cell_area,
-                                                                 ninety_five_perc_area=ninety_five_perc_area)
-
-    # iteration
-    if mask is not None and cht_binary is not None:
-        iterator = zip(y_pred, img, mask, image_path, cht_binary)
-
-    elif mask is None and cht_binary is not None:    
-          iterator = zip(y_pred, img, image_path, cht_binary)
-    else:
-        iterator = zip(y_pred, img, image_path)
-        
-    
-    # iterate
-    for items in iterator:
-        if mask is not None and cht_binary is not None:
-            ypd, ig, mk, im_pth, cht_bin = items
-        elif mask is None and cht_binary is not None:    
-            ypd, ig, im_pth, cht_bin = items
-            mk = None
-        else:
-            ypd, ig, im_pth = items
-            mk = None
-            cht_bin = None          
-        ## img/mask vars must be np.arrays
-        img_name = os.path.basename(im_pth)
-            
-        ## img/mask/cht_binary vars must be np.arrays
-        if isinstance(ig, torch.Tensor):
-            img_np = ig.cpu().numpy().squeeze() ## squeeze so no (1,1024,1024)
-        elif isinstance(ig, np.ndarray):
-            img_np = ig.squeeze()
-        else:
-            raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
-        
-        if mk is not None:
-            if isinstance(mk, torch.Tensor):
-                mask_np = mk.cpu().numpy().squeeze()
-            elif isinstance(mk, np.ndarray):
-                mask_np = mk.squeeze()
-            else:
-                raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
-                  ## since cropping -- need to relabel the crops
-            if not np.issubdtype(mask_np.dtype, np.integer):
-                mask_np = mask_np.astype(np.int32)
-            mask_np, _, _ = relabel_sequential(mask_np)
-
-        if cht_bin is not None:
-            if isinstance(cht_bin, torch.Tensor):
-                cht_binary_np = cht_bin.cpu().numpy().squeeze()
-            elif isinstance(cht_bin, np.ndarray):
-                cht_binary_np = cht_bin
-            else:
-                raise TypeError("cht binary type is {type(cht_bin)} not np.ndarray or .Tensor")   
-            cht_binary_np = cht_binary_np.squeeze()
-            if cht_binary_np.ndim == 3:
-                if cht_binary_np.shape[0] == 1:      # (1,H,W)
-                    cht_binary_np = cht_binary_np[0]
-                elif cht_binary_np.shape[-1] == 1:   # (H,W,1)
-                    cht_binary_np = cht_binary_np[..., 0]
-                else:
-                    raise ValueError(f"Expected single-channel mask, got shape {cht_binary_np.shape}")
-            if cht_binary_np.ndim != 2:
-                raise ValueError(f"Expected 2D mask after squeezing, got shape {cht_binary_np.shape}")
-            if np.issubdtype(cht_binary_np.dtype, np.floating):
-                cht_binary_np = np.rint(cht_binary_np).astype(np.int32, copy=False)
-            
-            cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
-        else:
-            cht_binary_np = None
-
-        if isinstance(ypd, torch.Tensor):
-            y_probs = check_sigmoid(ypd)
-            y_probs = y_probs.detach().cpu().numpy()  ## cleaning up y_pred to be binary label
-            y_probs = y_probs.squeeze()
-        elif isinstance(ypd, np.ndarray):
-            y_probs = ypd.squeeze()
-        else:
-            raise TypeError("y_probs map type is {type(ypd)} not np.ndarray or .Tensor")   
-        
-        if save_prob_maps:
-            probs_path = str(Path(im_pth).with_suffix("")) + "_probs.npy"
-            np.save(probs_path, y_probs)
-            assert os.path.exists(probs_path), f"probs_path {probs_path} did not save"
-
-        if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
-            raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
-        
-        if is_instance_labeled(y_probs):
-            inst_seg = y_probs
-            if cht_bin is not None:
-                if isinstance(cht_binary_np, np.ndarray):
-                  inst_seg[cht_binary_np == 0] = 0
-                  
-            if mk is None:
-                print(f"min: {np.min(inst_seg)} max: {np.max(inst_seg)}")
-
-                all_max_feret_diams = []
-                all_min_ax_lens = []
-                for i in regionprops(inst_seg):
-                    all_max_feret_diams.append(i.feret_diameter_max) 
-                    all_min_ax_lens.append(i.minor_axis_length) ## approx lower minimum
-                sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
-                sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
-                avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
-                avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
-                cell_count = len(np.unique(inst_seg)) - 1 
-                cell_max = np.max(inst_seg)
-                metric_dict = {
-                  "file": img_name,
-                  "method": "connected_comp_fps",
-                  "cellprob_threshold": float("nan"),
-                  "cell_count": cell_count,
-                  "sd_max_feret": sd_max_feret,
-                  "sd_min_ax_len": sd_min_ax_len,
-                  "avg_max_feret": avg_max_feret,
-                  "avg_min_ax_len": avg_min_ax_len,
-                }
-                all_metrics.append(metric_dict)
-            else:    
-                for thresh in thresholds:
-                    ap, tp, fp, fn = map(float, average_precision(mask_np, inst_seg, threshold=thresh))
-                    metric_dict = {
-                        "file": img_name,
-                        "threshold": thresh,
-                        "cellprob_threshold": float("nan"),
-                        "epoch": epoch,
-                        "inst_seg_type": "NA",
-                        "train_test": train_test,
-                        "ap": ap,
-                        "tp": tp,
-                        "fp": fp,
-                        "fn": fn
-                        }
-                    all_metrics.append(metric_dict)
-            metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
-        else:  
-            ## make sure only predicted cells are in cht  
-            for cell_prob in cellprob_thresholds:
-                cc_label_mask, watershed_mask, fps_mask = segment_cells_watershed_from_probs_rel(
-                                                          img_np=img_np,
-                                                          y_probs=y_probs,
-                                                          cell_prob=cell_prob, ##iterate thru
-                                                          cht_binary_np=cht_binary_np,
-                                                          med_cell_area=med_cell_area,
-                                                          ninety_five_perc_area=ninety_five_perc_area
-                                                          )
-
-                if mk is None:
-                    fps_cellseg = regionprops(fps_mask)
-                    
-                    all_max_feret_diams = []
-                    all_min_ax_lens = []
-                    for f in fps_cellseg:
-                        all_max_feret_diams.append(f.feret_diameter_max) 
-                        all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
-                    sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
-                    sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
-                    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
-                    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
-                    cell_count = len(np.unique(fps_mask)) - 1 
-                    cell_max = np.max(fps_mask)
-                    metric_dict = {
-                      "file": img_name,
-                      "method": "connected_comp_fps",
-                      "cellprob_threshold": cell_prob,
-                      "cell_count": cell_count,
-                      "sd_max_feret": sd_max_feret,
-                      "sd_min_ax_len": sd_min_ax_len,
-                      "avg_max_feret": avg_max_feret,
-                      "avg_min_ax_len": avg_min_ax_len,
-                    }
-                    all_metrics.append(metric_dict)
-      
-                else:    
-                    inst_masks =  {
-                    "connected_comp": cc_label_mask,
-                    "watershed_min_4": watershed_mask,
-                    "fps": fps_mask,
-                    }
-                    
-                    for name, array in inst_masks.items(): 
-                        for thresh in thresholds:
-                            ap, tp, fp, fn = map(float, average_precision(mask_np, array, threshold=thresh))
-                            all_metrics.append({
-                                "file": img_name,
-                                "threshold": float(thresh),
-                                "cellprob_threshold": float(cell_prob),
-                                "epoch": int(epoch),
-                                "inst_seg_type": name,
-                                "train_test": train_test,
-                                "ap": ap,
-                                "tp": tp,
-                                "fp": fp,
-                                "fn": fn,                            
-                                })
-
-        if save_fps_dir is not None:
-            splatter_img = randomized_label_map(inst_seg if is_instance_labeled(y_probs) else fps_mask)  # PIL
-        
-            base_img = Image.open(im_pth)
-            if base_img.mode != "RGB":
-                base_img = base_img.convert("RGB")
-            if splatter_img.mode != "RGB":
-                splatter_img = splatter_img.convert("RGB")
-        
-            base = os.path.splitext(os.path.basename(im_pth))[0]
-            save_path = os.path.join(save_fps_dir, f"{base}_cellseg.png")
-        
-            w = max(base_img.width, splatter_img.width)
-            h = base_img.height + splatter_img.height
-        
-            canvas = Image.new("RGB", (w, h), (0, 0, 0))
-            canvas.paste(base_img, (0, 0))
-            canvas.paste(splatter_img, (0, base_img.height))
-            canvas.save(save_path)
-        
-            canvas.close()
-            base_img.close()
-            splatter_img.close()
-                
-    metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
-    return metrics_df, med_cell_area, ninety_five_perc_area

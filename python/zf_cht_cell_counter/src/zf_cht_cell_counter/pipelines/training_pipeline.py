@@ -75,20 +75,21 @@ def cli(args):
     import json
     import shutil
     from datetime import datetime
-    from pathlib import Path
-    from typing import Iterable, Union, List
-    
+
     import numpy as np
     import getpass
     
     ## loading in all functions to complete pipeline
-    from . import a01_img_mask_preproc as prp
-    from . import a03_cht_patch_proc as cht_proc
-    from . import a06_deployed_loops as unf
-    from . import a04_utils as utils
-    from . import interactive_cli as int_cli
-    from . import model_setup
-    
+    from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+    from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+    from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
+    from zf_cht_cell_counter.deployed_loops.train import train_unet
+    from zf_cht_cell_counter.deployed_loops.run import test_unet, run_unet
+    from zf_cht_cell_counter.utils.file_io import copy_new_dir
+    from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
+    from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
+    from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
+
     if args.cht_starting_model == "none":
         args.cht_starting_model = None
     if args.hspc_starting_model == "none":
@@ -106,7 +107,7 @@ def cli(args):
     model_dir.mkdir(parents=True, exist_ok=True)
 
     ## way to load in all the model params!!
-    cfg = model_setup.load_pipeline_cfg(args)
+    cfg = load_pipeline_cfg(args)
     
     ## our model paths -- will be NoneType if starting_model == None for type
     cht_model_path = cfg.cht.checkpoint_path  # Optional[Path]
@@ -130,17 +131,17 @@ def cli(args):
     else:
         needed_exts = ("_seg.npy", ".json")
 
-    utils.copy_new_dir(img_dir, inf_dir, needed_exts = needed_exts)
+    copy_new_dir(img_dir, inf_dir, needed_exts = needed_exts)
     
     print("First: Training for the CHT region")
-    prp.png_train_test_part(Path(inf_dir),
+    png_train_test_part(Path(inf_dir),
                             Path(inf_dir) / "full_img_split",
                             perc_test = args.perc_test,
                             perc_val = args.perc_val,
                             max_dim = cutoff,
                             nd2_chan = args.cht_nd2_chan)
                             
-    retrained_cht_model_path = unf.train_unet(
+    retrained_cht_model_path = train_unet(
         root_dir=inf_dir / "full_img_split",
         model_path=model_dir,
         output_path=inf_dir,
@@ -163,7 +164,7 @@ def cli(args):
                                   
     print(f"New model state directory located at {retrained_cht_model_path}")                       
     ## test UNET and prints out and saves highest threshold for CHT model
-    cht_high_threshold = unf.test_unet(
+    cht_high_threshold = test_unet(
         model_path=retrained_cht_model_path,
         root_dir=inf_dir / "full_img_split",
         output_path=inf_dir,
@@ -186,13 +187,13 @@ def cli(args):
         if args.cht_nd2_chan is not None:
             raise ValueError("provided .nd2 paths, which currently do not support splitting into large image cht segmentation training")
         ## now fine-tune 2048 max model to focus on larger images 
-        prp.png_train_test_part(Path(inf_dir) / "full_img_split" / "large_imgs",
+        png_train_test_part(Path(inf_dir) / "full_img_split" / "large_imgs",
                                 Path(inf_dir) / "full_img_split" / "large_img_split",
                                 perc_test = args.perc_test,
                                 perc_val = args.perc_val,
                                 max_dim = None)
                                 
-        retrained_large_cht_model_path=unf.train_unet(root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",
+        retrained_large_cht_model_path=train_unet(root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",
                                                       model_path = model_dir,
                                                       output_path = inf_dir,
                                                       aug_type= args.cht_aug_type,
@@ -213,7 +214,7 @@ def cli(args):
                                                       )
         print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         print("Runnning on the oversized images")
-        large_cht_high_threshold = unf.test_unet(model_path = retrained_large_cht_model_path,
+        large_cht_high_threshold = test_unet(model_path = retrained_large_cht_model_path,
                                                               root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",  
                                                               output_path = Path(args.inf_dir),
                                                               aug_type = args.cht_aug_type,
@@ -261,7 +262,7 @@ def cli(args):
                 large_cellprob_threshold=float(large_thr),
             )
         else:
-            unf.run_unet(
+            run_unet(
                 model_path=retrained_cht_model_path,
                 root_dir=inf_dir / "full_img_split" / "validation",
                 output_path=inf_dir,
@@ -281,7 +282,7 @@ def cli(args):
     if args.hspc_nd2_chan is not None:
         poss_cht = 0
         for t in ("train", "test", "validation"):
-            cht_dim = utils.export_nd2_channel_mips(inf_dir / "full_img_split" / t, nd2_rgb_index=args.nd2_rgb_index)
+            cht_dim = export_nd2_channel_mips(inf_dir / "full_img_split" / t, nd2_rgb_index=args.nd2_rgb_index)
             poss_cht = max(poss_cht, int(cht_dim))
         cht_final_dim_local = int(poss_cht)
     
@@ -291,7 +292,7 @@ def cli(args):
     
     for t in ("train", "test", "validation"):
         if t == "train" and cfg.hspc.checkpoint_path is not None and med_cell_area is not None:
-            resize_output = utils.resize_patch_height_by_cell(
+            resize_output = resize_patch_height_by_cell(
                 train_dir=inf_dir / "full_img_split" / t,
                 original_ph=int(patch_height),
                 original_cell_area=float(med_cell_area),
@@ -311,7 +312,7 @@ def cli(args):
     
         print(f"PH cfg:{patch_height} now:{patch_height_local}, cht_final_dim={use_cht_dim}")
     
-        patch_height_local, cht_final_dim_local, _ = cht_proc.dir_image_proc_cht(
+        patch_height_local, cht_final_dim_local, _ = dir_image_proc_cht(
             root_dir=inf_dir / "full_img_split" / t,
             cht_train_dir=inf_dir / "crop_and_rotated" / t,
             patch_dir=inf_dir / "patches" / t,
@@ -330,7 +331,7 @@ def cli(args):
     else:
         hspc_post_proc_rescale = None
       
-    retrained_hspc_model_path  = unf.train_unet(root_dir = inf_dir / "patches",
+    retrained_hspc_model_path  = train_unet(root_dir = inf_dir / "patches",
                                                 model_path = model_dir,
                                                 output_path = inf_dir,
                                                 aug_type=cfg.hspc.aug_type,
@@ -363,7 +364,7 @@ def cli(args):
     use_cell_p95 = p95_area if p95_area is not None else ninety_five_perc_area
 
     ## finding best HSPC threshold by IOU 0.5 F1                                        
-    hspc_high_threshold = unf.test_unet(model_path=retrained_hspc_model_path,
+    hspc_high_threshold = test_unet(model_path=retrained_hspc_model_path,
                                         root_dir=inf_dir / "patches",  
                                         output_path=inf_dir,
                                         aug_type=cfg.hspc.aug_type,
@@ -386,7 +387,7 @@ def cli(args):
     
     ## Now validating this new model  
     print("Running full-image validation")
-    unf.run_unet(model_path = retrained_hspc_model_path,
+    run_unet(model_path = retrained_hspc_model_path,
                   root_dir = inf_dir / "patches" / "validation",
                   output_path = inf_dir,
                   aug_type = cfg.hspc.aug_type,
@@ -401,7 +402,7 @@ def cli(args):
                   post_proc_rescale = hspc_post_proc_rescale)
                   
     cht_dim_for_assembly = int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max)
-    validation_met_path = cht_proc.assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
+    validation_met_path = assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
                                                            patch_dir =  inf_dir / "patches" / "validation", 
                                                            cht_final_dim = cht_dim_for_assembly,                           
                                                            validation = True,

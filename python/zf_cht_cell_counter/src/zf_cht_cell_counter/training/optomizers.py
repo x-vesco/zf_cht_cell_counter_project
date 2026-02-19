@@ -1,6 +1,7 @@
 import math
 import torch
 from torch.optim.optimizer import Optimizer
+from typing import Tuple, Optional, Callable
 
 ## from paper: arXiv:2011.11152v6 [cs.LG] 16 Aug 2024
 ## repo: https://github.com/zeke-xie/stable-weight-decay-regularization/blob/master/swd_optim/adams.py

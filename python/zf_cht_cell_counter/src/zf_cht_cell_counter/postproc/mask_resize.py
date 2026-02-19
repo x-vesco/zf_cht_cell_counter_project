@@ -8,7 +8,7 @@ from PIL import Image
 from torchvision.transforms import Resize
 from torchvision.transforms.functional import InterpolationMode
 
-from zf_cht_cell_counter.utils.image_io import check_sigmoid
+from zf_cht_cell_counter.utils.image_check import check_sigmoid
 
 def gen_original_dimension_mask(pred_mask, 
                                 og_dimensions, 
@@ -55,11 +55,6 @@ def gen_original_dimension_mask(pred_mask,
     x0, x1 = prev_left_pad, prev_left_pad + og_dimensions[0]
     og_image = large_square_pred_mask_np[y0:y1, x0:x1]
     return(og_image)
-
-import os
-import shutil
-import numpy as np
-from PIL import Image
 
 def gen_original_dimension_mask_batchwise(
     y_pred, 

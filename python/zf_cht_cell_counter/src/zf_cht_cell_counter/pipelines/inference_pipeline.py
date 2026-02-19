@@ -3,10 +3,53 @@ import os
 import sys
 import json
 import shutil
+import pandas as pd
 from pathlib import Path
 from typing import Any, Optional, Tuple, Dict, Iterable, Union, List
 
-def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any], unf) -> None:
+  ## loading in all functions to complete pipeline
+from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
+from zf_cht_cell_counter.deployed_loops.run import run_unet, run_split_cht_unet
+from zf_cht_cell_counter.utils.file_io import copy_new_dir, copy_new_dir_filewise
+from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
+from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
+
+from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
+from zf_cht_cell_counter.cli.gen_config import read_image_index
+from zf_cht_cell_counter.cli.interactive_file_chooser import interactive_file_variable_chooser
+
+def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
+    ## default as None for functions
+    parse_var_df = None
+    tf_df = None
+    config_df = None
+    tf_dict = None
+
+    if args.specify_images == "interactive":
+        config, parse_var_df = interactive_file_variable_chooser(img_dir)
+        tf_dict = config["files"]
+    elif args.specify_images == "config":
+        config = {}
+        tf_df = pd.read_csv(img_dir / "zf_counter_config.csv")
+        tf_dict = dict(zip(tf_df["file"], tf_df["useable"]))
+        config["files"] = tf_dict
+
+    if str(img_dir).endswith((".csv", ".xlsx")):
+        config_df = read_image_index(index_path=str(img_dir),
+                                                path_col_name="path",
+                                                target_dir=inf_dir)
+        copy_new_dir_filewise(tf_df=config_df, new_dir=inf_dir,
+                                    src_col="file_full", flag_col="useable")
+        config_df.to_csv(inf_dir / "config_matrix.csv", index=False)
+    else:
+        if not img_dir.exists() or not img_dir.is_dir():
+            raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
+        copy_new_dir(img_dir, inf_dir, needed_exts=None, tf_dict=tf_dict)
+
+    return tf_dict, parse_var_df, tf_df, config_df
+
+def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
     # split case if large model exists
     if cfg.cht_large is not None:
         print("Running inference using split CHT models")
@@ -42,11 +85,11 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any], unf) -> 
                 between_post_proc_rescale=(cfg.cht_between.train_dim.get("between") if isinstance(cfg.cht_between.train_dim, dict) else cfg.cht_between.train_dim),
             ))
 
-        unf.run_split_cht_unet(**kwargs)
+        run_split_cht_unet(**kwargs)
         return
 
     # single CHT model
-    unf.run_unet(
+    run_unet(
         model_path=cfg.cht.checkpoint_path,
         root_dir=inf_dir,
         output_path=inf_dir,
@@ -71,10 +114,8 @@ def run_hspc_for_split(
     inf_dir: Path,
     cfg,
     rt: dict[str, Any],
-    args,
-    unf,
-    cht_proc
-) -> Path:
+    args
+    ) -> Path:
     patches_dir = split_root / "patches"
     crop_dir = split_root / "crop_and_rotated"
 
@@ -85,7 +126,7 @@ def run_hspc_for_split(
     if not crop_dir.is_dir():
         raise FileNotFoundError(f"Missing crop_and_rotated dir for {split_name}: {crop_dir}")
 
-    unf.run_unet(
+    run_unet(
         model_path=cfg.hspc.checkpoint_path,
         root_dir=patches_dir,
         output_path=inf_dir,
@@ -103,7 +144,7 @@ def run_hspc_for_split(
         post_proc_rescale=rt.get("hspc_post_proc_rescale"),
     )
 
-    cellcounts_csv = cht_proc.assemble_probs_per_dir(
+    cellcounts_csv = assemble_probs_per_dir(
         image_dir=crop_dir,
         patch_dir=patches_dir,
         cht_final_dim=int(cht_final_dim),
@@ -116,9 +157,7 @@ def run_hspc_for_split(
     )
     return Path(cellcounts_csv)
 
-def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], unf, cht_proc):
-    import pandas as pd
-    import shutil
+def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
 
     (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
 
@@ -144,10 +183,8 @@ def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], unf, cht_pr
             inf_dir=inf_dir,
             cfg=cfg,
             rt=rt,
-            args=args,
-            unf=unf,
-            cht_proc=cht_proc,
-        )
+            args=args
+            )
 
         stitched_src = Path(split_root / "stitched")
         stitched_dst = Path(inf_dir) / "stitched"
@@ -177,8 +214,6 @@ def finalize_and_export_cellcounts(
     Returns:
         (combined_df, exp_var)
     """
-    import pandas as pd
-
     if output_basename is None:
         output_basename = f"{inf_dir.name}_cellcounts_{date_mm_dd_yyyy}.csv"
 

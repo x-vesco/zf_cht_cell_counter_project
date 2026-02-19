@@ -100,32 +100,12 @@ def fps_whole_one_img(wshd_mask,
     after_fps_mask, fw, inv = relabel_sequential(after_fps_mask)
     return after_fps_mask        
 
-def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
-    """
-    returns True if `arr` looks like an instance label image (0, 1,...N)
-    accepts:
-      - all zeros (empty label image)
-      - binary {0,1}
-      - multi-instance {0..N, N >= 2}
-    """
-    if arr is None:
-        return False
-    # integer or boolean arrays
-    if np.issubdtype(arr.dtype, np.integer) or arr.dtype == np.bool_:
-        return True  
-    # float arrays that might hold integer-like labels
-    if np.issubdtype(arr.dtype, np.floating):
-        return False
-    
-    ## deafult is not instance
-    return False  
-  
 def cc_watershed_cellwise(
     img_np: np.ndarray,
     yb: np.ndarray,
     *,
     min_distance: int,
-    thr_rel: float = 0.0,
+    thr_relative: float = 0.1,
 ):
     cc = sk_label(yb, return_num=False) ##  connected components
     out = np.zeros_like(cc, dtype=np.int32) ## output 
@@ -143,7 +123,7 @@ def cc_watershed_cellwise(
             image=img_np,
             labels=region.astype(np.int32),
             min_distance=min_distance,
-            threshold_rel=thr_rel,
+            threshold_rel=thr_relative,
             exclude_border=False,
         )
 
@@ -176,7 +156,7 @@ def segment_cells_watershed_from_probs_rel(
     med_cell_area: float,
     ninety_five_perc_area: float,
     cht_binary_np: Optional[np.ndarray] = None,
-    thr_percentile: float = 75, ## percentile to 750th 
+    thr_relative: float = 0.1, ## multiply number to max
     minsize_frac_area: float = 0.05, ## minimal fraction area
     min_distance_frac_radius: float = 0.25, ## minimum frac of cell radius to count as diff points in watershed
     niter: int = 20,
@@ -220,7 +200,7 @@ def segment_cells_watershed_from_probs_rel(
                                         img_np=img_np,
                                         yb=yb,
                                         min_distance=min_distance,
-                                        thr_rel=thr_percentile,
+                                        thr_relative=thr_relative,
     )
     fps_mask = fps_whole_one_img(
         wshd_mask=watershed_mask,

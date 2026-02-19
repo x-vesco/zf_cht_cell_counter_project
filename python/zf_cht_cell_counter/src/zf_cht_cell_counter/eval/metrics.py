@@ -1,3 +1,13 @@
+import os
+import numpy as np
+import torch
+from PIL import Image
+
+from scipy.sparse import csr_matrix
+from scipy.optimize import linear_sum_assignment
+
+from torchvision.transforms import Resize, InterpolationMode
+from zf_cht_cell_counter.utils.image_io  import _load_seg_mask
 
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
@@ -205,10 +215,10 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
     if not os.path.exists(seg_npy_path):
         print(f"No seg_npy file for {image_path}")
         return None
-    seg_mask = np.load(seg_npy_path, allow_pickle=True).item()
-    seg_mask_flat = seg_mask['masks']
+    seg_mask =_load_seg_mask(seg_npy_path)
+
     left, top, right, bottom = padding
-    seg_mask_resize = np.pad(seg_mask_flat, 
+    seg_mask_resize = np.pad(seg_mask, 
                             ((top, bottom),#(top, bottom)
                             (left, right)), #(left,right)
                             mode='constant',

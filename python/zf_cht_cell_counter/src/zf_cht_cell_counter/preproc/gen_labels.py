@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import cv2
 
+from zf_cht_cell_counter.utils.image_io import _resolve_image_path
+
 ###---------------------------CREATING MASK PNGS FROM .JSONS-----------------###
 # PULLED DIRECTLY FROM THIS REPO:: https://gist.github.com/frakw/bec9e3a4ce5576bdff6721bb0ea204f6
 

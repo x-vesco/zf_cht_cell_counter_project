@@ -2,7 +2,6 @@ import argparse
 from pathlib import Path
 from typing import Optional
 
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
     parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -61,20 +60,20 @@ def build_parser() -> argparse.ArgumentParser:
 
   ## the actual compiled commands
 def cli(args: argparse.Namespace) -> int:
-    import copy
-    import shutil
-    from datetime import datetime
-    import numpy as np
-    import pandas as pd
-    from pathlib import Path
-    
     ## loading in all functions to complete pipeline
-    from . import a03_cht_patch_proc as cht_proc
-    from . import a06_deployed_loops as unf
-    from . import a04_utils as utils
-    from . import interactive_cli as int_cli
-    from . import generate_config as gen_config
-    from . import model_setup
+    from datetime import datetime
+    from pathlib import Path
+
+    from zf_cht_cell_counter.config.runtime import compute_runtime_adjustments, build_patches_for_splits
+    from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_hungarian
+    from zf_cht_cell_counter.pipelines.inference_pipeline import (
+        resolve_image_selection,
+        run_cht_inference_cfg,
+        run_hspc_splits,
+        finalize_and_export_cellcounts,
+    )
+    from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
+
     img_dir = Path(args.img_dir).expanduser().resolve()
 
     ## where images will be moved and then model ran 
@@ -87,21 +86,19 @@ def cli(args: argparse.Namespace) -> int:
 
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
 
-    cfg = model_setup.load_pipeline_cfg(args)
+    cfg = load_pipeline_cfg(args)
     
-    tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(
-        args, img_dir, inf_dir, utils, int_cli, gen_config
-    )
+    tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(args, img_dir, inf_dir)
     
-    rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg, utils=utils)
+    rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg)
     
     # run CHT segmentation
-    run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, unf=unf)
+    run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
 
     if args.mode == "full":
-        roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, cht_proc=cht_proc)
+        roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
     
-        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, unf=unf, cht_proc=cht_proc)
+        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
     
         combined_df, exp_var = finalize_and_export_cellcounts(
             combined_df=combined_df,
@@ -118,7 +115,7 @@ def cli(args: argparse.Namespace) -> int:
             roi_dir = Path(args.roi_dir).expanduser().resolve()
             assert roi_dir.exists(), f".roi dir provided but not found: {roi_dir}"
     
-            utils.compute_annot_agreement_hungarian(
+            compute_annot_agreement_hungarian(
                 roi_dir=str(roi_dir),
                 root_dir=str(inf_dir / "stitched"),
                 simp_npy=False,

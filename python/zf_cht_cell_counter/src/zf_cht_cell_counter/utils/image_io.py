@@ -10,6 +10,7 @@ from torchvision.io import decode_image, ImageReadMode
 import torchvision.transforms as T
 import torchvision.transforms.functional as TF
 
+from zf_cht_cell_counter.utils.nd2 import one_channel_mip_nd2
 
 def normalize9999(
     X,
@@ -326,7 +327,7 @@ def load_image_tensor(
     path_lower = path.lower()
     if nd2_rgb_index is not None and path_lower.endswith(".nd2"):
         ref_ext = ".nd2"
-        arr = utils.one_channel_mip_nd2(
+        arr = one_channel_mip_nd2(
             file=path,
             nd2_rgb_index=nd2_rgb_index,
             out_mode=out_mode,

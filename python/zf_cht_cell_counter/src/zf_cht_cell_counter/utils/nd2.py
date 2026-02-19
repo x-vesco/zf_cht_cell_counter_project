@@ -6,43 +6,6 @@ from typing import Optional, Literal
 import numpy as np
 from PIL import Image
 
-
-def _require_nd2():
-    """Lazy import for nd2. Called if ND2 actually used."""
-    try:
-        import nd2
-    except ImportError as e:
-        raise ImportError(
-            "ND2 functionality requires the 'nd2' package.\n"
-            "Install it via your optional extras, e.g.:\n"
-            "    pip install zf_cht_cell_counter[nd2]\n"
-            "or\n"
-            "    pip install nd2"
-        ) from e
-    return nd2
-
-def resolve_nd2_rgb_to_grey(
-    nd2_chan: Optional[Literal["R", "G", "B", "GREY"]],
-    current_rgb_to_grey: str,
-) -> str:
-    """
-    Map an ND2 channel-mode to your aug_type/rgb_to_grey flag.
-    If nd2_chan is None, returns  rgb_to_grey unchanged.
-    """
-    if nd2_chan is None:
-        return current_rgb_to_grey
-      
-    mapping = {
-        "R": "pick_red",
-        "G": "pick_green",
-        "B": "pick_blue",
-        "GREY": "stdgreyconv",
-    }
-    try:
-        return mapping[nd2_chan]
-    except KeyError:
-        raise ValueError(f"nd2_chan must be one of {list(mapping)}, got {nd2_chan!r}")
-      
 def _require_nd2():
     """Lazy import for nd2. Called if ND2 actually used."""
     try:

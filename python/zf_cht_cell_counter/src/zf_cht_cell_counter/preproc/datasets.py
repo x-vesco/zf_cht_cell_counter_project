@@ -12,12 +12,13 @@ import torchvision.transforms.functional as TF
 from torchvision.transforms import InterpolationMode, GaussianBlur
 from torchvision.io import decode_image, ImageReadMode
 
-from zf_cht_cell_counter.utils.image_io import _load_seg_mask, 
-                                               load_image_tensor,
-                                               rgb_to_one_channel,
-                                               normalize9999,
-                                               apply_photometric_jitter
-                                               )
+from zf_cht_cell_counter.utils.image_io import (
+  _load_seg_mask, 
+  load_image_tensor,
+  rgb_to_one_channel,
+  normalize9999,
+  apply_photometric_jitter
+)
                                                
 from zf_cht_cell_counter.utils.nd2 import _require_nd2, resolve_nd2_rgb_to_grey
 

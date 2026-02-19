@@ -1,16 +1,17 @@
 import os
 from pathlib import Path
+from statistics import stdev
+
 import numpy as np
 import pandas as pd
 import torch
 from PIL import Image
-from statistics import stdev
 
 from skimage.measure import regionprops
 from skimage.segmentation import relabel_sequential
 
 from zf_cht_cell_counter.eval.metrics import average_precision
-from zf_cht_cell_counter.utils.image_check import check_sigmoid, is_instance_labelled
+from zf_cht_cell_counter.utils.image_check import check_sigmoid, is_instance_label
 from zf_cht_cell_counter.utils.viz import randomized_label_map
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
@@ -143,7 +144,7 @@ def compare_instance_seg(y_pred,
         if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         
-        if is_instance_labeled(y_probs):
+        if is_instance_label(y_probs):
             inst_seg = y_probs
             if cht_bin is not None:
                 if isinstance(cht_binary_np, np.ndarray):
@@ -253,7 +254,7 @@ def compare_instance_seg(y_pred,
                                 })
 
         if save_fps_dir is not None:
-            splatter_img = randomized_label_map(inst_seg if is_instance_labeled(y_probs) else fps_mask)  # PIL
+            splatter_img = randomized_label_map(inst_seg if is_instance_label(y_probs) else fps_mask)  # PIL
         
             base_img = Image.open(im_pth)
             if base_img.mode != "RGB":

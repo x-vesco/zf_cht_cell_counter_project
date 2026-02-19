@@ -51,10 +51,8 @@ nd2 = ["nd2>=0.10,<0.11"]
 Repository = "https://github.com/blaserlab/needtorename.git"
 
 [project.scripts]
-run_count = "zf_cht_cell_counter.run_unet:main"
-train_count = "zf_cht_cell_counter.finetune_unet:main"
-gen_config = "zf_cht_cell_counter.generate_config:main"
-
-
+run_count = "zf_cht_cell_counter.cli.run_count:main"
+train_count = "zf_cht_cell_counter.cli.train_count:main"
+gen_config = "zf_cht_cell_counter.gen_config:main"
 
 

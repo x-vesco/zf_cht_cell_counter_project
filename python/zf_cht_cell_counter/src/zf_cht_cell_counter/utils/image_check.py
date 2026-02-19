@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-def is_instance_labeled(arr: np.ndarray, sample_cap: int = 1000) -> bool:
+def is_instance_label(arr: np.ndarray, sample_cap: int = 1000) -> bool:
     """
     returns True if `arr` looks like an instance label image (0, 1,...N)
     accepts:

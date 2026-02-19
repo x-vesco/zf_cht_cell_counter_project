@@ -13,16 +13,17 @@ from skimage.transform import rotate
 
 from torchvision.io import decode_image, ImageReadMode
 
+from zf_cht_cell_counter.utils.image_io import (
+    proccess_global_norm_patches, 
+    to_uint8_for_pil,
+)
 
-from zf_cht_cell_counter.utils.image_io import (proccess_global_norm_patches, 
-                                               to_uint8_for_pil
-                                               )
+from zf_cht_cell_counter.training.weight_adj_area import (
+    compute_pos_weight,
+    calc_average_cell_diameter,
+    make_and_save_weights,
+)
 
-from zf_cht_cell_counter.utils.metrics import (proccess_global_norm_patches, 
-                                              to_uint8_for_pil
-                                              )
-from zf_cht_cell_counter.training.weight_adj_area import compute_pos_weight                                 
-                                               
 def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
@@ -579,18 +580,18 @@ def dir_image_proc_cht(root_dir,
   print("All patches and image patches have been produced")
   
   if create_weight_maps and patch_dir is not None:
-      chosen_weight = utils.compute_pos_weight(patch_dir, 
+      chosen_weight = compute_pos_weight(patch_dir, 
                                               mask_type = "hspc", 
                                               mask_suffix = "_seg.npy", 
                                               squareroot = True)
-      avg_diam, ratio = utils.calc_average_cell_diameter(patch_dir,
+      avg_diam, ratio = calc_average_cell_diameter(patch_dir,
                                                          cell_ext = "_seg.npy") 
-      utils.make_and_save_weights(patch_dir,  
-                                  sigma=avg_diam, 
-                                  maximum=chosen_weight, 
-                                  print_img=False, 
-                                  cell_ext = "_seg.npy", 
-                                  new_ext = "_weight.npy")
+      make_and_save_weights(patch_dir,  
+                            sigma=avg_diam, 
+                            maximum=chosen_weight, 
+                            print_img=False, 
+                            cell_ext = "_seg.npy", 
+                            new_ext = "_weight.npy")
       print(f"Weights have been produced with a maximum of {chosen_weight} and average cell diameter of {avg_diam}")
       
   ## needed if looking to have model with same patch size     

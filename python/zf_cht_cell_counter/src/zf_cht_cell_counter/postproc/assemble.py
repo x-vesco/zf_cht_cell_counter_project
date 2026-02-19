@@ -5,12 +5,12 @@ from pathlib import Path
 from typing import Optional, Union, Tuple
 
 import numpy as np
+import pandas as pd
 from PIL import Image
 
-from zf_cht_cell_counter.CHANGEME import utils
-from zf_cht_cell_counter.CHANGEME import path_to_np_rgbconv
+from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv
 from zf_cht_cell_counter.preproc.cht_patching import find_img_strides
-
 
 def assemble_prob_maps(large_img_filepath: str, 
                        large_img_dir: str, 
@@ -376,7 +376,7 @@ def assemble_probs_per_dir(image_dir: str,
         thresholds = [0.25, 0.50, 0.75]
     
     print(f"Cell segmentation image found at {target_dir}")
-    ap_metrics_df, _,_ = utils.compare_instance_seg(y_pred=all_probs, 
+    ap_metrics_df, _,_ = compare_instance_seg(y_pred=all_probs, 
                                                     img=all_imgs, 
                                                     mask=all_hspcs, 
                                                     image_path=all_img_paths, 

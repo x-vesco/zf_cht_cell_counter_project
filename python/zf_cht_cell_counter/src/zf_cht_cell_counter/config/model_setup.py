@@ -607,7 +607,7 @@ def load_pipeline_cfg(
 
 @dataclass
 class Args:
-    img_type: "keyence"
+    img_type: str = "keyence"
     json_path: Optional[str] = None
 
 def smoke_test_one(img_type: str) -> None:

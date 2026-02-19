@@ -1,9 +1,9 @@
 import argparse
-import os
 from pathlib import Path
 from textwrap import dedent
 from typing import Iterable, Union, List
-import getpass
+
+from zf_cht_cell_counter.pipelines.training_pipeline import cli
 
 def count_imgs(d, ext: str):
     d = Path(d)

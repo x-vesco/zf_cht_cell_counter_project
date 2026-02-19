@@ -8,7 +8,6 @@ try:
 except Exception:
     _HAS_MONAI = False
 
-
 def apply_cht(loss_map: torch.Tensor, cht_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
     # loss_map: (N,1,H,W) or (N,H,W)
     if cht_mask is None:
@@ -173,11 +172,11 @@ def resolve_loss_var_conflict(mask_type: str = "hspc",
     
     loss_function = "weighted_bce"
     if mask_type == "tail":
-        loss_cht_only = True
-        loss_weightmap_use = True
-    else:
         loss_cht_only = False
         loss_weightmap_use = False
+    else: ## hspcs
+        loss_cht_only = True
+        loss_weightmap_use = True
         
     print(
       f"Reset b/c weighted_BCEWithLogitsLoss=T for mask_type={mask_type!r}. "

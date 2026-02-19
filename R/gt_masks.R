@@ -1,10 +1,10 @@
 library(tidyverse)
 library(pheatmap)
 
-df <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/torchem_dataset_download/all_roi_metrics_minsampler.csv")
-df_img <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/torchem_dataset_download/all_image_metrics_minsampler.csv")
+df <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/torchem_dataset_download/all_roi_metrics_ms.csv")
+df_img <- read_csv("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/torchem_dataset_download/all_image_metrics_ms.csv")
 
-df_abc <- df_img |>
+df_img_mean <- df_img |>
   separate(
     col = dataset_id,
     into = c("dataset", "subset"),
@@ -33,22 +33,36 @@ df_mean <- df |>
   group_by(dataset) |>
   summarise(across(where(is.numeric), ~mean(.x, na.rm = TRUE)))
 
-mat <- as.matrix(df_mean[,-1])
-rownames(mat) <- df_mean$dataset_id
+dataset_reorder = c("chem_screen", "keyence", "cellpose",  "dsb", "ctc",
+                    "deepbacs", "embedseg",  "livecell",
+                    "omnipose", "orgasegment", "plantseg", "tissuenet")
 
-# 1) remove non-finite columns
-keep_finite <- apply(mat, 2, function(x) all(is.finite(x)))
-mat <- mat[, keep_finite, drop = FALSE]
+dataset_model_hash = c(
+                    "keyence" = c("keyence"),
+                    "chem_screen" = c("chem_screen"),
+                    "cellpose_sam" = c("cellpose", "deepbacs", "livecell",
+                                       "omnipose", "plantseg", "tissuenet"),
+                    "stardist" = c("dsb"),
+                    "micro_sam" = c("cellpose",  "ctc", "dsb", "deepbacs", "embedseg",
+                                    "livecell", "omnipose", "orgasegment", "plantseg", "tissuenet")
+                    )
 
-# 2) remove zero-variance columns (cause NaN when scaling)
-keep_var <- apply(mat, 2, function(x) sd(x, na.rm = TRUE) > 0)
-mat <- mat[, keep_var, drop = FALSE]
+df_long <- df_mean |>
+  mutate(
+    roi_vs_bg_z_log = log(abs(roi_vs_bg_z)),
+    area_px_log = log(area_px),
+    dataset = factor(dataset, levels = dataset_reorder)
+  ) |>
+  pivot_longer(
+    cols = -c(dataset),
+    names_to = "metric",
+    values_to = "value"
+  )
 
-# 3) scale safely and drop any remaining bad cols
-mat_scaled <- scale(mat)
-mat_scaled <- mat_scaled[, apply(mat_scaled, 2, function(x) all(is.finite(x))), drop = FALSE]
+df_long |>
+  filter(metric %in% c("area_px_log", "roi_vs_bg_z_log", "density_k5")) |>
+  ggplot(aes(x = dataset, y = value)) +
+  geom_bar(stat = "identity") +
+  facet_wrap(~ metric, scales="free_y") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
-pheatmap(mat_scaled,
-         cluster_rows = FALSE,
-         cluster_cols = TRUE,
-         main = "Z-scored Feature Comparison Across Datasets")

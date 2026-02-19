@@ -94,17 +94,22 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     ## now generate _mask.png images from .json for CHT annotations
     gen_all_labelme(str(new_dir))    
 
-def get_model_path(model_pth, model_root, hf_id, hf_repo):
+def get_model_path(model_pth, model_root, hf_id: str, hf_repo: str):
     ## for loading models 
     from huggingface_hub import hf_hub_download
 
       ## default for 'none' arg in finetune_unet
     if model_pth is None:
         return None
-      
-    if (Path(model_root) / model_pth).exists():
-        ph = Path(model_root / model_pth)
+    
+    ## defaulting to our locally stored state dicts
+    ## MAY CHANGE THIS LATER TO CACHE AT CERTAIN PLACE IN USER'S COMPUTER
+    ## https://cellpose.readthedocs.io/en/latest/installation.html#:~:text=main%20github%20readme.-,Built%2Din%20model%20directory,cellpose/models/%20.
+    root = Path(model_root).expanduser()
+    cand = root / str(model_pth)
+    if cand.exists():
+        ph = cand
     else:
-        ph = hf_hub_download(repo_id = f"{hf_id}/{hf_repo}", filename = str(model_pth))
-    return ph  
+        ph = hf_hub_download(repo_id=f"{hf_id}/{hf_repo}", filename=str(model_pth))
+    return ph
 

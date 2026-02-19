@@ -3,13 +3,15 @@ from pathlib import Path
 from typing import Any, List
 import numpy as np
 from PIL import Image
-import pandas as pd
+
+from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
+from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
 
 def compute_runtime_adjustments(
     args: argparse.Namespace,
     inf_dir: Path,
     cfg,        # PipelineCfg
-    utils: Any,
 ) -> dict[str, Any]:
     """
     Returns a runtime dict (rt) holding adjusted parameters.
@@ -39,7 +41,7 @@ def compute_runtime_adjustments(
     if args.auto_rescale_cell_area is None:
         return rt
 
-    resize_output = utils.resize_patch_height_by_cell(
+    resize_output = resize_patch_height_by_cell(
         train_dir=inf_dir,
         original_ph=int(base_ph),
         original_cell_area=float(base_med),
@@ -76,7 +78,7 @@ def compute_runtime_adjustments(
 
     # if ND2 mode, you already do special dim export
     if args.hspc_nd2_chan is not None:
-        rt["adj_cht_final_dim"] = utils.export_nd2_channel_mips(
+        rt["adj_cht_final_dim"] = export_nd2_channel_mips(
             nd2_dir=inf_dir,
             out_dir=None,
             nd2_rgb_index=args.nd2_rgb_index
@@ -118,7 +120,7 @@ def compute_runtime_adjustments(
 
     return rt
 
-def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], cht_proc):
+def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
     import pandas as pd
 
     adj_cfd = rt["adj_cht_final_dim"]
@@ -136,7 +138,7 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], ch
     for split_name, final_dim in jobs:
         root = inf_dir if split_name == "" else (inf_dir / split_name)
 
-        _, _, roi_df = cht_proc.dir_image_proc_cht(
+        _, _, roi_df = dir_image_proc_cht(
             root_dir=root,
             cht_train_dir=root / "crop_and_rotated",
             patch_dir=root / "patches",
@@ -148,6 +150,6 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any], ch
             aug_type=cfg.hspc.aug_type,
             rgb_to_grey=cfg.hspc.rgb_to_grey,
         )
-        roi_dfs.append(roi_df)
-
+        
+    roi_dfs = [df for df in roi_dfs if df is not None and len(df) > 0]
     return pd.concat(roi_dfs, ignore_index=True) if roi_dfs else None
