@@ -26,18 +26,16 @@ import torch.nn.functional as F
 import torch
 from skimage import io
 
-## to get correct patches
-import foundational_model_utils as found_utils
-
 ## area code of Ohio State
 random.seed(43210)
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
-
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+from zf_cht_cell_counter.utils.foundational_model_utils import label_data_extract_patch
 
 ## formula to calculate overall accuracy for each epoch
 def calculate_overall_accuracy(exp, cal):
@@ -122,14 +120,14 @@ def run_SAM(
     
     # Load data
     if validation:
-        test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(
+        test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(
             test_dir,
             final_hw=final_hw,
             as_gray=False,
             labelled=True,
         )
     else:
-        test_roots, test_data = found_utils.label_data_extract_patch(
+        test_roots, test_data = label_data_extract_patch(
             test_dir,
             final_hw=final_hw,
             as_gray=False,
@@ -209,25 +207,26 @@ def run_SAM(
                     shutil.copy2(src, pred_path / f"{base}{e}")
 
         print(f"[OK] {dst_inst}")
-        
+
     if validation:  
-        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=test_labels,
+        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=test_labels,
                                                                        med_cell_area=9,
                                                                        ninety_five_perc_area=14)
       
-        val_df, _, _ =  utils.compare_instance_seg(y_pred = test_pred_masks, 
-                                                   img = test_data, 
-                                                   mask = test_labels, 
-                                                   image_path = test_roots, 
-                                                   cht_binary = test_mask_data, 
-                                                   thresholds = np.arange(0.2, 0.95, 0.05).tolist(), 
-                                                   epoch = 0, 
-                                                   train_test = "test",
-                                                   cellprob_thresholds = None,
-                                                   med_cell_area = med_cell_area, 
-                                                   ninety_five_perc_area = ninety_five_perc_area, 
-                                                   save_prob_maps = False,
-                                                   save_fps_dir = None)
+        val_df, _, _ =  compare_instance_seg(y_pred = test_pred_masks, 
+                                             img = test_data, 
+                                             mask = test_labels, 
+                                             image_path = test_roots, 
+                                             cht_binary = test_mask_data, 
+                                             thresholds = np.arange(0.2, 0.95, 0.05).tolist(), 
+                                             epoch = 0, 
+                                             train_test = "test",
+                                             cellprob_thresholds = None,
+                                             med_cell_area = med_cell_area, 
+                                             ninety_five_perc_area = ninety_five_perc_area, 
+                                             save_prob_maps = False,
+                                             save_fps_dir = None
+                                             )
                                                    
         val_df.to_csv(str(csv_path))
 

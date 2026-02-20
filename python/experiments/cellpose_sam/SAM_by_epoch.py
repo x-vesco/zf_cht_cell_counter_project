@@ -26,7 +26,10 @@ import torch.nn.functional as F
 import torch
 
 ## to get correct patches
-import foundational_model_utils as found_utils
+current_dir = os.path.dirname(__file__)
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
+sys.path.insert(0, src_path)
+from zf_cht_cell_counter.utils.foundational_model_utils import label_data_extract_patch
 
 ## area code of Ohio State
 random.seed(43210)
@@ -134,9 +137,9 @@ def train_cellpose_SAM(
     output_path.mkdir(parents=True, exist_ok=True)
     output_csv = output_path / f"{starting_model}_{mdy}_loop_results.csv"
 
-    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, final_hw = final_hw, as_gray = as_gray)
-    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, final_hw = final_hw, as_gray = as_gray)
-    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, final_hw = final_hw, as_gray = as_gray)
+    tr_roots, tr_data, tr_labels, tr_mask_data = label_data_extract_patch(train_dir, final_hw = final_hw, as_gray = as_gray)
+    test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(test_dir, final_hw = final_hw, as_gray = as_gray)
+    val_roots, val_data, val_labels, val_mask_data = label_data_extract_patch(val_dir, final_hw = final_hw, as_gray = as_gray)
     
     for learning_rate in learning_rates:
         for flow_threshold in flow_thresholds:

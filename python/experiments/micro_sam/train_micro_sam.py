@@ -43,10 +43,11 @@ import argparse
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter.a08_io_utils import rgb_to_one_channel
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel
 
 def remove_empty_instance_labels(seg_dir: Union[str, Path], img_dir: Union[str, Path], suffix="_seg.tif"):
     seg_dir = Path(seg_dir)
@@ -307,10 +308,10 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
     assert len(imgs) == len(seg_masks) == len(cht_masks) == len(preds) == len(img_paths), \
         f"len mismatch: imgs {len(imgs)} segs {len(seg_masks)} chts {len(cht_masks)} preds {len(preds)} paths {len(img_paths)}"
     ## comparing instance segmentation at I.O.U >= 0.5
-    med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=seg_masks,
+    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=seg_masks,
                                                                    med_cell_area=9,
                                                                    ninety_five_perc_area=14)
-    inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = preds, 
+    inst_df, mean, ninety =  compare_instance_seg(y_pred = preds, 
                                                        img = imgs, 
                                                        mask = seg_masks, 
                                                        image_path = img_paths, 

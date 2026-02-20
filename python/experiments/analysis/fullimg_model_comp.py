@@ -8,15 +8,10 @@ import torch
 import numpy as np
 from skimage.measure import regionprops
 
-# prepend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, "..", "src"))
-sys.path.insert(0, src_path)
-
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a06_deployed_loops as unf
-
+from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+from zf_cht_cell_counter.utils.file_io import copy_new_dir
+from zf_cht_cell_counter.training.weight_adj import make_and_save_weights
+from zf_cht_cell_counter.deployed_loops.train import train_unet
 
 def preproc_full_img_hspc_dir(
     *,
@@ -34,12 +29,12 @@ def preproc_full_img_hspc_dir(
     type_inf_dir.mkdir(parents=True, exist_ok=True)
 
     # copy only needed files
-    utils.copy_new_dir(img_dir, type_inf_dir, needed_exts=("_seg.npy", ".json"))
+    copy_new_dir(img_dir, type_inf_dir, needed_exts=("_seg.npy", ".json"))
 
     inf_dir = type_inf_dir
     split_dir = type_inf_dir / "full_img_split"
 
-    prp.png_train_test_part(
+    png_train_test_part(
         inf_dir,
         split_dir,
         perc_test=perc_test,
@@ -84,7 +79,7 @@ def preproc_full_img_hspc_dir(
     # make weights for each split
     for split_name in ["train", "test", "validation"]:
         process_dir = split_dir / split_name
-        utils.make_and_save_weights(
+        make_and_save_weights(
             process_dir,
             sigma=med_cell_area,
             maximum=chosen_weight,
@@ -248,7 +243,7 @@ for img_type, img_dir in DIR_DICT.items():
         
         try:
             bs_used = train_with_fallback(
-                train_fn=unf.train_unet,
+                train_fn=train_unet,
                 kwargs=base_kwargs,
                 batch_size_candidates=candidates,
                 model_name=model,

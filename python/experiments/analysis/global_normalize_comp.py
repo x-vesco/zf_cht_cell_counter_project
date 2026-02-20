@@ -8,16 +8,17 @@ import json
 import numpy as np
 from skimage.measure import regionprops
 
-# prepend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, "..", "src"))
-sys.path.insert(0, src_path)
+from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
 
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a06_deployed_loops as unf
-
+from zf_cht_cell_counter.utils.file_io import copy_new_dir
+from zf_cht_cell_counter.training.weight_adj import make_and_save_weights
+from zf_cht_cell_counter.deployed_loops.train import train_unet
+from zf_cht_cell_counter.deployed_loops.run import (
+  run_unet, 
+  test_unet
+)
 
 def preproc_norm_hspc_dir(
     *,
@@ -37,11 +38,11 @@ def preproc_norm_hspc_dir(
     inf_dir.mkdir(parents=True, exist_ok=True)
 
     # copy only needed files
-    utils.copy_new_dir(img_dir, inf_dir, needed_exts=("_seg.npy", ".json"))
+    copy_new_dir(img_dir, inf_dir, needed_exts=("_seg.npy", ".json"))
 
     split_dir = inf_dir / "full_img_split"
 
-    prp.png_train_test_part(
+    png_train_test_part(
         inf_dir,
         split_dir,
         perc_test=perc_test,
@@ -54,7 +55,7 @@ def preproc_norm_hspc_dir(
     patch_height_local = None
     cht_final_dim_local = None
     for t in ["train", "test", "validation"]:
-        patch_height_local, cht_final_dim_local, _ = cht_proc.dir_image_proc_cht(
+        patch_height_local, cht_final_dim_local, _ = dir_image_proc_cht(
             root_dir=inf_dir / "full_img_split" / t,
             cht_train_dir=inf_dir / "crop_and_rotated" / t,
             patch_dir=inf_dir / "patches" / t,
@@ -156,7 +157,7 @@ for img_type, type_dict in DIR_DICT.items():
                     )
 
                 try:
-                    model_pth = unf.train_unet(**base_kwargs)
+                    model_pth = train_unet(**base_kwargs)
                     retrained_hspc_json_path = str(model_pth).replace("_ckpt.pth", ".json")
                     with open(retrained_hspc_json_path, "r") as f:
                         hspc_json_dict = json.load(f)
@@ -164,7 +165,7 @@ for img_type, type_dict in DIR_DICT.items():
                         ninety_five_perc_area = hspc_json_dict["med_cell_area"]
 
                     ## finding best HSPC threshold by IOU 0.5 F1
-                    hspc_high_threshold = unf.test_unet(model_path=model_pth,
+                    hspc_high_threshold = test_unet(model_path=model_pth,
                                                         root_dir=inf_dir / "patches",
                                                         output_path=opt_pth,
                                                         aug_type=aug_type,
@@ -186,7 +187,7 @@ for img_type, type_dict in DIR_DICT.items():
                                                         )
 
                     print("Running full-image validation")
-                    unf.run_unet(model_path = model_pth,
+                    run_unet(model_path = model_pth,
                                   root_dir = inf_dir / "patches" / "validation",
                                   output_path = opt_pth,
                                   aug_type = aug_type,
@@ -200,16 +201,16 @@ for img_type, type_dict in DIR_DICT.items():
                                   save_prob_maps=True, ## _probs.npy used in assembling
                                   post_proc_rescale=None)
 
-                    validation_met_path = cht_proc.assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation",
-                                                                           patch_dir =  inf_dir / "patches" / "validation",
-                                                                           cht_final_dim = cht_dim,
-                                                                           target_dir = str(opt_pth / "stitched"),
-                                                                           validation = True,
-                                                                           cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
-                                                                           med_cell_area = med_cell_area,
-                                                                           ninety_five_perc_area = ninety_five_perc_area,
-                                                                           rgb_to_grey = HPM_DIR["rgb_to_grey"],
-                                                                           aug_type = aug_type
+                    validation_met_path = assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation",
+                                                                   patch_dir =  inf_dir / "patches" / "validation",
+                                                                   cht_final_dim = cht_dim,
+                                                                   target_dir = str(opt_pth / "stitched"),
+                                                                   validation = True,
+                                                                   cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
+                                                                   med_cell_area = med_cell_area,
+                                                                   ninety_five_perc_area = ninety_five_perc_area,
+                                                                   rgb_to_grey = HPM_DIR["rgb_to_grey"],
+                                                                   aug_type = aug_type
                                                                             )
                     print(f"[OK] {img_type} {aug_type} lr={lr:g}")
 

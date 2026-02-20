@@ -23,11 +23,11 @@ import argparse
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-from zf_cht_cell_counter import a06_deployed_loops as unf
+from zf_cht_cell_counter.utils.file_io import copy_new_dir
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.delployed_loops.run import run_unet
 
 ## -----------------------instance segmentation function------------------------
 def prep_patches(original_dir : Union[str, Path],
@@ -48,10 +48,10 @@ def prep_patches(original_dir : Union[str, Path],
     inf_dir = Path(inference_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
 
-    utils.copy_new_dir(original_dir, inf_dir, needed_exts = None)
+    copy_new_dir(original_dir, inf_dir, needed_exts = None)
 
     ## running same default unet
-    unf.run_unet(model_path = cht_model_path,
+    run_unet(model_path = cht_model_path,
                 root_dir = inf_dir,
                 output_path = inf_dir,
                 aug_type = cht_aug_type,
@@ -63,15 +63,15 @@ def prep_patches(original_dir : Union[str, Path],
                 save_prob_maps = False, 
                 cellprob_threshold = 0.60)
 
-    _, _, roi_df = cht_proc.dir_image_proc_cht(root_dir=inf_dir,
-                                              cht_train_dir= inf_dir / "crop_and_rotated",
-                                              patch_dir= inf_dir / "patches",
-                                              patch_height=patch_height,
-                                              cht_final_dim=cht_final_dim,
-                                              print_img=False,
-                                              create_weight_maps=False,
-                                              rotation_marigin=None)  
-                                              
+    _, _, roi_df = dir_image_proc_cht(root_dir=inf_dir,
+                                      cht_train_dir= inf_dir / "crop_and_rotated",
+                                      patch_dir= inf_dir / "patches",
+                                      patch_height=patch_height,
+                                      cht_final_dim=cht_final_dim,
+                                      print_img=False,
+                                      create_weight_maps=False,
+                                      rotation_marigin=None)  
+                                      
     roi_csv_path = inf_dir / f"{os.path.basename(str(inf_dir))}_roi.csv"
     if isinstance(roi_df, pd.DataFrame):
         roi_df.to_csv(roi_csv_path, index=False)

@@ -6,16 +6,15 @@ import numpy as np
 import json
 from typing import Tuple
 
-# preprend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'src'))
-sys.path.insert(0, src_path)
+## importing from our own module
+from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.utils.file_io import copy_new_dir
+from zf_cht_cell_counter.training.weight_adj import make_and_save_weights
+from zf_cht_cell_counter.deployed_loops.train import train_unet
+from zf_cht_cell_counter.deployed_loops.run import run_unet
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
 
-# importing modules
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a06_deployed_loops as unf
 
 def load_best_threshold_from_json(
     model_path: str,
@@ -73,16 +72,16 @@ names = ["train", "test", "validation"]
 # -----------------------------
 # 1) COPY LABELS + SPLIT
 # -----------------------------
-utils.copy_new_dir(chem_screen_gt_masks, chem_screen_dir, needed_exts=("_seg.npy", ".json"))
-utils.copy_new_dir(stitched_10x_gt_masks, stitched_10x_dir, needed_exts=("_seg.npy", ".json"))
+opy_new_dir(chem_screen_gt_masks, chem_screen_dir, needed_exts=("_seg.npy", ".json"))
+copy_new_dir(stitched_10x_gt_masks, stitched_10x_dir, needed_exts=("_seg.npy", ".json"))
 
-prp.png_train_test_part(
+png_train_test_part(
     chem_screen_dir,
     os.path.join(chem_screen_dir, "full_img_split"),
     perc_test=0.1,
     perc_val=0.1
 )
-prp.png_train_test_part(
+png_train_test_part(
     stitched_10x_dir,
     os.path.join(stitched_10x_dir, "full_img_split"),
     perc_test=0.1,
@@ -103,7 +102,7 @@ for base_path in dirs:
         print(f"Processing {dir_label}: {n}")
         print(f"Input patch_height={ph}, cht_final_dim={cfd}")
 
-        ph, cfd, _ = cht_proc.dir_image_proc_cht(
+        ph, cfd, _ = dir_image_proc_cht(
             root_dir=os.path.join(base_path, "full_img_split", n),
             cht_train_dir=os.path.join(base_path, "crop_and_rotated", n),
             patch_dir=os.path.join(base_path, "patches", n),
@@ -149,7 +148,7 @@ for aug_type in aug_type_list:
         os.makedirs(run_model_dir, exist_ok=True)
 
         # ---- TRAIN ----
-        new_model_path = unf.train_unet(
+        new_model_path = train_unet(
             root_dir=os.path.join(comb_dir_new, "patches"),
             model_path=run_model_dir,
             output_path=run_output_path,
@@ -179,7 +178,7 @@ for aug_type in aug_type_list:
             cfd = cfd_by_dir[dir_label]
 
             # run unet on validation patches
-            unf.run_unet(
+            run_unet(
                 model_path=new_model_path,
                 root_dir=os.path.join(base_path, "patches", "validation"),
                 output_path=run_output_path,
@@ -196,7 +195,7 @@ for aug_type in aug_type_list:
             )
 
             # assemble prob maps into full images
-            cht_proc.assemble_probs_per_dir(
+            assemble_probs_per_dir(
                 image_dir=os.path.join(base_path, "crop_and_rotated", "validation"),
                 patch_dir=os.path.join(base_path, "patches", "validation"),
                 cht_final_dim=cfd,

@@ -46,8 +46,8 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     _add_src_to_path()
-    from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-    from zf_cht_cell_counter import a06_deployed_loops as unf
+    from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
+    from zf_cht_cell_counter.deployed_loops.run import run_unet
 
     image_dir = args.image_dir.expanduser().resolve()
     patch_dir = args.patch_dir.expanduser().resolve()
@@ -66,7 +66,7 @@ def main(argv=None) -> int:
             cp_thresh = [hdict["best_threshold"]]
             
           ## run unet on this new directory
-        unf.run_unet(
+        run_unet(
             model_path=hdict["model_path"],
             root_dir=run_patch_dir,
             output_path=run_patch_dir,
@@ -89,7 +89,7 @@ def main(argv=None) -> int:
         cp_thresh = args.cellprob_thresholds
         run_patch_dir = patch_dir
 
-    out_csv = cht_proc.assemble_probs_per_dir(
+    out_csv = assemble_probs_per_dir(
         image_dir=image_dir,
         patch_dir=run_patch_dir,
         cht_final_dim=args.cht_final_dim,

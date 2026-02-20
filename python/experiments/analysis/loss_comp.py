@@ -8,16 +8,11 @@ import torch
 import numpy as np
 from skimage.measure import regionprops
 
-# prepend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, "..", "src"))
-sys.path.insert(0, src_path)
-
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a06_deployed_loops as unf
-
+from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.utils.file_io import copy_new_dir
+from zf_cht_cell_counter.training.weight_adj import make_and_save_weights
+from zf_cht_cell_counter.deployed_loops.train import train_unet
 
 def preproc_patch_hspc_dir(
     *,
@@ -37,11 +32,11 @@ def preproc_patch_hspc_dir(
     inf_dir.mkdir(parents=True, exist_ok=True)
 
     # copy only needed files
-    utils.copy_new_dir(img_dir, inf_dir, needed_exts=("_seg.npy", ".json"))
+    copy_new_dir(img_dir, inf_dir, needed_exts=("_seg.npy", ".json"))
 
     split_dir = inf_dir / "full_img_split"
 
-    prp.png_train_test_part(
+    png_train_test_part(
         inf_dir,
         split_dir,
         perc_test=perc_test,
@@ -54,7 +49,7 @@ def preproc_patch_hspc_dir(
     patch_height_local = None
     cht_final_dim_local = None
     for t in ["train", "test", "validation"]:
-        patch_height_local, cht_final_dim_local, _ = cht_proc.dir_image_proc_cht(
+        patch_height_local, cht_final_dim_local, _ = dir_image_proc_cht(
             root_dir=inf_dir / "full_img_split" / t,
             cht_train_dir=inf_dir / "crop_and_rotated" / t,
             patch_dir=inf_dir / "patches" / t,
@@ -188,7 +183,7 @@ for img_type, type_dict in DIR_DICT.items():
                 )
 
             try:
-                unf.train_unet(**base_kwargs)
+                train_unet(**base_kwargs)
                 print(f"[OK] {img_type} {loss_fxn_name} lr={lr:g}")
             
             except torch.cuda.OutOfMemoryError as e:

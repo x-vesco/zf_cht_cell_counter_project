@@ -23,12 +23,14 @@ import sys
 import torch.nn.functional as F
 import torch
 
-## to get correct patches
-import foundational_model_utils as found_utils
+# preprend src path first
+current_dir = os.path.dirname(__file__)
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
+sys.path.insert(0, src_path)
+from zf_cht_cell_counter.utils.foundational_model_utils import label_data_extract_patch
 
 ## area code of Ohio State
 random.seed(43210)
-
 
 ## formula to calculate overall accuracy for each epoch
 def calculate_overall_accuracy(exp, cal):
@@ -103,9 +105,9 @@ parent_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/A
 train_dir = os.path.join(parent_dir,  "train")
 test_dir = os.path.join(parent_dir,  "test")
 val_dir = os.path.join(parent_dir,  "validation")
-tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, scale_factor = 1, as_gray = False)
-test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, scale_factor = 1, as_gray = False)
-val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, scale_factor = 1, as_gray = False)
+tr_roots, tr_data, tr_labels, tr_mask_data = label_data_extract_patch(train_dir, scale_factor = 1, as_gray = False)
+test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(test_dir, scale_factor = 1, as_gray = False)
+val_roots, val_data, val_labels, val_mask_data = label_data_extract_patch(val_dir, scale_factor = 1, as_gray = False)
 
 
 ## early stopping 

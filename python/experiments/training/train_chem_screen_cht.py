@@ -5,15 +5,11 @@ Grid search training loop for chem screen CHT segmentation.
 import sys
 from pathlib import Path
 
-# prepend package src path
-CURRENT_DIR = Path(__file__).resolve().parent
-SRC_PATH = CURRENT_DIR.parent / "src"
-sys.path.insert(0, str(SRC_PATH))
-
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a06_deployed_loops as unf
-
+## importing from our own module
+from zf_cht_cell_counter.preproc.splitting import png_train_test_part
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.utils.file_io import copy_new_dir
+from zf_cht_cell_counter.deployed_loops.train import train_unet
 
 ## paths + training variables
 BASE_DIR = Path(
@@ -32,19 +28,19 @@ AUG_TYPE_LIST = ["original_rotation", "original", "normalize_original"]
 RGB_TO_GREY_LIST = ["stdgreyconv", "pick_red"]
 LR_LIST = [3e-5, 1e-4]
 
-# utils.copy_new_dir(
-#     str(CHEM_SCREEN_GT_MASKS),
-#     str(CHEM_SCREEN_DIR),
-#     needed_exts=("_seg.npy", ".json"),
-# )
+copy_new_dir(
+    str(CHEM_SCREEN_GT_MASKS),
+    str(CHEM_SCREEN_DIR),
+    needed_exts=("_seg.npy", ".json"),
+)
 
-# prp.png_train_test_part(
-#     str(CHEM_SCREEN_DIR),
-#     str(CHEM_SCREEN_DIR / "full_img_split"),
-#     perc_test=0.1,
-#     perc_val=0.1,
-#     max_dim=2048,
-# )
+png_train_test_part(
+    str(CHEM_SCREEN_DIR),
+    str(CHEM_SCREEN_DIR / "full_img_split"),
+    perc_test=0.1,
+    perc_val=0.1,
+    max_dim=2048,
+)
 
 ## grid search
 for aug_type in AUG_TYPE_LIST:
@@ -61,7 +57,7 @@ for aug_type in AUG_TYPE_LIST:
             run_model_dir = MODEL_DIR / run_tag
             run_model_dir.mkdir(parents=True, exist_ok=True)
 
-            retrained_cht_model_path = unf.train_unet(
+            retrained_cht_model_path = train_unet(
                 root_dir=str(CHEM_SCREEN_DIR / "full_img_split"),
                 model_path=str(run_model_dir),
                 output_path=str(run_output_path),

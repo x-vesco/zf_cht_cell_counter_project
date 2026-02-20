@@ -27,15 +27,16 @@ from shutil import copy2
 from math import ceil
 from typing import Iterable
 
-import foundational_model_utils as found_utils ## from same directory
 import argparse
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
+from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_hungarian
+from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.delployed_loops.run import run_unet
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
 
 ## -----------------------instance segmentation function------------------------
 def comb_img_run_agree(inf_dir : Union[str, Path],
@@ -63,7 +64,7 @@ def comb_img_run_agree(inf_dir : Union[str, Path],
     assert roi_df_path.exists(), f"Directory: {roi_df_path} does not exist"
     roi_df = pd.read_csv(roi_df_path)
     
-    full_cellcounts_csv = cht_proc.assemble_probs_per_dir(image_dir = str(inf_dir / "crop_and_rotated"), 
+    full_cellcounts_csv = assemble_probs_per_dir(image_dir = str(inf_dir / "crop_and_rotated"), 
                                                           patch_dir = str(inf_dir / "patches"),
                                                           cht_final_dim = int(cht_final_dim),
                                                           validation = bool(validation),
@@ -74,7 +75,7 @@ def comb_img_run_agree(inf_dir : Union[str, Path],
                                                           cutoff = None
                                                           )
 
-    utils.compute_annot_agreement_hungarian(roi_dir = str(roi_dir), 
+    compute_annot_agreement_hungarian(roi_dir = str(roi_dir), 
                           root_dir = str(inf_dir / "stitched"), 
                           simp_npy = True, 
                           name_of_annotator = name_of_annotator,

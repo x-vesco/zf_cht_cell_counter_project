@@ -17,15 +17,18 @@ from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist
 from stardist.matching import matching, matching_dataset
 from stardist.models import Config2D, StarDist2D, StarDistData2D
 
-import foundational_model_utils as found_utils ## from same directory
-
 import argparse
 
-# preprend src path first
+## to get correct patches
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
+from zf_cht_cell_counter.utils.foundational_model_utils import (
+  label_data_extract_patch, 
+  relabel_seg
+)
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 
 def stardist_epoch_loop(model_dir: str,
                         output_dir: str,
@@ -150,10 +153,10 @@ def stardist_epoch_loop(model_dir: str,
         ]
         
         ## comparing instance segmentation at I.O.U >= 0.5
-        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=test_labels,
+        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=test_labels,
                                                                        med_cell_area=9,
                                                                        ninety_five_perc_area=14)
-        inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = test_preds, 
+        inst_df, mean, ninety =  compare_instance_seg(y_pred = test_preds, 
                                                            img = test_data, 
                                                            mask = test_labels, 
                                                            image_path = test_roots, 
@@ -190,7 +193,7 @@ def stardist_epoch_loop(model_dir: str,
                     model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
                     for arr in tqdm(val_data)
                 ]
-                val_df, _, _ =  utils.compare_instance_seg(y_pred =  val_preds, 
+                val_df, _, _ =  compare_instance_seg(y_pred =  val_preds, 
                                                            img = val_data, 
                                                            mask = val_labels, 
                                                            image_path = val_roots, 
@@ -216,7 +219,7 @@ def stardist_epoch_loop(model_dir: str,
         model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
         for arr in tqdm(val_data)
     ]    
-    val_df, _, _ =  utils.compare_instance_seg(y_pred = val_preds, 
+    val_df, _, _ =  compare_instance_seg(y_pred = val_preds, 
                                                img = val_data, 
                                                mask = val_labels, 
                                                image_path = val_roots, 
@@ -283,16 +286,16 @@ def cli(args: argparse.Namespace):
     train_dir = os.path.join(original_dir, "train")
     test_dir = os.path.join(original_dir, "test")
     val_dir = os.path.join(original_dir, "validation")
-    tr_roots, tr_data, tr_labels, tr_mask_data = found_utils.label_data_extract_patch(train_dir, as_gray = True, final_hw = args.final_hw)
-    test_roots, test_data, test_labels, test_mask_data = found_utils.label_data_extract_patch(test_dir, as_gray = True, final_hw = args.final_hw)
-    val_roots, val_data, val_labels, val_mask_data = found_utils.label_data_extract_patch(val_dir, as_gray = True, final_hw = args.final_hw)
+    tr_roots, tr_data, tr_labels, tr_mask_data = label_data_extract_patch(train_dir, as_gray = True, final_hw = args.final_hw)
+    test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(test_dir, as_gray = True, final_hw = args.final_hw)
+    val_roots, val_data, val_labels, val_mask_data = label_data_extract_patch(val_dir, as_gray = True, final_hw = args.final_hw)
     print(f"Training Data Imgs:{len(tr_data)}, Labels:{len(tr_labels)}, Paths:{len(tr_roots)}")
     print(f"Testing Data Imgs:{len(test_mask_data)}, Labels:{len(test_labels)}, Paths:{len(test_roots)}")
 
       ## ensure that we have the right data type and relabelled for seg_npy instance seg
-    tr_labels = found_utils.relabel_seg(tr_labels)
-    test_labels = found_utils.relabel_seg(test_labels)
-    val_labels = found_utils.relabel_seg(val_labels)
+    tr_labels = relabel_seg(tr_labels)
+    test_labels = relabel_seg(test_labels)
+    val_labels = relabel_seg(val_labels)
     
     axis_norm = (0,1)   ## normalize channels independently
     

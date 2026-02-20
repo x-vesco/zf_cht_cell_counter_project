@@ -7,10 +7,9 @@ import sys
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-
-from zf_cht_cell_counter.a02_dataset_transformations import TailDataset
+from zf_cht_cell_counter.preproc.datasets import TailDataset
 
 root_dir = os.path.expanduser("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/approved_approach/patches")
 
@@ -25,10 +24,6 @@ train_dataset = TailDataset(
     nd2_chan=None,
     nd2_rgb_index=None
     )
-
-import numpy as np
-import torch
-from collections import defaultdict
 
 # ---- metrics ----
 def img_stats(img, eps=1e-6):

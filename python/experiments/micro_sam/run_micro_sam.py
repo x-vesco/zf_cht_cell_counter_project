@@ -6,16 +6,26 @@
 import warnings
 warnings.filterwarnings("ignore")
 import os
+import sys
 from glob import glob
 from IPython.display import FileLink
-from typing import Union, Tuple, Optional
+from typing import Union, Tuple, Optional, Iterable
+from time import gmtime, strftime
+from shutil import copy2
+from math import ceil
+
+from pathlib import Path
+from PIL import Image 
 
 import numpy as np
 import imageio.v3 as imageio
 from matplotlib import pyplot as plt
 from skimage.measure import label as connected_components
+import skimage.io as io
+from skimage.segmentation import relabel_sequential
 
 import torch
+import torch.nn.functional as F
 
 from torch_em.util.debug import check_loader
 from torch_em.data import MinInstanceSampler
@@ -25,36 +35,19 @@ import micro_sam.training as sam_training
 from micro_sam.sample_data import fetch_tracking_example_data, fetch_tracking_segmentation_data
 from micro_sam.automatic_segmentation import get_predictor_and_segmenter, automatic_instance_segmentation
 
-## start of our specific imports
-from pathlib import Path
-from PIL import Image 
-import skimage.io as io
-import torch.nn.functional as F
-from skimage.segmentation import relabel_sequential
-from time import gmtime, strftime
-import sys
-import pandas as pd
-from shutil import copy2
-from math import ceil
-from typing import Iterable
-
-import foundational_model_utils as found_utils ## from same directory
-import train_micro_sam as trmicro
+## from CHATGPT --- need something to see if i can recreate how I recreated directory 
+import numpy as np
 import argparse
+
+from train_micro_sam import run_automatic_instance_segmentation
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter.a08_io_utils import rgb_to_one_channel
-
-## from CHATGPT --- need something to see if i can recreate how I recreated directory 
-import numpy as np
-import torch
-import torch.nn.functional as F
-import skimage.io as io
-from PIL import Image
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel
 
 def preprocess_like_create_micro_sam_dir(img_path, final_ph: int, rgb_to_grey: str = "pick_red"):
     """
@@ -176,7 +169,7 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
         if img_in.ndim == 3 and img_in.shape[2] == 1:       # HWC1 -> HW
             img_in = img_in[..., 0]
 
-        pred = trmicro.run_automatic_instance_segmentation(
+        pred = run_automatic_instance_segmentation(
             predictor=predictor,
             segmenter=segmenter,
             image=img_in,
@@ -208,10 +201,10 @@ def run_inst_seg_dir(dir_path : Union[str, Path],
                 np.save(str(dst_seg), seg)
 
     if preds and imgs and seg_masks and cht_masks and img_paths: 
-        med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=seg_masks,
+        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=seg_masks,
                                                                med_cell_area=9,
                                                                ninety_five_perc_area=14)
-        inst_df, mean, ninety =  utils.compare_instance_seg(y_pred = preds, 
+        inst_df, mean, ninety =  compare_instance_seg(y_pred = preds, 
                                                            img = imgs, 
                                                            mask = seg_masks, 
                                                            image_path = img_paths, 

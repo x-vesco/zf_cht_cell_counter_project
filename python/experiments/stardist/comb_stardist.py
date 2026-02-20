@@ -11,10 +11,9 @@ import os
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
 
 patches =  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/chem_screen_validation_stardist/validation"
 image_dir  = "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/crop_and_rotated/validation"

@@ -12,10 +12,11 @@ from cellpose import dynamics
 from skimage.measure import regionprops
 from scipy.ndimage import distance_transform_edt
 
-## FROM OUT DIRECTORY
-from zf_cht_cell_counter import a04_utils as utils
-from zf_cht_cell_counter.a02_dataset_transformations import path_to_np_rgbconv
-
+## our directory 
+from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
+from zf_cht_cell_counter.eval.metrics import average_precision
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv
 
 def run_loop(root_dir: str,
              output_dir: str,
@@ -209,7 +210,7 @@ def run_loop(root_dir: str,
     
             cht_binary_np = np.ones_like(y_probs, dtype=np.int32)
     
-            cc_label_mask, watershed_mask, fps_mask = utils.segment_cells_watershed_from_probs_rel(
+            cc_label_mask, watershed_mask, fps_mask = segment_cells_watershed_from_probs_rel(
                 img_np=img_np,
                 y_probs=y_probs,
                 cell_prob=0.5,
@@ -222,9 +223,9 @@ def run_loop(root_dir: str,
                 niter=niter,
             )
             for thresh in thresholds:
-                ap_recop, tp_recop, fp_recop, fn_recop = [to_scalar_float(v) for v in utils.average_precision(seg, recop_mask, threshold=thresh)]
-                ap_cc, tp_cc, fp_cc, fn_cc       = [to_scalar_float(v) for v in utils.average_precision(seg, cc_label_mask, threshold=thresh)]
-                ap_fps, tp_fps, fp_fps, fn_fps   = [to_scalar_float(v) for v in utils.average_precision(seg, fps_mask, threshold=thresh)]
+                ap_recop, tp_recop, fp_recop, fn_recop = [to_scalar_float(v) for v in average_precision(seg, recop_mask, threshold=thresh)]
+                ap_cc, tp_cc, fp_cc, fn_cc       = [to_scalar_float(v) for v in average_precision(seg, cc_label_mask, threshold=thresh)]
+                ap_fps, tp_fps, fp_fps, fn_fps   = [to_scalar_float(v) for v in average_precision(seg, fps_mask, threshold=thresh)]
     
                 rows.append({
                     "file": root_name,
@@ -265,7 +266,7 @@ def run_loop(root_dir: str,
     )
     
     # Compute med/p95 once (this assumes calc_med_cell_p95 accepts list of masks)
-    med_cell_area, ninety_five_perc_area = utils.calc_med_cell_p95(mask=list(seg_cache.values()))
+    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=list(seg_cache.values()))
     print(f"med cell area {med_cell_area} ninety_five_perc_area {ninety_five_perc_area}")
     
     complete_metrics = []

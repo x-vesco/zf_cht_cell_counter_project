@@ -22,15 +22,14 @@ from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist
 from stardist.matching import matching, matching_dataset
 from stardist.models import Config2D, StarDist2D, StarDistData2D
 
-import foundational_model_utils as found_utils ## from same directory
 
 import argparse
 
-# preprend src path first
+## to get correct patches
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter import a04_utils as utils
+from zf_cht_cell_counter.utils.foundational_model_utils import label_data_extract_patch
 
 def run_stardist(patch_dir: str,
                  model_dir: str,
@@ -63,10 +62,10 @@ def run_stardist(patch_dir: str,
         if not p.name.endswith(("_mask.png", "_cellseg.png", "_croprot.png", "_full.png"))
     })
 
-    roots, data = found_utils.label_data_extract_patch(patch_dir = patch_dir, 
-                                                       final_hw = final_hw, 
-                                                       as_gray = as_gray,
-                                                       labelled = False)
+    roots, data = label_data_extract_patch(patch_dir = patch_dir, 
+                                           final_hw = final_hw, 
+                                           as_gray = as_gray,
+                                           labelled = False)
 
     # map root name to original image and find height width
     orig_hw = {}
