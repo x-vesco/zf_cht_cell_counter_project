@@ -60,7 +60,7 @@ def gen_original_dimension_mask_batchwise(
     y_pred, 
     paths, 
     padding, 
-    hw_og_dim, 
+    wh_og_dim, 
     cellprob_threshold=0.5,
     down_path=None,
 ):
@@ -68,11 +68,11 @@ def gen_original_dimension_mask_batchwise(
     y_pred (Tensor[B,...]): model outputs for B images
     paths (List[str] length B): original image filepaths
     padding (Tensor[B,4]): per-sample (left,top,right,bottom)
-    hw_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
+    wh_og_dim (Tensor[B,2]): per-sample (orig_w,orig_h)
     down_path (str or None): optional subdirectory name under each image dir
                              where outputs (and copied originals) are written.
     """
-    for pred, pad, og, path in zip(y_pred, padding, hw_og_dim, paths):
+    for pred, pad, og, path in zip(y_pred, padding, wh_og_dim, paths):
         left, top, right, bottom = pad.tolist()
         orig_w, orig_h = og.tolist()
         # generate mask from prediction

@@ -26,7 +26,7 @@ make_inst_stats <- function(
       tmp <- df |>
         dplyr::select(
           all_of(file_col), threshold, ends_with(x),
-          rgb_to_grey, aug_type, thr_percentile,
+          rgb_to_grey, aug_type, thr_relative,
           minsize_frac_area, min_distance_frac_radius,
           img_type
         )
@@ -54,7 +54,7 @@ make_inst_stats <- function(
   per_image <- inst_met |>
     group_by(
       img_type,
-      threshold, inst_type, rgb_to_grey, aug_type, thr_percentile,
+      threshold, inst_type, rgb_to_grey, aug_type, thr_relative,
       minsize_frac_area, min_distance_frac_radius,
       .data[[file_col]]
     ) |>
@@ -72,7 +72,7 @@ make_inst_stats <- function(
   inst_stats <- per_image |>
     group_by(
       img_type,
-      threshold, inst_type, rgb_to_grey, aug_type, thr_percentile,
+      threshold, inst_type, rgb_to_grey, aug_type, thr_relative,
       minsize_frac_area, min_distance_frac_radius
     ) |>
     summarise(
@@ -106,7 +106,7 @@ find_best_combo <- function(
 
   # define "combo" keys: everything except rgb_to_grey + aug_type
   combo_keys <- c(
-   "threshold", "inst_type", "thr_percentile",
+   "threshold", "inst_type", "thr_relative",
     "minsize_frac_area", "min_distance_frac_radius"
   )
 
@@ -131,19 +131,13 @@ find_best_combo <- function(
 
 base_p <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/instance_seg_comp"
 paths <- c(
-  file.path(base_p, "chem_screen_comp_inst_seg_temporary_test_dir_021326.csv"),
-  file.path(base_p, "chem_screen_comp_inst_seg_temporary_test_dir_021526.csv"),
-  file.path(base_p, "chem_screen_comp_inst_seg_temporary_test_dir_021526.csv"),
-  file.path(base_p, "keyence_comp_inst_seg_temporary_test_dir_021626.csv"),
-  file.path(base_p, "uw_comp_inst_seg_uw_images_train_021326.csv"),
-  file.path(base_p, "uw_comp_inst_seg_uw_images_train_021526.csv")
+  file.path(base_p, "chem_screen_comp_inst_seg_temporary_test_dir_022026.csv"),
+  file.path(base_p, "keyence_comp_inst_seg_temporary_test_dir_022026.csv"),
+  file.path(base_p, "uw_comp_inst_seg_uw_images_train_022026.csv")
 )
 
 img_types <- c("keyence",
-               "keyence",
                "chem_screen",
-               "chem_screen",
-               "uw",
                "uw")
 
 res <- make_inst_stats(paths, img_types = img_types, threshold_keep = 0.5)
@@ -152,7 +146,7 @@ score_col <- "f1_per_img"
 img_types_all <- c("keyence", "chem_screen", "uw")
 fps_imgs <- img_types_all
 
-fps_param_keys <- c("threshold", "thr_percentile", "minsize_frac_area", "min_distance_frac_radius")
+fps_param_keys <- c("threshold", "thr_relative", "minsize_frac_area", "min_distance_frac_radius")
 
 # A) CC + RECOP: best rgb_to_grey + aug_type per (img_type, inst_type)
 best_rgbaug_cc_recop <- res$inst_stats |>
@@ -164,7 +158,7 @@ best_rgbaug_cc_recop <- res$inst_stats |>
   ungroup() |>
   select(img_type, inst_type, rgb_to_grey, aug_type)
 
-# B) FPS: choose ONE shared param combo across keyence + chem_screen + uw
+# B) FPS: choose one shared param combo across keyence + chem_screen + uw
 best_fps_combo <- res$inst_stats |>
   filter(inst_type == "fps", img_type %in% fps_imgs) |>
   group_by(across(all_of(fps_param_keys))) |>
@@ -271,7 +265,7 @@ p_annot <- paired_tests_long |>
   ) |>
   left_join(y_base, by = "img_type") |>
   group_by(img_type) |>
-  mutate(y.position = ymax + row_number() * 0.05) |>
+  mutate(y.position = (ymax + row_number() * 0.05) + 0.1) |>
   ungroup()
 
 method_levels <- c("cc", "recop", "fps")
@@ -320,3 +314,31 @@ ggplot(sum_df, aes(x = inst_type, y = mean_f1_img,
     legend.key.size = unit(10, "mm")   # try 8–14 mm
   ) +
   scale_fill_manual(values = color_map, guide = "none")
+
+library(ggplot2)
+
+ggplot(per_img_best, aes(x = inst_type, y = f1_img)) +
+  geom_boxplot(width = 0.4, outlier.shape = NA, alpha = 0.6) +
+  geom_point(aes(color = img_type),
+             position = position_jitter(width = 0.15, height = 0),
+             size = 1.3, alpha = 0.5) +
+  facet_wrap(~ img_type, labeller = as_labeller(short_dataset_map)) +
+  labs(x = NULL, y = "Per Image F1") +
+  theme_cowplot() +
+  scale_fill_manual(values = color_map, guide = "none") +
+  scale_color_manual(values = color_map, guide = "none") +
+  ggpubr::stat_pvalue_manual(
+    p_annot,
+    label = "label",
+    xmin = "group1",
+    xmax = "group2",
+    y.position = "y.position",
+    tip.length = 0.01,
+    size = 5,
+    inherit.aes = FALSE
+  ) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  scale_x_discrete(
+    limits = c("cc","recop","fps"),
+    labels = inst_label_map
+  )

@@ -16,6 +16,7 @@ from torchvision.io import decode_image, ImageReadMode
 from zf_cht_cell_counter.utils.image_io import (
     proccess_global_norm_patches, 
     to_uint8_for_pil,
+    _load_seg_mask
 )
 
 from zf_cht_cell_counter.training.weight_adj_area import (
@@ -24,27 +25,12 @@ from zf_cht_cell_counter.training.weight_adj_area import (
     make_and_save_weights,
 )
 
-def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
-    
-    y0 = (cht_final_dim - patch_height) // 2
-    
-    # Choose a categorical colormap with enough distinct colors
-    cmap = plt.get_cmap("tab20") 
-    colors = [cmap(i / max(1, len(stride_pairs)-1)) for i in range(len(stride_pairs))]
-    
-    for idx, (start_x, end_x) in enumerate(stride_pairs):
-        ax.add_patch(Rectangle(
-            (start_x, y0),
-            end_x - start_x,
-            patch_height,
-            fill=False,
-            lw=1,
-            edgecolor=colors[idx],
-            alpha=alpha
-        ))
-
+from zf_cht_cell_counter.utils.viz import (
+    plot_patch_boxes,
+    export_patch_svgs, 
+    export_unrotated_bbox_svg,
+    save_raw_gt_panel_png
+)
 def find_img_strides(img_width,
                     patch_height,
                     min_prop_overlap = None,
@@ -76,7 +62,8 @@ def create_crops(img,
                  cht_final_dim, 
                  patch_dir, 
                  aug_type: Optional[str] = None,
-                 rgb_to_grey: Optional[str] = None):
+                 rgb_to_grey: Optional[str] = None,
+                 patch_label_viz_dir: Optional[str] = None):
 
     half_cht_dim = cht_final_dim // 2
     half_patch_dim = patch_height // 2
@@ -205,6 +192,15 @@ def create_crops(img,
         patch_img_png.save(new_image_path)
         patch_mask_png.save(new_mask_path)
         
+        if patch_label_viz_dir is not None:
+            viz_panel_path = os.path.join(patch_label_viz_dir,f"{root_name}{patch_suffix}.png")
+            save_raw_gt_panel_png(raw_patch=patch_img_uint8, 
+                                  gt_labels=patch_seg_npy,     
+                                  save_path=viz_panel_path,
+                                  gap_px=2,
+                                  seed=42
+                                  )
+
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
                       aug_type: Optional[str] = None,
@@ -214,7 +210,11 @@ def dir_image_proc_cht(root_dir,
                       cht_final_dim = None, 
                       print_img = True, 
                       create_weight_maps = True,
-                      rotation_marigin = None
+                      rotation_marigin = None,
+                      crop_rot_bbox_svg_dir: Optional[str] = None,
+                      cht_bbox_svg_dir: Optional[str] = None,
+                      patch_bbox_svg_dir: Optional[str] = None, 
+                      patch_label_viz_dir: Optional[str] = None, 
                       ):
   """
   root_dir (str):
@@ -230,21 +230,26 @@ def dir_image_proc_cht(root_dir,
   """
   
   ## expand path 
-
-  if not os.path.exists(cht_train_dir):
-      cht_train_dir = os.path.expanduser(cht_train_dir)
+  def find_create_dir(dir: Optional[str] = None):
+    if dir is None:
+        return None
+    if not os.path.exists(dir):
+      dir = os.path.expanduser(dir)
+    ## create directory if does not exist
+    if not os.path.exists(dir):
+      os.makedirs(dir)
+    return dir
+  
+  cht_train_dir= find_create_dir(cht_train_dir)
+  patch_dir = find_create_dir(patch_dir) 
+  crop_rot_bbox_svg_dir = find_create_dir(crop_rot_bbox_svg_dir)
+  cht_bbox_svg_dir = find_create_dir(cht_bbox_svg_dir)
+  patch_bbox_svg_dir = find_create_dir(patch_bbox_svg_dir)
+  patch_label_viz_dir = find_create_dir(patch_label_viz_dir)
+  
   if not os.path.exists(root_dir):
       root_dir = os.path.expanduser(root_dir)
-  if not os.path.exists(patch_dir):
-      patch_dir = os.path.expanduser(patch_dir)
-
-  ## create directory if does not exist
-  if not os.path.exists(cht_train_dir):
-      os.makedirs(cht_train_dir)
-  
-  if patch_dir is not None and not os.path.exists(patch_dir):
-      os.makedirs(patch_dir)
-    
+      
   all_files = os.listdir(root_dir)
   root_names = list(set(
       f.split("_mask.png")[0] if f.endswith("_mask.png") 
@@ -265,12 +270,7 @@ def dir_image_proc_cht(root_dir,
 
       if os.path.exists(img_path) and os.path.exists(cht_mask_path): 
       
-          if os.path.exists(seg_cell_path):
-              # read seg_npy with HSPCS segmentation
-              cell_seg = np.load(seg_cell_path, allow_pickle=True).item()
-              cell_seg = cell_seg["masks"]
-              assert isinstance(cell_seg, np.ndarray), "Variable is not a NumPy array"
-  
+          cell_seg = _load_seg_mask(seg_cell_path)
           # label connected components in the binary image
           mask_image = imread(cht_mask_path, as_gray=True)
           labels = label(mask_image)
@@ -387,6 +387,7 @@ def dir_image_proc_cht(root_dir,
             # width is limiting dimension -- height needed for crops 
             width = maxc - minc
             height = maxr - minr
+            
             cht_info[root_name] = {
                 "img_path": img_path,
                 "cht_mask_path": cht_mask_path,
@@ -396,6 +397,7 @@ def dir_image_proc_cht(root_dir,
                 "maxr": maxr,
                 "maxc": maxc,
                 "width": width,
+                "full_height": int(img_np.shape[0]),
                 "full_width": int(img_np.shape[1]),
                 "height": height,
                 "img_np_rot": img_np_rot,
@@ -461,7 +463,9 @@ def dir_image_proc_cht(root_dir,
                       cht_final_dim = cht_final_dim,
                       patch_dir = patch_dir,
                       aug_type = aug_type,
-                      rgb_to_grey = rgb_to_grey)
+                      rgb_to_grey = rgb_to_grey,
+                      patch_label_viz_dir=patch_label_viz_dir
+                      )
   
       ## getting height and width for rotated image
       height_img, width_img = img_np_rot.shape[:2]
@@ -472,6 +476,11 @@ def dir_image_proc_cht(root_dir,
       ## now for columns
       bb_minc = center_c - half_cht_dim
       bb_maxc = center_c + half_cht_dim
+
+      ## for visualization
+      half_patch_h = patch_height // 2
+      patchcrop_minr = center_r - half_patch_h
+      patchcrop_maxr = center_r + half_patch_h
       
       # Compute padding 
       pad_minr = max(0, -bb_minr)
@@ -492,7 +501,7 @@ def dir_image_proc_cht(root_dir,
           and (180 - rotation_marigin) < rot_angle < (180 + rotation_marigin)
       )
       rot_angle_true = 0.0 if flip_lr else rot_angle
-
+  
       roi_meta_rows.append({
                   "root_name": root_name,
                   "flip_lr": bool(flip_lr),
@@ -544,7 +553,45 @@ def dir_image_proc_cht(root_dir,
       new_mask_png = Image.fromarray(crop_and_pad_mask_uint8, mode="L")
       new_image_png.save(new_image_path)
       new_mask_png.save(new_image_path.replace(".png", "_mask.png"))
-      
+
+      export_unrotated_bbox_svg(
+          bbox_svg_dir=crop_rot_bbox_svg_dir,
+          root_name=root_name,
+          bb_minr=bb_minr, bb_minc=bb_minc, bb_maxr=bb_maxr, bb_maxc=bb_maxc,
+          flip_lr=flip_lr,
+          width_img=width_img,
+          root_name_spec=root_name_spec,
+          rot_angle_true=rot_angle_true,
+          svg_suffix = "cr"
+      )
+
+      export_unrotated_bbox_svg(
+          bbox_svg_dir=cht_bbox_svg_dir,
+          root_name=root_name,
+          bb_minr=patchcrop_minr, bb_minc=bb_minc, 
+          bb_maxr=patchcrop_maxr, bb_maxc=bb_maxc,
+          flip_lr=flip_lr,
+          width_img=width_img,
+          root_name_spec=root_name_spec,
+          rot_angle_true=rot_angle_true,
+          svg_suffix = "cht"
+      )
+
+      export_patch_svgs(
+          stride_pairs=stride_pairs,
+          patch_height=int(patch_height),
+          cht_final_dim=int(cht_final_dim),
+          center_r=int(center_r),
+          center_c=int(center_c),
+          height_img=int(height_img),
+          width_img=int(width_img),
+          flip_lr=bool(flip_lr),
+          rot_angle_true=float(rot_angle_true),
+          root_name_spec=root_name_spec,
+          root_name=root_name,
+          patch_bbox_svg_dir=patch_bbox_svg_dir
+          )
+
       if print_img:
           import matplotlib.pyplot as plt
           fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)

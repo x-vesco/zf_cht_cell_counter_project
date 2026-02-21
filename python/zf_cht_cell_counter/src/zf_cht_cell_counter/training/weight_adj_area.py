@@ -204,7 +204,7 @@ def calc_med_cell_p95_from_loader(loader) -> tuple[float | None, float | None]:
     mcas, p95s = [], []
 
     for batch in loader:
-        img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map = batch
+        img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map = batch
         mca, p95 = calc_med_cell_p95(mask=mask)
 
         if isinstance(mca, (float, int)) and np.isfinite(mca):

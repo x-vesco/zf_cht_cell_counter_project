@@ -48,7 +48,7 @@ def calc_chosen_weight(loader, squareroot: bool=True, device="cuda") -> torch.Te
     neg = 0
     for batch in loader:
         # unpack like your loop
-        img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map = batch
+        img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map = batch
         m = (mask > 0).to(torch.long)  # [B,1,H,W] or [B,H,W]
         if m.ndim == 4 and m.shape[1] == 1:
             m = m[:, 0]
@@ -297,9 +297,11 @@ def train_unet(root_dir,
 
     for epoch in tqdm(range(epochs)):
         model.train()
-        train_running_loss = 0
-        train_running_dc = 0
-        train_running_cell_perc = 0
+        train_running_loss = 0.0
+        train_running_dc = 0.0
+        train_running_cell_perc = 0.0
+        n_cell_batches = 0      
+        
         epochs_list.append(epoch+1)
         if mask_type == "tail":
             ## for batch-sized weighed averages of dice scores
@@ -308,7 +310,7 @@ def train_unet(root_dir,
         elif mask_type == "hspc":
             epoch_counts = {t: {"tp": 0, "fp": 0, "fn": 0} for t in poss_thresh}
 
-        for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map) in enumerate(tqdm(train_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in enumerate(tqdm(train_loader, position=0, leave=True)):
             img = img.float().to(device)
             
             if mask_type == "hspc":
@@ -415,55 +417,48 @@ def train_unet(root_dir,
                   ])
                   hspcs_counts_df_list.append(hspcs_comb)
 
-                single_left = int(lefts[i].item())
-                single_top = int(tops[i].item())
-                single_right = int(rights[i].item())
-                single_bottom = int(bottoms[i].item())
-        
-                #  have one sample's in the form of integers:
-                single_padding = (single_left, single_top, single_right, single_bottom)
+                single_padding = (
+                    int(lefts[i].item()),
+                    int(tops[i].item()),
+                    int(rights[i].item()),
+                    int(bottoms[i].item()),
+                )
                 
-                # print(f"image_path::: {image_path[i]}")
-                # print(f"single_padding::: {single_padding}")
-                
-                if needs_interpol:
-                  # pass  to 'compute_detected_cell_percentage'
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 fract_cell_threshold=0.7)
-                    if cell_perc is None:
-                        continue ## skip is None
-                    train_all_cell_perc.append(cell_perc)
-              
-            if needs_interpol:
-                train_avg_cell_perc = sum(train_all_cell_perc) / len(train_all_cell_perc) if train_all_cell_perc else 0                      
-                train_running_cell_perc += train_avg_cell_perc
-                train_cell_perc = train_running_cell_perc / (idx + 1)
-                
+                cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+                                                             image_path=image_path[i],
+                                                             padding=single_padding,
+                                                             fract_cell_threshold=0.7)
+            if cell_perc is None:
+                continue ## skip is None
+            train_all_cell_perc.append(cell_perc)
+          
+            if train_all_cell_perc:
+                batch_cell_perc = float(np.mean(train_all_cell_perc))
+                train_running_cell_perc += batch_cell_perc
+                n_cell_batches += 1
+
             train_running_loss += loss.item()
             train_running_dc += dc.item()
             
-            optimizer.zero_grad(set_to_none=True)    
+            optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
-  
+
+        train_cell_perc = train_running_cell_perc / max(1, n_cell_batches)
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
         
-        if needs_interpol:
-            train_cell_percs.append(train_cell_perc)
-    
+        train_cell_percs.append(train_cell_perc)
         train_losses.append(train_loss)
-        train_dcs.append(train_dc)
-  
+        train_dcs.append(train_dc) 
+        
         model.eval()
         test_running_loss = 0
         test_running_dc = 0
         test_running_cell_perc = 0
-        
+        n_cell_batches = 0
         with torch.no_grad():
-            for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
+            for idx, (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
                 img = img.float().to(device)
                 
                 if mask_type == "hspc":
@@ -581,56 +576,47 @@ def train_unet(root_dir,
                             pl.lit("test").alias("train_test_type")
                       ])
                       hspcs_counts_df_list.append(hspcs_comb)
-                    # else:
-  
-                    single_left = int(lefts[i].item())
-                    single_top = int(tops[i].item())
-                    single_right = int(rights[i].item())
-                    single_bottom = int(bottoms[i].item())
-            
-                    #  have one sample's in the form of integers:
-                    single_padding = (single_left, single_top, single_right, single_bottom)
-                    
-  
-                    if needs_interpol:
-                      # pass  to 'utils.compute_detected_cell_percentage'
-                        cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                     image_path=image_path[i],
-                                                                     padding=single_padding,
-                                                                     fract_cell_threshold=0.7)
-                        if cell_perc is None:
-                            continue ## skip
+
+                    single_padding = (
+                        int(lefts[i].item()),
+                        int(tops[i].item()),
+                        int(rights[i].item()),
+                        int(bottoms[i].item()),
+                    )
+
+                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
+                                                                 image_path=image_path[i],
+                                                                 padding=single_padding,
+                                                                 fract_cell_threshold=0.7)
+                                                                 
+                    if cell_perc is not None:
                         test_all_cell_perc.append(cell_perc)  
                 
-                if needs_interpol:
-                    test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
-                    test_running_cell_perc += test_avg_cell_perc
+                if test_all_cell_perc:
+                    test_batch_cell_perc = float(np.mean(test_all_cell_perc))
+                    test_running_cell_perc += test_batch_cell_perc
+                    n_cell_batches += 1
                         
                 test_running_loss += loss.item()
                 test_running_dc += dc.item()
                 
             test_loss = test_running_loss / (idx + 1)
             test_dc = test_running_dc / (idx + 1)
-            
-            if needs_interpol:
-                test_cell_perc = test_running_cell_perc / (idx + 1)
+            test_cell_perc = test_running_cell_perc / max(1, n_cell_batches)                
   
         test_losses.append(test_loss)
         test_dcs.append(test_dc)
-        if needs_interpol:
-            test_cell_percs.append(test_cell_perc)
+        test_cell_percs.append(test_cell_perc)
         
         print("-" * 30)
         print(f"Training Loss EPOCH {epoch + 1}: {train_loss:.4f}")
         print(f"Training DICE EPOCH {epoch + 1}: {train_dc:.4f}")
-        if aug_type == "original" and needs_interpol == True:
-          print(f"Training Cell %epochs Cover {epoch + 1}: {train_cell_perc:.4f}")
+        print(f"Training Cell %epochs Cover {epoch + 1}: {train_cell_perc:.4f}")
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
         print(f"Validation DICE EPOCH {epoch + 1}: {test_dc:.4f}")
-        if needs_interpol:
-          print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
-          print("-" * 30)
+        print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
+        print("-" * 30)
         
         ##  FINDING THE BEST CHPT
         if mask_type == "tail":    

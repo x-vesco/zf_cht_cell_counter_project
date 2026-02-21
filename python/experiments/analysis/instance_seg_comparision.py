@@ -315,31 +315,39 @@ cs_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Ma
 k_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv')
 output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/instance_seg_comp')
 
-grid = {
+uw_grid = {
         "min_distance_frac_radius": [0.25, 0.5, 0.75],
-        "minsize_frac_area": [0.01, 0.02, 0.05],
+        "minsize_frac_area": [0.25, 0.50],
         "thr_relative": [0.1, 0.2, 0.4],
-        "rgb_to_grey": ["pick_red"],
+        "rgb_to_grey": ["pick_green", "stdgreyconv"],
         "aug_type": ["original", "normalize_original"],
         }
-
+        
+ownimg_grid = {
+        "min_distance_frac_radius": [0.25, 0.5, 0.75],
+        "minsize_frac_area": [0.25, 0.50],
+        "thr_relative": [0.1, 0.3, 0.5],
+        "rgb_to_grey": ["pick_red", "stdgreyconv"],
+        "aug_type": ["original", "normalize_original"],
+        }
+        
 run_loop(root_dir=uw_dir,
          output_dir=output_dir,
-         grid=grid,
+         grid=uw_grid,
          img_type="uw",
          save_name="uw"
          )
 
 run_loop(root_dir=cs_dir,
          output_dir=output_dir,
-         grid=grid,
+         grid=ownimg_grid,
          img_type="chem_screen",
          save_name="chem_screen"
          )
 
 run_loop(root_dir=k_dir,
          output_dir=output_dir,
-         grid=grid,
+         grid=ownimg_grid,
          img_type="keyence",
          save_name="keyence"
          )

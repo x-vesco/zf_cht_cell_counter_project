@@ -188,7 +188,7 @@ def test_unet(model_path,
     test_running_dc = 0
     test_running_cell_perc = 0
     with torch.no_grad():
-        for idx, (img, mask, image_path, padding, hw_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
+        for idx, (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
             img = img.float().to(device)
             
             if mask_type == "hspc":
@@ -503,7 +503,7 @@ def run_unet(model_path,
     
     if mask_type == "hspc":
         ap_dfs = []
-        for idx, (img, path, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
+        for idx, (img, path, padding, wh_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
 
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
             B, C, H_before, W_before = img.shape ## getting old dimensions
@@ -554,7 +554,7 @@ def run_unet(model_path,
         metrics_df.to_csv(metric_output_csv, index=False)
         
     elif mask_type == "tail":
-        for idx, (img, paths, padding, hw_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
+        for idx, (img, paths, padding, wh_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
           
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
             
@@ -590,7 +590,7 @@ def run_unet(model_path,
             gen_original_dimension_mask_batchwise(y_pred = y_pred, 
                                                         paths = paths, 
                                                         padding = padding, 
-                                                        hw_og_dim = hw_og_dim, 
+                                                        wh_og_dim = wh_og_dim, 
                                                         cellprob_threshold=cellprob_threshold)
     else:
         raise ValueError("mask_type needs to be hspc or tail: {mask_type}")
@@ -741,13 +741,13 @@ def run_split_cht_unet(root_dir,
                                   post_proc_rescale = small_post_proc_rescale,
                                   device=device)
           ## small model interference
-        for img, path, padding, hw_og_dim in small_loader:
+        for img, path, padding, wh_og_dim in small_loader:
             y_pred = small_runner(img.float())
             gen_original_dimension_mask_batchwise(
                 y_pred=y_pred, 
                 paths=path, 
                 padding=padding, 
-                hw_og_dim=hw_og_dim, 
+                wh_og_dim=wh_og_dim, 
                 cellprob_threshold=small_cellprob_threshold, 
                 down_path = split_small_dir)
                 
@@ -762,13 +762,13 @@ def run_split_cht_unet(root_dir,
                                                 post_proc_rescale = large_post_proc_rescale,
                                                 device=device)
           ## large model inference
-        for img, path, padding, hw_og_dim in large_loader:
+        for img, path, padding, wh_og_dim in large_loader:
             y_pred = large_runner(img.float())
             gen_original_dimension_mask_batchwise(
                 y_pred=y_pred, 
                 paths=path, 
                 padding=padding, 
-                hw_og_dim=hw_og_dim, 
+                wh_og_dim=wh_og_dim, 
                 cellprob_threshold=large_cellprob_threshold, 
                 down_path = split_large_dir)
     if cutoff_large is not None and len(between_dataset) > 0:       
@@ -785,12 +785,12 @@ def run_split_cht_unet(root_dir,
                                                   post_proc_rescale = between_post_proc_rescale,
                                                   device=device)
           ## large model inference
-        for img, path, padding, hw_og_dim in between_loader:
+        for img, path, padding, wh_og_dim in between_loader:
             y_pred = between_runner(img.float())
             gen_original_dimension_mask_batchwise(
                 y_pred=y_pred, 
                 paths=path, 
                 padding=padding, 
-                hw_og_dim=hw_og_dim, 
+                wh_og_dim=wh_og_dim, 
                 cellprob_threshold=large_cellprob_threshold, 
                 down_path = split_between_dir)

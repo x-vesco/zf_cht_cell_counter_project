@@ -254,8 +254,9 @@ def compare_instance_seg(y_pred,
                                 })
 
         if save_fps_dir is not None:
-            splatter_img = randomized_label_map(inst_seg if is_instance_label(y_probs) else fps_mask)  # PIL
-        
+            splatter_npy = randomized_label_map(inst_seg if is_instance_label(y_probs) else fps_mask)  # PIL
+            splatter_img = Image.fromarray(splatter_npy, mode="RGB")
+            
             base_img = Image.open(im_pth)
             if base_img.mode != "RGB":
                 base_img = base_img.convert("RGB")

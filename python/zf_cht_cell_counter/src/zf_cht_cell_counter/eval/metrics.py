@@ -8,7 +8,7 @@ from scipy.optimize import linear_sum_assignment
 
 from torchvision.transforms import Resize, InterpolationMode
 from zf_cht_cell_counter.utils.image_io  import _load_seg_mask
-
+from zf_cht_cell_counter.postproc.mask_resize  import gen_original_dimension_mask
 
 ## TAKEN FROM CELLPOSE --------------------------------------------------------
 ## Repo: https://github.com/MouseLand/cellpose/blob/main/cellpose/metrics.py
@@ -180,7 +180,10 @@ def dice_by_threshold(prob_map: torch.Tensor,
         dice_scores[t] = dice.mean().item()
     return dice_scores
 
-def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_threshold = 0.7):
+def compute_detected_cell_percentage(mask, 
+                                    image_path: str, 
+                                    padding: tuple[int, int, int, int],
+                                    fract_cell_threshold: float = 0.75):
     """
     Computes the % of cells in "_seg.npy" file that meet IoU threshold
     Note: "seg_npy needs to be in same folder as those that created DatSet
@@ -203,41 +206,39 @@ def compute_detected_cell_percentage(mask, image_path, padding, fract_cell_thres
         pred_size = np.sum(bool_cell_mask) # number of 1s in cell mask
         return intersection / pred_size if pred_size > 0 else 0 
 
-
     pred_mask = mask.cpu().detach().squeeze().numpy()
     pred_mask = (pred_mask > 0).astype(np.uint8)
-    target_h, target_w = pred_mask.shape
 
     path_dir, filename = os.path.split(image_path)
     base, _ = os.path.splitext(filename)  # no original extension
     seg_npy_path = os.path.join(path_dir, f"{base}_seg.npy")
-
     if not os.path.exists(seg_npy_path):
         print(f"No seg_npy file for {image_path}")
         return None
+      
     seg_mask =_load_seg_mask(seg_npy_path)
+    ## getting original width and height for shape 
+    og_h, og_w = seg_mask.shape
+    og_mask = gen_original_dimension_mask(pred_mask=pred_mask, 
+                                og_dimensions=(og_w, og_h), 
+                                padding=padding,
+                                cellprob_threshold = 0.5)
+    og_bool = og_mask.astype(bool)                            
+                                
+    cell_ids = np.unique(seg_mask)
+    cell_ids = cell_ids[cell_ids != 0] ## exclude 0
+    if cell_ids.size == 0:
+        return 0.0
 
-    left, top, right, bottom = padding
-    seg_mask_resize = np.pad(seg_mask, 
-                            ((top, bottom),#(top, bottom)
-                            (left, right)), #(left,right)
-                            mode='constant',
-                            constant_values = 0)
-    if seg_mask_resize.shape != pred_mask.shape:
-        seg_mask_resize_img = Image.fromarray(seg_mask_resize.astype(np.uint8))
-        shrink_mask = Resize((target_h, target_w), interpolation=InterpolationMode.NEAREST)
-        seg_mask_resize_img_shrunk = shrink_mask(seg_mask_resize_img)
-        seg_mask_resize_np = np.array(seg_mask_resize_img_shrunk)
-        seg_mask_resize = np.rint(seg_mask_resize_np).astype(np.uint8)
+    detected = 0
+    for cid in cell_ids:
+        rr, cc = np.nonzero(seg_mask == cid)
+        if rr.size == 0 or cc.size == 0:
+            continue
+        # row and column centroid w/ clamping
+        r_center = int(np.clip(int(np.round(rr.mean())), 0, og_bool.shape[0] - 1))
+        c_center = int(np.clip(int(np.round(cc.mean())), 0, og_bool.shape[1] - 1))
+        if og_bool[r_center, c_center]:
+            detected += 1
 
-    max_cell = max(1, seg_mask_resize.max())
-
-    detected_cells = 0
-    for i in range(1, max_cell + 1):
-        cell_mask = np.array(seg_mask_resize == i).astype(np.uint8)## binary mask
-        fract_cell = cell_overlap(cell_mask, pred_mask)
-        if fract_cell >= fract_cell_threshold:
-            detected_cells += 1
-
-    fractional_cells = detected_cells/max_cell
-    return fractional_cells 
+    return detected / float(cell_ids.size)
