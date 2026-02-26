@@ -284,3 +284,193 @@ def save_raw_gt_panel_png(
 
     Image.fromarray(canvas, mode="RGB").save(save_path)
     return save_path        
+
+def save_gt_png(
+    *,
+    gt_labels: np.ndarray,     # HW int labels
+    save_path: str,
+    instance_color: bool = True,
+    seed: int = 42,
+):
+    """
+    Save single PNG: [random-colored GT or black/white-colored GT]
+    """
+    if instance_color:
+        gt_rgb = randomized_label_map(gt_labels, seed=43210)
+        Image.fromarray(gt_rgb, mode="RGB").save(save_path)
+    else:
+        bw = (gt_labels > 0).astype(np.uint8) * 255  # 0 or 255
+        Image.fromarray(bw, mode="L").save(save_path)
+  
+    return save_path        
+  
+def map_tp_fp_fn(
+    gt_masks: np.ndarray,
+    pred_masks: np.ndarray,
+    iou_threshold: float = 0.5,
+    tp_color=(0, 255, 0),
+    fp_color=(255, 0, 0),
+    fn_color=(0, 0, 255),
+    roi_style: str = "outline",
+    alpha: float = 0.6,
+    background: np.ndarray | Image.Image | str | os.PathLike | None = None,
+    save_path: str | os.PathLike | None = None,
+):
+    """
+    Build a TP/FP/FN map from labeled GT and prediction masks.
+
+    Args:
+        gt_masks: 2D integer instance mask (0 background, 1..N cells).
+        pred_masks: 2D integer instance mask (0 background, 1..M cells).
+        iou_threshold: IoU threshold used for TP matching.
+        tp_color/fp_color/fn_color: RGB color tuple in [0,255] or matplotlib color.
+        roi_style: "outline" for object contours or "bbox" for axis-aligned boxes.
+        alpha: Overlay opacity in [0,1].
+        background: Optional base image used for overlay. Accepts:
+            - HW or HWC ndarray,
+            - PIL.Image,
+            - file path to an image.
+
+    Returns:
+        overlay (uint8 HWC): Visualization image.
+        summary (dict): tp/fp/fn counts, matched GT/pred ids, and IoU matrix.
+    """
+    from zf_cht_cell_counter.eval.metrics import _intersection_over_union
+    from scipy.optimize import linear_sum_assignment
+    from scipy.ndimage import binary_erosion
+    from matplotlib.colors import to_rgb
+    
+    gt = np.asarray(gt_masks)
+    pred = np.asarray(pred_masks)
+    if gt.ndim != 2 or pred.ndim != 2:
+        raise ValueError(f"gt_masks and pred_masks must both be 2D, got {gt.shape=} and {pred.shape=}")
+    if gt.shape != pred.shape:
+        raise ValueError(f"gt_masks and pred_masks must have same shape, got {gt.shape} vs {pred.shape}")
+    if not 0.0 <= float(alpha) <= 1.0:
+        raise ValueError(f"alpha must be in [0,1], got {alpha}")
+    if roi_style not in {"outline", "bbox"}:
+        raise ValueError(f"roi_style must be 'outline' or 'bbox', got {roi_style}")
+
+    if not np.issubdtype(gt.dtype, np.integer):
+        gt = gt.astype(np.int32, copy=False)
+    if not np.issubdtype(pred.dtype, np.integer):
+        pred = pred.astype(np.int32, copy=False)
+
+    gt_labels = np.unique(gt)
+    pred_labels = np.unique(pred)
+    gt_labels = gt_labels[gt_labels != 0]
+    pred_labels = pred_labels[pred_labels != 0]
+
+    # _intersection_over_union returns a matrix indexed by label-id where
+    # row/col 0 corresponds to background (label=0).
+    # For TP/FP/FN matching we only care about *instances* (labels 1..N),
+    # so we drop the background row and column.
+    # Result: iou contains pairwise IoU for GT instances vs predicted instances.
+    iou_full = _intersection_over_union(gt, pred)
+    iou = iou_full[1:, 1:]
+
+    matched_gt = set()
+    matched_pred = set()
+    if iou.size > 0:
+        n_min = min(iou.shape[0], iou.shape[1])
+        costs = -(iou >= iou_threshold).astype(float) - iou / (2 * max(1, n_min))
+        gt_ind, pred_ind = linear_sum_assignment(costs)
+        for gi, pi in zip(gt_ind, pred_ind):
+            if iou[gi, pi] >= iou_threshold:
+                matched_gt.add(int(gt_labels[gi]))
+                matched_pred.add(int(pred_labels[pi]))
+
+    fp_ids = {int(x) for x in pred_labels.tolist()} - matched_pred
+    fn_ids = {int(x) for x in gt_labels.tolist()} - matched_gt
+
+    def _color_to_uint8(c):
+        if isinstance(c, str):
+            rgb = to_rgb(c)
+            return tuple(int(round(v * 255)) for v in rgb)
+        if len(c) != 3:
+            raise ValueError(f"Color must be RGB length-3, got {c}")
+        return tuple(int(np.clip(v, 0, 255)) for v in c)
+
+    tp_rgb = np.array(_color_to_uint8(tp_color), dtype=np.uint8)
+    fp_rgb = np.array(_color_to_uint8(fp_color), dtype=np.uint8)
+    fn_rgb = np.array(_color_to_uint8(fn_color), dtype=np.uint8)
+
+    def _load_background_image(bg_source):
+        if bg_source is None:
+            return None
+        if isinstance(bg_source, (str, os.PathLike, Path)):
+            with Image.open(bg_source) as img:
+                bg = np.asarray(img.convert("RGB"))
+        elif isinstance(bg_source, Image.Image):
+            bg = np.asarray(bg_source.convert("RGB"))
+        else:
+            bg = np.asarray(bg_source)
+        if bg.ndim == 2:
+            bg = np.stack([bg, bg, bg], axis=-1)
+        if bg.ndim != 3 or bg.shape[2] < 3:
+            raise ValueError(
+                f"background must be HW, HWC (>=3 channels), PIL image, or image path; got shape {bg.shape}"
+            )
+        if np.issubdtype(bg.dtype, np.floating): ## support 0-1 floats
+            max_val = float(np.nanmax(bg)) if bg.size else 0.0
+            scale = 255.0 if max_val <= 1.0 else 1.0
+            bg = bg * scale
+            
+        return np.clip(bg[..., :3], 0, 255).astype(np.uint8)
+
+    h, w = gt.shape
+    bg = _load_background_image(background)
+    if bg is None:
+        base = np.zeros((h, w, 3), dtype=np.uint8)
+    else:
+        if bg.shape[:2] != (h, w):
+            raise ValueError(f"background spatial shape {bg.shape[:2]} does not match masks {(h, w)}")
+        base = bg
+
+    overlay = base.astype(np.float32)
+
+    def _object_roi(label_map, obj_id):
+        obj = label_map == obj_id
+        if roi_style == "bbox":
+            ys, xs = np.nonzero(obj)
+            if ys.size == 0:
+                return np.zeros_like(obj, dtype=bool)
+            roi = np.zeros_like(obj)
+            roi[ys.min(): ys.max() + 1, xs.min()] = True
+            roi[ys.min(): ys.max() + 1, xs.max()] = True
+            roi[ys.min(), xs.min(): xs.max() + 1] = True
+            roi[ys.max(), xs.min(): xs.max() + 1] = True
+            return roi
+        eroded = binary_erosion(obj)
+        return obj & (~eroded)
+
+    for pid in matched_pred:
+        roi = _object_roi(pred, pid)
+        overlay[roi] = (1.0 - alpha) * overlay[roi] + alpha * tp_rgb
+
+    for pid in fp_ids:
+        roi = _object_roi(pred, pid)
+        overlay[roi] = (1.0 - alpha) * overlay[roi] + alpha * fp_rgb
+
+    for gid in fn_ids:
+        roi = _object_roi(gt, gid)
+        overlay[roi] = (1.0 - alpha) * overlay[roi] + alpha * fn_rgb
+    
+    overlay_uint8 = np.clip(overlay, 0, 255).astype(np.uint8)
+    if save_path is not None:
+        save_target = Path(save_path)
+        save_target.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(overlay_uint8).save(save_target, format="PNG")
+
+    summary = {
+        "tp": len(matched_pred),
+        "fp": len(fp_ids),
+        "fn": len(fn_ids),
+        "iou_threshold": float(iou_threshold),
+        "matched_gt_ids": sorted(matched_gt),
+        "matched_pred_ids": sorted(matched_pred),
+        "fp_pred_ids": sorted(fp_ids),
+        "fn_gt_ids": sorted(fn_ids),
+        "iou_matrix": iou,
+    }
+    return np.clip(overlay, 0, 255).astype(np.uint8), summary

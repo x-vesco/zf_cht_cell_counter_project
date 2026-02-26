@@ -58,6 +58,7 @@ def seg_ds_wrapper(staged_root: Union[str, Path],
         label_transform=butils._ensure_writable_label,
         label_dtype=label_dtype,
         sampler=sampler, 
+        n_samples=n_samples,
         with_padding=True,
         with_channels=True,
     )
@@ -182,7 +183,10 @@ def get_lm_datasets_unbiased_like_microsam(
     # YeaZ (bf/phc)
     # -------------------------
     def add_yeaz():
-        for choice in ("bf", "phc"):
+        yeaz_datasets = ("bf", "phc")
+        yeaz_n_samples = max(1, int(n_samples_per_dataset // len(yeaz_datasets)))
+        
+        for choice in yeaz_datasets:
             _try_add(
                 out,
                 f"YeaZ ({choice})",
@@ -197,7 +201,8 @@ def get_lm_datasets_unbiased_like_microsam(
                         raw_transform=butils._to_8bit,
                         label_transform=butils._ensure_writable_label,
                         label_dtype=label_dtype,
-                        sampler=sampler,  # unbiased
+                        sampler=sampler,
+                        n_samples=yeaz_n_samples,
                     ),
                     name=f"yeaz:{choice}",
                 ),
@@ -226,27 +231,30 @@ def get_lm_datasets_unbiased_like_microsam(
                 name=f"ctc:base",
             ),
         )
-        for ds_name in datasets.ctc.CTC_CHECKSUMS["train"].keys():
-            if ds_name in ("Fluo-N2DH-GOWT1", "Fluo-N2DL-HeLa"):
-                continue
-            _try_add(
-                out,
-                f"CTC ({ds_name})",
-                lambda ds_name=ds_name: NamedDataset(
-                    datasets.get_ctc_segmentation_dataset(
-                        path=os.path.join(root, "ctc"),
-                        dataset_name=ds_name,
-                        patch_shape=(1, *patch_shape),
-                        download=True,
-                        raw_transform=butils._to_8bit,
-                        label_transform=butils._ensure_writable_label,
-                        label_dtype=label_dtype,
-                        sampler=sampler,  # unbiased
-                    ),
-                    name=f"ctc:{ds_name}",
+    ctc_train_names = list(datasets.ctc.CTC_CHECKSUMS["train"].keys())
+    skip = {"Fluo-N2DH-GOWT1", "Fluo-N2DL-HeLa"}
+    ctc_used = [n for n in ctc_train_names if n not in skip]
+    per_ds = max(1, int(n_samples_per_dataset // len(ctc_used)))
+    
+    for ds_name in ctc_used:
+        _try_add(
+            out,
+            f"CTC ({ds_name})",
+            lambda ds_name=ds_name: NamedDataset(
+                datasets.get_ctc_segmentation_dataset(
+                    path=os.path.join(root, "ctc"),
+                    dataset_name=ds_name,
+                    patch_shape=(1, *patch_shape),  # patch_shape should be (H, W)
+                    download=True,
+                    raw_transform=butils._to_8bit,
+                    label_transform=butils._ensure_writable_label,
+                    n_samples=per_ds,
+                    label_dtype=label_dtype,
+                    sampler=sampler,  # unbiased
                 ),
-            )
-
+                name=f"ctc:{ds_name}",
+            ),
+        )
     # -------------------------
     # Single-entry datasets (micro-SAM list)
     # -------------------------
@@ -354,7 +362,7 @@ def get_lm_datasets_unbiased_like_microsam(
                 n_samples=n_samples_per_dataset,
                 sampler=sampler,  # unbiased
             ),
-            name=f"neurips_cellseg_supervised",
+            name=f"neurips:cellseg_supervised",
         ),
     )
 
@@ -499,3 +507,27 @@ if __name__ == "__main__":
     ap.add_argument("--n_samples", default=200, type=int, help="Cap per dataset entry.")
     ap.add_argument("--workers", default=8, type=int)
     args = ap.parse_args()
+    
+    loader = get_metrics_loader_for_lm(
+        root=args.root,
+        split_choice=args.split,
+        n_samples_per_dataset=args.n_samples,
+        batch_size=1,
+        num_workers=args.workers,
+    )
+    
+    print("num_batches:", len(loader))
+    batch = next(iter(loader))
+    print("first batch types:", [type(x) for x in batch])
+
+    for i, (raw, lab, name) in enumerate(loader):
+        # name is typically a list like ["tissuenet"] for batch_size=1
+        ds_name = name[0] if isinstance(name, (list, tuple)) and len(name) else str(name)
+
+        print(f"\nBatch {i}")
+        print("  dataset:", ds_name)
+        print("  raw:", tuple(raw.shape), raw.dtype, raw.min().item(), raw.max().item())
+        print("  lab:", tuple(lab.shape), lab.dtype, "unique:", int(torch.unique(lab).numel()))
+
+        if i + 1 >= args.n_print:
+            break

@@ -12,7 +12,7 @@ from skimage.segmentation import relabel_sequential
 
 from zf_cht_cell_counter.eval.metrics import average_precision
 from zf_cht_cell_counter.utils.image_check import check_sigmoid, is_instance_label
-from zf_cht_cell_counter.utils.viz import randomized_label_map
+from zf_cht_cell_counter.utils.viz import randomized_label_map, map_tp_fp_fn
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 
@@ -264,7 +264,8 @@ def compare_instance_seg(y_pred,
                 splatter_img = splatter_img.convert("RGB")
         
             base = os.path.splitext(os.path.basename(im_pth))[0]
-            save_path = os.path.join(save_fps_dir, f"{base}_cellseg.png")
+            splatter_save_path = os.path.join(save_fps_dir, f"{base}_cellseg.png")
+            overlap_save_path = os.path.join(save_fps_dir, f"{base}_overlap.png")
         
             w = max(base_img.width, splatter_img.width)
             h = base_img.height + splatter_img.height
@@ -272,11 +273,31 @@ def compare_instance_seg(y_pred,
             canvas = Image.new("RGB", (w, h), (0, 0, 0))
             canvas.paste(base_img, (0, 0))
             canvas.paste(splatter_img, (0, base_img.height))
-            canvas.save(save_path)
+            canvas.save(splatter_save_path)
         
             canvas.close()
-            base_img.close()
             splatter_img.close()
+            if mk is None:
+                base_img.close()
+
+            
+            if mk is not None:
+              
+                use_gt_mask = inst_seg if is_instance_label(y_probs) else fps_mask
+                ## now trying to put in overlay of tp,fp,fn w/ boudning box etc
+                map_tp_fp_fn(
+                    gt_masks=use_gt_mask,
+                    pred_masks=mask_np,
+                    iou_threshold=0.5,
+                    tp_color=(0, 158, 115),
+                    fp_color=(126, 32, 109),
+                    fn_color=(0, 114, 178),
+                    roi_style="bbox",
+                    alpha = 0.6,
+                    background = base_img,
+                    save_path = overlap_save_path
+                )
+                base_img.close()
                 
     metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
     return metrics_df, med_cell_area, ninety_five_perc_area

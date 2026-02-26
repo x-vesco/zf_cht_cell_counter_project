@@ -29,7 +29,8 @@ from zf_cht_cell_counter.utils.viz import (
     plot_patch_boxes,
     export_patch_svgs, 
     export_unrotated_bbox_svg,
-    save_raw_gt_panel_png
+    save_raw_gt_panel_png,
+    save_gt_png
 )
 def find_img_strides(img_width,
                     patch_height,
@@ -63,7 +64,10 @@ def create_crops(img,
                  patch_dir, 
                  aug_type: Optional[str] = None,
                  rgb_to_grey: Optional[str] = None,
-                 patch_label_viz_dir: Optional[str] = None):
+                 patch_label_viz_dir: Optional[str] = None,
+                 label_color_viz_dir: Optional[str] = None,
+                 label_bw_viz_dir: Optional[str] = None,
+                 ):
 
     half_cht_dim = cht_final_dim // 2
     half_patch_dim = patch_height // 2
@@ -200,6 +204,21 @@ def create_crops(img,
                                   gap_px=2,
                                   seed=42
                                   )
+        if label_color_viz_dir is not None:
+            viz_col_label_path = os.path.join(label_color_viz_dir,f"{root_name}{patch_suffix}.png")
+            save_gt_png(gt_labels=patch_seg_npy,     
+                        save_path=viz_col_label_path,
+                        instance_color=True,
+                        seed=42
+                        )
+        if label_bw_viz_dir is not None:
+            viz_bw_label_path = os.path.join(label_bw_viz_dir,f"{root_name}{patch_suffix}.png")
+            save_gt_png(gt_labels=patch_seg_npy,     
+                        save_path=viz_bw_label_path,
+                        instance_color=False,
+                        seed=42
+                        )
+                            
 
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
@@ -215,6 +234,8 @@ def dir_image_proc_cht(root_dir,
                       cht_bbox_svg_dir: Optional[str] = None,
                       patch_bbox_svg_dir: Optional[str] = None, 
                       patch_label_viz_dir: Optional[str] = None, 
+                      label_color_viz_dir: Optional[str] = None,
+                      label_bw_viz_dir: Optional[str] = None,
                       ):
   """
   root_dir (str):
@@ -246,7 +267,9 @@ def dir_image_proc_cht(root_dir,
   cht_bbox_svg_dir = find_create_dir(cht_bbox_svg_dir)
   patch_bbox_svg_dir = find_create_dir(patch_bbox_svg_dir)
   patch_label_viz_dir = find_create_dir(patch_label_viz_dir)
-  
+  label_color_viz_dir = find_create_dir(label_color_viz_dir)
+  label_bw_viz_dir = find_create_dir(label_bw_viz_dir)
+
   if not os.path.exists(root_dir):
       root_dir = os.path.expanduser(root_dir)
       
@@ -464,7 +487,9 @@ def dir_image_proc_cht(root_dir,
                       patch_dir = patch_dir,
                       aug_type = aug_type,
                       rgb_to_grey = rgb_to_grey,
-                      patch_label_viz_dir=patch_label_viz_dir
+                      patch_label_viz_dir=patch_label_viz_dir,
+                      label_color_viz_dir=label_color_viz_dir,
+                      label_bw_viz_dir=label_bw_viz_dir,
                       )
   
       ## getting height and width for rotated image
