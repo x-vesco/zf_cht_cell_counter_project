@@ -14,14 +14,6 @@ from skimage.segmentation import relabel_sequential
 from skimage import io
 
 
-# preprend src path first
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', 'zf_cht_cell_counter/src'))
-sys.path.insert(0, src_path)
-
-from zf_cht_cell_counter import a01_img_mask_preproc as prp
-from zf_cht_cell_counter import a03_cht_patch_proc as cht_proc
-
 def create_crop_image_folders(
     smaller_dir: Optional[str] = None,
     larger_dir: Optional[str] = None,
@@ -46,11 +38,14 @@ def create_crop_image_folders(
     else
         new_small_dir, new_large_dir
     '''
+    from zf_cht_cell_counter.precproc.splitting import png_train_test_part
+    from zf_cht_cell_counter.precproc.cht_patching import dir_image_proc_cht
+
     smaller_path = Path(smaller_dir).expanduser().resolve() if smaller_dir else None
     larger_path = Path(larger_dir).expanduser().resolve() if larger_dir else None
     init_ph = desired_ph if desired_ph else None
     
-        ## creating overlapping CHT patches in patch_dir -- will write over init_ph if NoneType
+    ## creating overlapping CHT patches in patch_dir -- will write over init_ph if NoneType
     if perc_val:
         names = ["train", "test", "validation"]
     else:
@@ -61,7 +56,7 @@ def create_crop_image_folders(
         new_large_dir.mkdir(parents=True, exist_ok=True)
         
         ## split up images according to chosen split
-        prp.png_train_test_part(larger_path,
+        png_train_test_part(larger_path,
                                 new_large_dir / "full_img_split",
                                 perc_test = perc_test,
                                 perc_val = perc_val,
@@ -72,7 +67,7 @@ def create_crop_image_folders(
         for n in names:
             print(f"Processing: {n}")
             print(f"Input patch_height={init_ph}, cht_final_dim={cfd}")
-            init_ph, cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_large_dir), "full_img_split", n),
+            init_ph, cfd, _ = dir_image_proc_cht(root_dir=os.path.join(str(new_large_dir), "full_img_split", n),
                                                        cht_train_dir = os.path.join(str(new_large_dir), "crop_and_rotated", n),
                                                        patch_dir =  os.path.join(str(new_large_dir), "patches", n),
                                                        patch_height = init_ph,
@@ -85,7 +80,7 @@ def create_crop_image_folders(
         new_small_dir.mkdir(parents=True, exist_ok=True)
         
         ## split up images according to chosen split
-        prp.png_train_test_part(smaller_path,
+        png_train_test_part(smaller_path,
                                 new_small_dir / "full_img_split",
                                 perc_test = perc_test,
                                 perc_val = perc_val,
@@ -96,7 +91,7 @@ def create_crop_image_folders(
         for n in names:
             print(f"Processing: {n}")
             print(f"Input patch_height={init_ph}, cht_final_dim={small_cfd}")
-            _, small_cfd, _ = cht_proc.dir_image_proc_cht(root_dir=os.path.join(str(new_small_dir), "full_img_split", n),
+            _, small_cfd, _ = dir_image_proc_cht(root_dir=os.path.join(str(new_small_dir), "full_img_split", n),
                                                        cht_train_dir = os.path.join(str(new_small_dir), "crop_and_rotated", n),
                                                        patch_dir =  os.path.join(str(new_small_dir), "patches", n),
                                                        patch_height = init_ph,

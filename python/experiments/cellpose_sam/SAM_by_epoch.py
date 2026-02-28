@@ -83,7 +83,8 @@ def train_cellpose_SAM(
     cellprob_thresholds: Sequence[float] = (-1.0, -0.5, 0.0),
     learning_rates: Sequence[float] = (5e-5,),
     weight_decay: float = 0.01,
-    final_hw: int = 256,
+    final_hw: Optional[int] = None,
+    scale_factor: Optional[float] = None,
     as_gray: bool = False,
     starting_model: str = "cpsam",
     ) -> str:
@@ -112,6 +113,9 @@ def train_cellpose_SAM(
     ## list of dfs for results
     results = []
     
+    if final_hw is None and scale_factor is None:
+      raise ValueError("Either final_hw or scale_factor must be defined")
+    
     ## actual epochs range 
     epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
 
@@ -137,9 +141,9 @@ def train_cellpose_SAM(
     output_path.mkdir(parents=True, exist_ok=True)
     output_csv = output_path / f"{starting_model}_{mdy}_loop_results.csv"
 
-    tr_roots, tr_data, tr_labels, tr_mask_data = label_data_extract_patch(train_dir, final_hw = final_hw, as_gray = as_gray)
-    test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(test_dir, final_hw = final_hw, as_gray = as_gray)
-    val_roots, val_data, val_labels, val_mask_data = label_data_extract_patch(val_dir, final_hw = final_hw, as_gray = as_gray)
+    tr_roots, tr_data, tr_labels, tr_mask_data = label_data_extract_patch(train_dir, final_hw = final_hw, as_gray = as_gray, scale_factor=scale_factor)
+    test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(test_dir, final_hw = final_hw, as_gray = as_gray, scale_factor=scale_factor)
+    val_roots, val_data, val_labels, val_mask_data = label_data_extract_patch(val_dir, final_hw = final_hw, as_gray = as_gray, scale_factor=scale_factor)
     
     for learning_rate in learning_rates:
         for flow_threshold in flow_thresholds:
@@ -222,6 +226,8 @@ def train_cellpose_SAM(
                         'flow_threshold': flow_threshold,
                         'cellprob_threshold': cellprob_threshold,
                         'epoch': epoch,
+                        'final_hw': final_hw, 
+                        'scale_factor': scale_factor
                     }
                   
                     # metrics per threshold
@@ -287,8 +293,10 @@ def cli_builder() -> argparse.ArgumentParser:
     # scalers + flags for image proccessing
     p.add_argument("--weight_decay", type=float, default=0.1,
                    help="Weight decay -- this is default from Cellpose docs.")
-    p.add_argument("--final_hw", type=int, default=256,
+    p.add_argument("--final_hw", type=int, default=None,
                    help="Images scaled to this size for cellpose-sam")
+    p.add_argument("--final_hw", type=float, default=None,
+                   help="Images scaled by this factor for cellpose-sam")
     p.add_argument("--as_gray", action="store_true", default=False,
                    help="Convert images to grayscale for training.")
     p.add_argument("--starting_model", type=str, default="cpsam",

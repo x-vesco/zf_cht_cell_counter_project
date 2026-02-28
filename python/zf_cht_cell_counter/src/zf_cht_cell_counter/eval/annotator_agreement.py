@@ -45,7 +45,7 @@ def match_cells_to_rois_hungarian(cell_seg,
     
     # cost matrix of distances
     cost_matrix = np.zeros((len(cell_centers), len(notperf_roi_pairs)), dtype=np.float32)
-
+    
     for i, (cy, cx) in enumerate(cell_centers):
         for j, (ry, rx) in enumerate(notperf_roi_pairs):
             dist = sqrt((cy - ry)**2 + (cx - rx)**2)
