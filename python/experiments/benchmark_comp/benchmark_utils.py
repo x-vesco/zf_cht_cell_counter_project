@@ -3,8 +3,19 @@ import tifffile as tiff
 from pathlib import Path
 from typing import Optional, Union, Tuple, List
 import torch
-from torch_em.data.datasets.light_microscopy.neurips_cell_seg import to_rgb
-from torch_em.transform.raw import normalize
+import torch.nn.functional as F
+from torchvision.io import decode_image, ImageReadMode
+import os 
+import sys
+
+from skimage.segmentation import relabel_sequential
+import imageio.v3 as iio
+
+## to get correct patches
+current_dir = os.path.dirname(__file__)
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
+sys.path.insert(0, src_path)
+from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel
 
 def _ensure_writable(a: np.ndarray) -> np.ndarray:
     """Make sure numpy arrays passed into torch.from_numpy are writable + contiguous."""
@@ -13,11 +24,21 @@ def _ensure_writable(a: np.ndarray) -> np.ndarray:
     if (not a.flags.writeable) or (not a.flags["C_CONTIGUOUS"]):
         a = np.array(a, copy=True, order="C")
     return a
+
+## expects CHW returns binary uint8
+def read_mask_png_binary(path: Union[str, Path]) -> np.ndarray:
+    t = decode_image(str(path), mode=ImageReadMode.UNCHANGED)
+    if t.ndim == 3:
+        t = t[0]  # HW
+    # binarize to uint8 
+    y = (t > 0).to(torch.uint8).cpu().numpy()
+    return y
   
 def _ensure_writable_label(lab: np.ndarray) -> np.ndarray:
     return _ensure_writable(lab)
 
 def _to_8bit(raw: np.ndarray) -> np.ndarray:
+    from torch_em.transform.raw import normalize
     """
     Accept raw as (H,W), (H,W,C), or (C,H,W).
     Return (3,H,W) uint8, always.
@@ -57,10 +78,12 @@ def _to_8bit(raw: np.ndarray) -> np.ndarray:
     return x
 
 def _identity(raw: np.ndarray) -> np.ndarray:
+    from torch_em.data.datasets.light_microscopy.neurips_cell_seg import to_rgb
     raw = to_rgb(raw)
     return _ensure_writable(raw)
 
 def _cellpose_raw_trafo(x: np.ndarray) -> np.ndarray:
+    from torch_em.data.datasets.light_microscopy.neurips_cell_seg import to_rgb
     r, g, b = x
     assert g.max() != 0
 
@@ -74,16 +97,44 @@ def _cellpose_raw_trafo(x: np.ndarray) -> np.ndarray:
     return _ensure_writable(x)
 
 
-def tif_rgb_to_tensor(path: Union[str, Path], device=None, normalize01: bool = True) -> torch.Tensor:
-    path = str(Path(path))
-    x = tiff.imread(path)                      # (H,W,3) uint8
+def img_rgb_to_tensor(path: Union[str, Path], device=None, normalize01: bool = False) -> torch.Tensor:
+    """Loads TIFF or PNG/JPG/etc. into (CHW) float32 tensor."""
+    path = Path(path)
+    suf = path.suffix.lower()
+
+    if suf in (".tif", ".tiff"):
+        x = tiff.imread(str(path))
+    else:
+        x = iio.imread(str(path))  # supports png/jpg/etc.
+
+    x = np.asarray(x)
+
+    # grayscale (H,W) -> (H,W,1)
+    if x.ndim == 2:
+        x = x[..., None]
+
+    # RGBA -> RGB
+    if x.ndim == 3 and x.shape[2] == 4:
+        x = x[..., :3]
+
+    if x.ndim != 3:
+        raise ValueError(f"Expected image with shape (H,W,C) for {path}, got {x.shape}")
+
     x = np.ascontiguousarray(x)
-    t = torch.from_numpy(x).permute(2, 0, 1)   # (3,H,W), uint8
-    t = t.float()
+    t = torch.from_numpy(x).permute(2, 0, 1).contiguous()  # (C,H,W)
+
+    # Convert to float32 (micro-sam pipelines typically work with float tensors)
+    t = t.to(torch.float32)
+
+    # Optional normalize
     if normalize01:
+        # If uint8-like range, divide by 255
+        # (If your data aren't 8-bit, you might want a different rule.)
         t = t.div_(255.0)
+
     if device is not None:
         t = t.to(device, non_blocking=True)
+
     return t
 
 def _load_seg_npy(seg_path: Union[str, Path]) -> np.ndarray:
@@ -98,57 +149,380 @@ def _load_seg_npy(seg_path: Union[str, Path]) -> np.ndarray:
         raise ValueError(f"Expected 2D mask for {seg_path}, got shape {y.shape}")
     return y.astype(np.int32, copy=False)
 
+def resize_instance_mask_to_hw(mask_hw: np.ndarray, hw: Tuple[int, int]) -> np.ndarray:
+    """Nearest-neighbor resize for instance-labeled masks."""
+    m = torch.from_numpy(mask_hw.astype(np.int32)).unsqueeze(0).unsqueeze(0).float()
+    m = F.interpolate(m, size=hw, mode="nearest")
+    out = m.squeeze(0).squeeze(0).to(torch.int32).cpu().numpy()
+    out, _, _ = relabel_sequential(out)
+    return out
+
 def save_tensor_lists(
     search_dir: Union[str, Path],
-    raw_exts: Tuple[str, ...] = (".tif", ".tiff", ".TIF", ".TIFF"),
+    raw_exts: Tuple[str, ...] = (".tif", ".tiff", ".TIF", ".TIFF", ".png", ".PNG"),
     seg_suffix: str = "_seg.npy",
+    exclude_png_suffixes: Tuple[str, ...] = ("_mask.png", "_cropprot.png", "_full.png"),
     device=None,
-) -> Tuple[List[torch.Tensor], List[np.ndarray]]:
+    normalize01: bool = True,
+    remove_empty: bool = False,
+    return_cht_seg: bool = False,
+    return_img_paths: bool = False,
+    return_cached_label_paths: bool = False,   # <--- NEW
+) -> Union[
+    Tuple[List[torch.Tensor], List[np.ndarray]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[str]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str]],                 # <--- NEW
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]] # <--- NEW
+]:
     """
     Returns:
-      raws:  list of torch tensors (C,H,W) float32 (default normalized to [0,1])
+      raws:  list of torch tensors (C,H,W) float32 (optionally normalized)
       labels: list of numpy arrays (H,W) int32
+      (optional) cht: list of numpy arrays (H,W) uint8 binary (0/1)
+      (optional) img_paths: list of raw image file paths
+      (optional) label_img_paths: list of cached label tif paths
     """
     search_dir = Path(search_dir).expanduser().resolve()
+
+    # cache dir for label images
+    cache_dir = search_dir / "_cache_micro_sam_labels"
+    if return_cached_label_paths:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
     chw_t_raws: List[torch.Tensor] = []
     label_nps: List[np.ndarray] = []
+    cht_nps: List[np.ndarray] = []
+    img_paths: List[str] = []
+    label_img_paths: List[str] = []   # <--- NEW
 
     seg_paths = sorted(search_dir.glob(f"*{seg_suffix}"))
 
     missing_raw = 0
+    missing_cht = 0
+    removed_empty = 0
+
     for seg_p in seg_paths:
         stem = seg_p.name[:-len(seg_suffix)]  # remove "_seg.npy"
 
+        # ---- find raw ----
         raw_p: Optional[Path] = None
         for ext in raw_exts:
             cand = search_dir / f"{stem}{ext}"
-            if cand.exists():
-                raw_p = cand
-                break
+            if not cand.exists():
+                continue
+
+            if cand.suffix.lower() == ".png":
+                lname = cand.name.lower()
+                if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
+                    continue
+
+            raw_p = cand
+            break
 
         if raw_p is None:
             missing_raw += 1
             continue
 
-        chw_t = tif_rgb_to_tensor(raw_p, device=device)
         label_hw_np = _load_seg_npy(seg_p)
 
-        # sanity: mask matches spatial dims
+        if remove_empty and np.count_nonzero(label_hw_np) == 0:
+            removed_empty += 1
+            continue
+
+        # ---- optional cht ----
+        if return_cht_seg:
+            cht_path = search_dir / f"{stem}_mask.png"
+            if not cht_path.exists():
+                missing_cht += 1
+                continue
+            cht = read_mask_png_binary(cht_path)  # (H,W) uint8 0/1
+            if cht.shape != label_hw_np.shape:
+                raise ValueError(
+                    f"CHT shape mismatch for {stem}: cht {cht.shape} vs label {label_hw_np.shape}"
+                )
+
+        # ---- raw tensor from real file path ----
+        chw_t = img_rgb_to_tensor(raw_p, device=device, normalize01=normalize01)
+
         if label_hw_np.shape != (chw_t.shape[1], chw_t.shape[2]):
             raise ValueError(
                 f"Shape mismatch for {stem}: raw {tuple(chw_t.shape)} vs mask {label_hw_np.shape}"
             )
 
+        # ---- cache label to tif (for default_sam_loader) ----
+        if return_cached_label_paths:
+            out_lab = cache_dir / f"{stem}_seg.tif"
+            # choose dtype that won't clip instance IDs
+            mx = int(label_hw_np.max()) if label_hw_np.size else 0
+            if mx <= 65535:
+                lab_to_write = label_hw_np.astype(np.uint16, copy=False)
+            else:
+                lab_to_write = label_hw_np.astype(np.uint32, copy=False)
+            iio.imwrite(str(out_lab), lab_to_write)
+            label_img_paths.append(str(out_lab))
+
+        # collect
         chw_t_raws.append(chw_t)
         label_nps.append(label_hw_np)
+        if return_cht_seg:
+            cht_nps.append(cht)
+        if return_img_paths:
+            img_paths.append(str(raw_p))
 
     if len(label_nps) == 0:
-        raise RuntimeError(f"No pairs loaded from {search_dir}. Found {len(seg_paths)} seg files; missing_raw={missing_raw}")
+        raise RuntimeError(
+            f"No pairs loaded from {search_dir}. Found {len(seg_paths)} seg files; "
+            f"missing_raw={missing_raw}, missing_cht={missing_cht}, removed_empty={removed_empty}"
+        )
 
-    print(
+    msg = (
         f"Loaded Dataset: {len(label_nps)} pairs "
-        f"(missing_raw={missing_raw}). Example raw={tuple(chw_t_raws[0].shape)} "
-        f"mask={label_nps[0].shape}"
+        f"(missing_raw={missing_raw}, removed_empty={removed_empty})"
     )
+    if return_cht_seg:
+        msg += f", missing_cht={missing_cht}"
+    msg += f". Example raw={tuple(chw_t_raws[0].shape)} mask={label_nps[0].shape}"
+    print(msg)
+
+    # ---- returns (add label_img_paths as 5th) ----
+    if return_cht_seg and return_img_paths and return_cached_label_paths:
+        return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths
+    if return_img_paths and return_cached_label_paths:
+        return chw_t_raws, label_nps, img_paths, label_img_paths
+    if return_cht_seg and return_img_paths:
+        return chw_t_raws, label_nps, cht_nps, img_paths
+    if return_cht_seg:
+        return chw_t_raws, label_nps, cht_nps
+    if return_img_paths:
+        return chw_t_raws, label_nps, img_paths
     return chw_t_raws, label_nps
+
+## -------------creating raw and label transforms-------------------------------
+def target_hw_from_params(
+    hw: Tuple[int, int],
+    *,
+    final_hw: Optional[int] = None,
+    scale_factor: Optional[float] = None,
+) -> Optional[Tuple[int, int]]:
+    # 1) final_hw overrides everything (square)
+    if final_hw is not None:
+        fh = int(final_hw)
+        if fh <= 0:
+            raise ValueError(f"final_hw must be > 0, got {final_hw}")
+        return (fh, fh)
+
+    # 2) otherwise use per-sample scale_factor
+    if scale_factor is None:
+        return None
+    sf = float(scale_factor)
+    if abs(sf - 1.0) < 1e-6:
+        return None
+
+    h, w = hw
+    return (max(1, int(round(h * sf))), max(1, int(round(w * sf))))
+
+class RawResizeTransform:
+    def __init__(
+        self,
+        *,
+        rgb_to_grey: str = "pick_red",
+        final_hw: Optional[int] = None,
+        scale_factor: Optional[float] = None,
+    ):
+        self.rgb_to_grey = rgb_to_grey
+        self.final_hw = final_hw
+        self.scale_factor = scale_factor
+
+    def __call__(self, x: Union[torch.Tensor,np.ndarray]) -> np.ndarray:
+        if x.ndim != 3:
+            raise ValueError(f"Expected CHW, got {tuple(x.shape)}")
+
+        # ---- raw -> torch CHW float32
+        if isinstance(x, np.ndarray):
+            x = torch.from_numpy(x)
+        x = x.to(torch.float32)
+        
+        if self.rgb_to_grey not in ("none", "rgb"):
+            x = rgb_to_one_channel(x, self.rgb_to_grey)  # CHW
+
+        target_hw = target_hw_from_params(
+            (int(x.shape[1]), int(x.shape[2])),
+            final_hw=self.final_hw,
+            scale_factor=self.scale_factor,
+        )
+        if target_hw is not None:
+            x = F.interpolate(
+                x.unsqueeze(0), size=target_hw, mode="bilinear", align_corners=False
+            ).squeeze(0)
+
+        return x.detach().cpu().numpy()
+      
+## same resize function
+class LabelResizeTransform:
+    def __init__(
+        self,
+        *,
+        final_hw: Optional[int] = None,
+        scale_factor: Optional[float] = None,
+    ):
+        self.final_hw = final_hw
+        self.scale_factor = scale_factor
+
+    def __call__(self, y_hw: np.ndarray) -> np.ndarray:
+        y = np.asarray(y_hw)
+        if y.ndim != 2:
+            raise ValueError(f"Expected HW label, got {y.shape}")
+
+        target_hw = target_hw_from_params(
+            (int(y.shape[0]), int(y.shape[1])),
+            final_hw=self.final_hw,
+            scale_factor=self.scale_factor,
+        )
+        if target_hw is None:
+            return y.astype(np.int32, copy=False)
+
+        yt = torch.from_numpy(y).unsqueeze(0).unsqueeze(0).to(torch.float32) 
+        yt = F.interpolate(yt, size=target_hw, mode="nearest")
+        return yt.squeeze(0).squeeze(0).to(torch.int32).cpu().numpy()
+
+def build_dir_lists(
+        test_dir: Union[str, Path], 
+        rgb_to_grey: str,
+        final_hw: Optional[int], 
+        scale_factor: Optional[float],
+        axis: str = "CHW",
+        squeeze_img: bool = False,
+    ):
+      
+    test_dir = Path(test_dir).expanduser().resolve()
+    assert test_dir.exists(), f"Directory: {test_dir} does not exist"
+    
+    img_np_raws: List[np.ndarray] = []
+    label_nps: List[np.ndarray] = []
+    cht_nps: List[np.ndarray] = []  
+    img_paths: List[str] = []  
+
+    ## same normalization and resizing as training + test loaders
+    raw_transform = RawResizeTransform(
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,    
+        scale_factor=scale_factor,
+    )
+    label_transform = LabelResizeTransform(
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+    )
+    
+    opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths = save_tensor_lists(
+                                                                    search_dir=test_dir,
+                                                                    normalize01=False,
+                                                                    remove_empty=True,
+                                                                    return_cht_seg=True,
+                                                                    return_img_paths=True,
+                                                                    )
+                                     
+    for img, seg, cht, img_path in zip(opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths):
+
+        img = raw_transform(img)
+        if axis == "HWC":
+            img = np.transpose(img, (1,2,0))
+    
+        if squeeze_img and img.ndim == 3:
+            if axis == "CHW" and img.shape[0] == 1:
+                img = img[0]            # (1,H,W) -> (H,W)
+            elif axis == "HWC" and img.shape[-1] == 1:
+                img = img[..., 0]       # (H,W,1) -> (H,W)
+                
+        seg = label_transform(seg)
+        cht = label_transform(cht)
+
+        img_np_raws.append(img)
+        label_nps.append(seg)
+        cht_nps.append(cht)
+        img_paths.append(img_path)
+  
+    return img_np_raws, label_nps, cht_nps, img_paths
+
+def list_images(
+    input_dir: Path,
+    *,
+    exts: Tuple[str, ...] = (".png", ".PNG", ".jpg", ".jpeg", ".tif", ".tiff", ".TIF", ".TIFF"),
+    exclude_png_suffixes: Tuple[str, ...] = ("_mask.png", "_croprot.png", "_full.png"),
+) -> List[Path]:
+    input_dir = Path(input_dir).expanduser().resolve()
+    paths = []
+
+    for p in sorted(input_dir.iterdir()):
+        if not p.is_file():
+            continue
+        if p.suffix not in exts:
+            continue
+
+        if p.suffix.lower() == ".png":
+            lname = p.name.lower()
+            # exclude things like *_mask.png, *_full.png, etc.
+            if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
+                continue
+
+        paths.append(p)
+
+    return paths
+
+def create_inference_lists(
+        inf_dir: Union[str, Path], 
+        rgb_to_grey: str,
+        final_hw: Optional[int], 
+        scale_factor: Optional[float],
+        axis: str = "CHW",
+        squeeze_img: bool = False,
+        exclude_png_suffixes: tuple = ("_mask.png", "_croprot.png", "_full.png"),
+    ):
+      
+    inf_dir = Path(inf_dir).expanduser().resolve()
+    assert inf_dir.exists(), f"Directory: {test_dir} does not exist"
+    
+    img_np_raws: List[np.ndarray] = []
+    img_paths: List[str] = []  
+    ## same normalization and resizing as training + test loaders
+    raw_transform = RawResizeTransform(
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,    
+        scale_factor=scale_factor,
+    )
+
+    all_img_paths = list_images(input_dir, exclude_png_suffixes=exclude_png_suffixes)
+    
+    if len(img_paths) == 0:
+        raise RuntimeError(f"No images found in {input_dir}")
+
+    for p in all_img_paths:
+        chw_t = img_rgb_to_tensor(p, device=None, normalize01=False)
+        H0, W0 = int(chw_t.shape[1]), int(chw_t.shape[2])
+        img_np = raw_transform(chw_t)  # CHW numpy
+        
+        img = raw_transform(img)
+        if axis == "HWC":
+            img = np.transpose(img, (1,2,0))
+        if squeeze_img and img.ndim == 3:
+            if axis == "CHW" and img.shape[0] == 1:
+                img = img[0]            # (1,H,W) -> (H,W)
+            elif axis == "HWC" and img.shape[-1] == 1:
+                img = img[..., 0]       # (H,W,1) -> (H,W)
+        img_np_raws.append(img)
+        img_paths.append(p)
+    
+    return img_np_raws, img_paths
+
+def make_manifest(split_name, raw_paths, label_paths, example_raw_shape=None, example_label_shape=None):
+    return {
+        "split": split_name,
+        "n": len(raw_paths),
+        "raw_paths": list(map(str, raw_paths)),
+        "label_paths": list(map(str, label_paths)),
+        "example_raw_shape": list(example_raw_shape) if example_raw_shape is not None else None,
+        "example_label_shape": list(example_label_shape) if example_label_shape is not None else None,
+    }
+
 

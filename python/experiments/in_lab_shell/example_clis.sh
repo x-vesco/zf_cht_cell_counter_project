@@ -386,3 +386,17 @@ CUDA_VISIBLE_DEVICES=1 python SAM_by_epoch.py \
   --final_hw 256 \
   --starting_model cpsam
 
+python imr_train_micro_sam.py \
+  --img_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_keyence/full_img_split \
+  --model_dir /workspace/ai_imaging_models/models/micro_sam/test_run \
+  --output_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam/test_run \
+  --model_type vit_b_lm \
+  --patch_size 512 \
+  --batch_size 1 \
+  --max_epochs 10 \
+  --epoch_interval 10 \
+  --n_objects_per_batch 2 \
+  --train_instance_segmentation True \
+  --rgb_to_grey pick_red \
+  --scale_factor 2
+

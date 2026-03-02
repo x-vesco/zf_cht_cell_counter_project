@@ -12,6 +12,7 @@ from csbdeep.utils import Path, normalize
 from math import ceil
 from time import gmtime, strftime
 from random import sample
+from pathlib import Path
 
 from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist, calculate_extents, gputools_available
 from stardist.matching import matching, matching_dataset
@@ -21,14 +22,20 @@ import argparse
 
 ## to get correct patches
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
-from zf_cht_cell_counter.utils.foundational_model_utils import (
-  label_data_extract_patch, 
-  relabel_seg
-)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+
+current_dir = os.path.dirname(__file__)
+experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
+sys.path.insert(0, experiments_dir)
+from benchmark_comp.benchmark_utils import (
+  save_tensor_lists,
+  RawResizeTransform, 
+  LabelResizeTransform,
+  build_dir_lists
+)
 
 def stardist_epoch_loop(model_dir: str,
                         output_dir: str,
@@ -108,7 +115,9 @@ def stardist_epoch_loop(model_dir: str,
                 
                   ## Predict on subsampled grid for efficiency and larger field of view
                 grid = (2,2)
-                n_channel = 1 ## all are images are grey-scale like stardist
+                example = tr_data[0]
+                # assuming HWC when 3D
+                n_channel = 1 if example.ndim == 2 else example.shape[-1]
                 conf = Config2D (
                     n_rays       = ran_rays[-1],
                     grid         = grid,
@@ -123,7 +132,7 @@ def stardist_epoch_loop(model_dir: str,
                 if any(median_size > fov):
                     print("WARNING: median object size larger than field of view of the neural network.")
             else:  ## getting base weights and configuration of chosen starting model
-                base_model = StarDist2D.from_pretrained("2D_versatile_fluo")
+                base_model = StarDist2D.from_pretrained(starting_model_name)
                 conf = base_model.config
                 model = StarDist2D(conf, name=local_name, basedir=str(model_dir))
                 model.keras_model.set_weights(base_model.keras_model.get_weights())
@@ -146,7 +155,6 @@ def stardist_epoch_loop(model_dir: str,
         else:
             model.optimize_thresholds(tr_data, tr_labels)
 
-        
         test_preds = [
           model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
           for arr in tqdm(test_data)
@@ -154,8 +162,9 @@ def stardist_epoch_loop(model_dir: str,
         
         ## comparing instance segmentation at I.O.U >= 0.5
         med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=test_labels,
-                                                                       med_cell_area=9,
-                                                                       ninety_five_perc_area=14)
+                                                                 med_cell_area=None,
+                                                                 ninety_five_perc_area=None)
+                                                                 
         inst_df, mean, ninety =  compare_instance_seg(y_pred = test_preds, 
                                                            img = test_data, 
                                                            mask = test_labels, 
@@ -178,40 +187,56 @@ def stardist_epoch_loop(model_dir: str,
         tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
         tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
         print(f"Epoch {ep}: Test Images - AP = {tot_prec:.3f}, Recall = {tot_recall:.3f}, F1 = {tot_f1:.3f}")
-        if tot_f1 <= (max_f1+tolerance):
-            non_improve += 1
+
+        # --- early stopping
+        improved = tot_f1 > (max_f1 + tolerance)
+        if improved:
+            # reset patience and update best score
+            non_improve = 0
+            max_f1 = tot_f1
+        
+            # save "best" weights (copy the most recent weights file)
             latest_weights = model.logdir / "weights_now.h5"
-            best_weights = model.logdir / "weights_best_f1.h5"
+            best_weights   = model.logdir / "weights_best_f1.h5"
             if latest_weights.exists():
                 copy2(latest_weights, best_weights)
                 print(f"Saved new best F1 checkpoint: {best_weights}")
+        else:
+            non_improve += 1
+            print(f"No improvement for {non_improve}/{temperance} checks "
+                  f"(best F1={max_f1:.3f}, current F1={tot_f1:.3f}, tol={tolerance}).")
+        
             if non_improve >= temperance:
-                test_df = pd.concat(inst_dfs, axis = 0)
-                print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
-              
+                test_df = pd.concat(inst_dfs, axis=0)
+                print(f"Early stopping at epoch {ep} "
+                      f"(best F1={max_f1:.3f}; last F1={tot_f1:.3f}) "
+                      f"(no improvement for {temperance} checks).")
+        
+                # --- run validation once at stop
                 val_preds = [
                     model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
                     for arr in tqdm(val_data)
                 ]
-                val_df, _, _ =  compare_instance_seg(y_pred =  val_preds, 
-                                                           img = val_data, 
-                                                           mask = val_labels, 
-                                                           image_path = val_roots, 
-                                                           cht_binary = val_cht_binary, 
-                                                           thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
-                                                           epoch = ep, 
-                                                           train_test = "test",
-                                                           cellprob_thresholds = None,
-                                                           med_cell_area=med_cell_area, 
-                                                           ninety_five_perc_area=ninety_five_perc_area, 
-                                                           save_prob_maps = False,
-                                                           save_fps_dir = None)
+                val_df, _, _ = compare_instance_seg(
+                    y_pred=val_preds,
+                    img=val_data,
+                    mask=val_labels,
+                    image_path=val_roots,
+                    cht_binary=val_cht_binary,
+                    thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
+                    epoch=ep,
+                    train_test="test",
+                    cellprob_thresholds=None,
+                    med_cell_area=med_cell_area,
+                    ninety_five_perc_area=ninety_five_perc_area,
+                    save_prob_maps=False,
+                    save_fps_dir=None
+                )
+        
                 val_df.to_csv(val_path)
                 test_df.to_csv(test_path)
                 return model, test_df
-        else:
-            non_improve = 0
-            max_f1 = tot_f1
+
     ## if runs to max epoch        
     test_df = pd.concat(inst_dfs, axis = 0)
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
@@ -238,7 +263,7 @@ def stardist_epoch_loop(model_dir: str,
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Finetune a pre-trained model for HSPC segmentation using Stardist')
-    parser.add_argument('--original_dir', metavar='image_directory', type=str, default=str(Path.cwd()),
+    parser.add_argument('--img_dir', metavar='image_directory', type=str, default=str(Path.cwd()),
                         help='Image directory: All images in this directory will be evaluated')
     parser.add_argument('--model_dir', metavar='mdir', type=str, default=str(Path.cwd() / "models"),
                         help='''Model directory: where checkpoints will be saved''')
@@ -250,8 +275,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)")
     parser.add_argument('--batch_size', type=int, default=3,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument(
+        '--rgb_to_grey',
+        choices=['rgb', 'none','stdgreyconv', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
+        default='pick_red',
+        help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; default = pick_red -- just run on first channel.'
+    )
     parser.add_argument('--final_hw', metavar='ph', type=int, default=256,
-                        help='Patch size provided to stardist (resized to these dims) Default = 256 HW:(256,256)')
+                    help='Patch size provided to stardist (resized to these dims) Default = 256 HW:(256,256)')
+    parser.add_argument('--scale_factor', type=float, default=None)
     parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
                         help='Number of epochs that training loop will run with no improvement in test image loss value')
     parser.add_argument('--max_epochs', type=int, default=500,
@@ -272,23 +304,40 @@ def cli(args: argparse.Namespace):
     # normalize paths
     output_dir  = Path(args.output_dir).expanduser().resolve()
     model_dir   = Path(args.model_dir).expanduser().resolve()
-    original_dir = Path(args.original_dir).expanduser().resolve()
+    img_dir = Path(args.img_dir).expanduser().resolve()
 
-    # require original_dir to exists
-    assert original_dir.exists(), f"[ERROR] {original_dir} does not exist."
-    original_dir = str(original_dir)
+    # require img_dir to exists
+    assert img_dir.exists(), f"[ERROR] {img_dir} does not exist."
     output_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
     pretrained = args.pretrained
     quick_demo = args.quick_demo
-      ## to load into python objects
-    train_dir = os.path.join(original_dir, "train")
-    test_dir = os.path.join(original_dir, "test")
-    val_dir = os.path.join(original_dir, "validation")
-    tr_roots, tr_data, tr_labels, tr_mask_data = label_data_extract_patch(train_dir, as_gray = True, final_hw = args.final_hw)
-    test_roots, test_data, test_labels, test_mask_data = label_data_extract_patch(test_dir, as_gray = True, final_hw = args.final_hw)
-    val_roots, val_data, val_labels, val_mask_data = label_data_extract_patch(val_dir, as_gray = True, final_hw = args.final_hw)
+
+    tr_data, tr_labels, tr_mask_data, tr_roots = build_dir_lists(
+                                                    test_dir=img_dir / "train",
+                                                    rgb_to_grey=args.rgb_to_grey,
+                                                    final_hw=args.final_hw,
+                                                    scale_factor=args.scale_factor,
+                                                    axis="HWC",
+                                                    squeeze_img=True
+                                                    )
+    test_data, test_labels, test_mask_data, test_roots = build_dir_lists(
+                                                    test_dir= img_dir / "test",
+                                                    rgb_to_grey=args.rgb_to_grey,
+                                                    final_hw=args.final_hw,
+                                                    scale_factor=args.scale_factor,
+                                                    axis="HWC",
+                                                    squeeze_img=True
+                                                    )
+    val_data, val_labels, val_mask_data, val_roots = build_dir_lists(
+                                                    test_dir= img_dir / "validation",
+                                                    rgb_to_grey=args.rgb_to_grey,
+                                                    final_hw=args.final_hw,
+                                                    scale_factor=args.scale_factor,
+                                                    axis="HWC",
+                                                    squeeze_img=True
+                                                    )
     print(f"Training Data Imgs:{len(tr_data)}, Labels:{len(tr_labels)}, Paths:{len(tr_roots)}")
     print(f"Testing Data Imgs:{len(test_mask_data)}, Labels:{len(test_labels)}, Paths:{len(test_roots)}")
 

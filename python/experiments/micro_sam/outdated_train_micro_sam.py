@@ -22,7 +22,7 @@ from torch_em.data import MinInstanceSampler
 from torch_em.util.util import get_random_colors
 
 import micro_sam.training as sam_training
-from micro_sam.sample_data import fetch_tracking_example_data, fetch_tracking_segmentation_data
+from micro_sam.sample_data import fetch_tracking_example_data, fetch_tracking_segmentation_data, to_ais_format
 from micro_sam.automatic_segmentation import get_predictor_and_segmenter, automatic_instance_segmentation
 
 ## start of our specific imports
@@ -287,7 +287,7 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
         pred = run_automatic_instance_segmentation(
             predictor=predictor,
             segmenter=segmenter,
-            image=img,
+            image=to_ais_format(img),
             checkpoint_path=str(checkpoint_path),
             model_type=model_type,
             device=device,

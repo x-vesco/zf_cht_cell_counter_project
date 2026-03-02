@@ -22,7 +22,6 @@ from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist
 from stardist.matching import matching, matching_dataset
 from stardist.models import Config2D, StarDist2D, StarDistData2D
 
-
 import argparse
 
 ## to get correct patches
@@ -62,18 +61,15 @@ def run_stardist(patch_dir: str,
         if not p.name.endswith(("_mask.png", "_cellseg.png", "_croprot.png", "_full.png"))
     })
 
-    roots, data = label_data_extract_patch(patch_dir = patch_dir, 
-                                           final_hw = final_hw, 
-                                           as_gray = as_gray,
-                                           labelled = False)
+data, roots = create_inference_lists(
+                inf_dir: Union[str, Path], 
+                rgb_to_grey: str,
+                final_hw: Optional[int], 
+                scale_factor: Optional[float],
+                axis="HWC",
+                squeeze_img=True,
+                )
 
-    # map root name to original image and find height width
-    orig_hw = {}
-    for stem in stems:
-        img0 = io.imread(patch_dir / f"{stem}.png")
-        orig_hw[stem] = img0.shape[:2]  # (Hinit,Winit)
-                                                       
-                                                       
     axis_norm = (0,1)   ## normalize channels independently
     data = [normalize(t,1,99.8,axis=axis_norm) for t in tqdm(data)]
 

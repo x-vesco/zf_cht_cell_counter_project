@@ -1,0 +1,527 @@
+## training same combined data on micro-sam finetuned model 
+## CONDA ENV -- micro-sam_env --- just ran -- conda install -c conda-forge micro_sam
+## source:: https://github.com/computational-cell-analytics/micro-sam/blob/master/notebooks/sam_finetuning.ipynb
+
+import os
+import sys
+import json
+import argparse
+from pathlib import Path
+from time import gmtime, strftime
+from math import ceil
+from typing import Iterable, Optional, Tuple, Union, List
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+from shutil import copy2
+import socket
+from datetime import datetime
+
+from torch_em.util.debug import check_loader
+from torch_em.data import MinInstanceSampler
+
+import micro_sam.training as sam_training
+from micro_sam.automatic_segmentation import get_predictor_and_segmenter, automatic_instance_segmentation
+
+from skimage.segmentation import relabel_sequential
+
+
+# my project imports
+from ms_utils import tile_halo_from_patch, to_ais_format
+
+current_dir = os.path.dirname(__file__)
+experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
+sys.path.insert(0, experiments_dir)
+from benchmark_comp.benchmark_utils import (
+  save_tensor_lists,
+  RawResizeTransform, 
+  LabelResizeTransform,
+  build_dir_lists,
+  make_manifest
+)
+  
+src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_counter", "src"))
+sys.path.insert(0, src_path)
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
+from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+
+def save_run_bundle(
+    *,
+    out_dir: Path,            
+    args,
+    derived: dict,              
+    manifests: dict,         
+):
+    out_dir = Path(out_dir).expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    bundle = {
+        "timestamp_local": datetime.now().isoformat(timespec="seconds"),
+        "hostname": socket.gethostname(),
+        "script": Path(__file__).name,
+        "cwd": str(Path.cwd()),
+
+        "args": vars(args),        # CLI defaults + overrides
+        "derived": derived,        # computed variables you care about
+
+        "manifests": manifests,    # file lists, counts, example shapes
+    }
+
+    p = out_dir / "run_config.json"
+    with open(p, "w") as f:
+        json.dump(bundle, f, indent=2)
+    print(f"[INFO] wrote: {p}")
+    return p
+
+
+  
+## -----------------------instance segmentation function------------------------
+
+def inst_seg_dir_wise(dir_path: Union[str, Path],
+                      chw_np_raws: List[np.ndarray],
+                      label_nps: List[np.ndarray],
+                      cht_nps: List[np.ndarray],
+                      img_paths: List[str],
+                      patch_shape: tuple,
+                      epoch: int = 0,
+                      checkpoint_path: str = "latest.pt",
+                      model_type: str = "vit_b_lm",
+                      device: str = "cuda",
+                      thresholds: Optional[Iterable[float]] = None):
+
+    tile_shape, halo = tile_halo_from_patch(patch_shape)
+
+    predictor, segmenter = get_predictor_and_segmenter(
+        model_type=model_type,
+        checkpoint=str(checkpoint_path),
+        device=device,
+        is_tiled=(tile_shape is not None),
+        )
+  
+    preds, imgs, seg_masks, cht_masks, clean_img_paths = [], [], [], [], []
+
+    for img, seg, cht, img_path in zip(chw_np_raws, label_nps, cht_nps, img_paths):
+        pred = automatic_instance_segmentation(
+            predictor=predictor,
+            segmenter=segmenter,
+            input_path=to_ais_format(img),
+            ndim=2,
+            tile_shape=tile_shape,
+            halo=halo
+        )
+        pred = pred.astype(np.int32, copy=False)
+        pred, _, _ = relabel_sequential(pred)
+
+        seg = seg.astype(np.int32, copy=False)
+        seg, _, _ = relabel_sequential(seg)
+
+        preds.append(pred)
+        imgs.append(img)
+        seg_masks.append(seg)
+        cht_masks.append(cht.astype(np.uint8, copy=False))
+        clean_img_paths.append(str(img_path))
+
+    assert len(imgs) > 0, f"No samples found in {dir_path}"
+    assert len(imgs) == len(seg_masks) == len(cht_masks) == len(preds) == len(clean_img_paths)
+
+    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=seg_masks)
+
+    inst_df, _, _ = compare_instance_seg(
+        y_pred=preds,
+        img=imgs,
+        mask=seg_masks,
+        image_path=clean_img_paths,
+        cht_binary=cht_masks,
+        thresholds=thresholds,
+        epoch=epoch,
+        train_test="test",
+        cellprob_thresholds=None,
+        med_cell_area=med_cell_area,
+        ninety_five_perc_area=ninety_five_perc_area,
+        save_prob_maps=False,
+        save_fps_dir=None
+    )
+    return inst_df
+## -----------------------------------------------------------------------------
+
+
+
+##---------------------------micro-sam epoch loop ------------------------------
+def microsam_epoch_loop(img_dir: str,
+                        model_dir: str,
+                        output_dir: str,
+                        train_loader,
+                        test_loader,
+                        rgb_to_grey: str,
+                        patch_shape: tuple,
+                        final_hw: Optional[int] = None,
+                        scale_factor: Optional[float] = None,
+                        test_dir: Optional[str] = None,
+                        val_dir: Optional[str] = None,
+                        checkpoint_name: str = "ckpt",
+                        model_type: str = "vit_b_lm",
+                        n_objects_per_batch: int = 5,
+                        max_epochs: int = 500,
+                        epoch_interval: int = 10,
+                        f_one_nonimprove: int = 50,
+                        tolerance: float = 0.01,
+                        train_instance_segmentation: bool = True
+                        ):
+    '''
+    args:
+      model_dir: directory for checkpoints
+      output_dir: directory for saving CSV metric outputs
+      train_loader: training dataset loader
+      test_loader: test dataset loader
+      test_dir: folder containing test images to evaluate on after each interval
+      val_dir: folder containing validation images for final evaluation (optional)
+      checkpoint_name: name for checkpoint subfolder
+      model_type: SAM backbone variant
+      n_objects_per_batch: number of masks sampled per training batch
+      max_epochs: total epochs before forced stop
+      epoch_interval: number of epochs between metric checks
+      f_one_nonimprove: patience for early stopping (in epochs)
+      tolerance: minimal F1 improvement needed to reset patience
+    returns:
+      model: returns stardist model so do not have to reload for validation images
+      comb_df (pd array): instance segmentation dataframe
+    '''    
+    ## need date 
+    mdy = strftime("%m%d%Y", gmtime()) 
+    ## actual intervals of our epochs                      
+    epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
+    model_dir = Path(model_dir).expanduser().resolve()
+    output_dir = Path(output_dir).expanduser().resolve()
+    test_path = output_dir / f"test_start_{model_type}_{mdy}_ap_metrics.csv"
+    val_path = output_dir / f"val_start_{model_type}_{mdy}_ap_metrics.csv"
+    max_f1 = float(0)
+    ## number of intervals for stopping
+    temperance = ceil(f_one_nonimprove / epoch_interval)
+    non_improve = int(0) ## counter for non improvement at epoch intervals
+    inst_dfs = [] ## collecting all interval instance seg 
+    ckpt_dir = model_dir / "checkpoints" / checkpoint_name
+    latest_weights = ckpt_dir / "latest.pt"
+    best_weights   = ckpt_dir / "best.pt"
+
+    ## declaring device 
+    device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
+
+    test_chw_np_raws, test_label_nps, test_cht_nps, test_img_paths = build_dir_lists(test_dir= img_dir / "test",
+                                                                         rgb_to_grey=rgb_to_grey,
+                                                                         final_hw=final_hw,
+                                                                         scale_factor=scale_factor,
+                                                                       )
+
+    val_chw_np_raws, val_label_nps, val_cht_nps, val_img_paths = build_dir_lists(test_dir= img_dir / "validation",
+                                                                                       rgb_to_grey=rgb_to_grey,
+                                                                                       final_hw=final_hw,
+                                                                                       scale_factor=scale_factor,
+                                                                                 )
+                                                                 
+    ## iterate through each needed epoch
+    for ep in epochs:
+        if ep == epoch_interval:
+            chpt_pth = None
+        else:
+            chpt_pth = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt")
+
+        ## run training
+        sam_training.train_sam(
+            name=checkpoint_name,
+            save_root=model_dir,
+            model_type=model_type,
+            train_loader=train_loader,
+            val_loader=test_loader,
+            n_epochs=epoch_interval,
+            checkpoint_path = chpt_pth,
+            n_objects_per_batch=n_objects_per_batch,
+            with_segmentation_decoder=train_instance_segmentation,
+            device=device
+        )
+        inst_df = inst_seg_dir_wise(dir_path=test_dir, 
+                                    chw_np_raws=test_chw_np_raws,
+                                    label_nps=test_label_nps,
+                                    cht_nps=test_cht_nps,
+                                    img_paths=test_img_paths,
+                                    patch_shape=patch_shape,
+                                    epoch = ep, 
+                                    checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
+                                    model_type = model_type,
+                                    device = device,
+                                    thresholds = [0.25, 0.50, 0.75])  
+
+        inst_dfs.append(inst_df) ## add in stats from instance seg 
+        tot_tp = inst_df["tp"].sum()
+        tot_fp = inst_df["fp"].sum()
+        tot_fn = inst_df["fn"].sum()
+        tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
+        tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
+        tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
+        print(f"Epoch {ep}: Test Images - AP = {tot_prec:.3f}, Recall = {tot_recall:.3f}, F1 = {tot_f1:.3f}")
+        if tot_f1 > (max_f1 + tolerance):
+            non_improve = 0
+            max_f1 = tot_f1
+            if latest_weights.exists():
+                copy2(latest_weights, best_weights)
+                print(f"New best checkpoint saved: {best_weights}")
+        else:
+            non_improve += 1
+            if non_improve >= temperance:
+                if val_dir is not None:
+                    print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
+                    test_df = pd.concat(inst_dfs, axis = 0)
+                    test_df.to_csv(test_path)
+                    val_df = inst_seg_dir_wise(dir_path=test_dir, 
+                                    chw_np_raws=val_chw_np_raws,
+                                    label_nps=val_label_nps,
+                                    cht_nps=val_cht_nps,
+                                    img_paths=val_img_paths,
+                                    patch_shape=patch_shape,
+                                    epoch = ep, 
+                                    checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
+                                    model_type = model_type,
+                                    device = device,
+                                    thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
+                    val_df.to_csv(val_path)
+                return ## stop training    
+              
+    print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
+    test_df = pd.concat(inst_dfs, axis=0) ## if runs to max epoch
+    test_df.to_csv(test_path, index=False)
+    if val_dir is not None:
+        val_df = inst_seg_dir_wise(dir_path=test_dir, 
+                        chw_np_raws=val_chw_np_raws,
+                        label_nps=val_label_nps,
+                        cht_nps=val_cht_nps,
+                        img_paths=val_img_paths,
+                        patch_shape=patch_shape,
+                        epoch = ep, 
+                        checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
+                        model_type = model_type,
+                        device = device,
+                        thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
+        val_df.to_csv(val_path)
+        
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
+    parser.add_argument('--img_dir', metavar='image_directory', type=str, default=str(Path.cwd()),
+                        help='Image directory: All images in this directory will be evaluated')
+    parser.add_argument('--model_dir', metavar='mdir', type=str, default=str(Path.cwd() / "models"),
+                        help='''Model directory: has two important checkpoint paths:
+                                  - model_dir / "checkpoints" / checkpoint_name / "latest.pt"
+                                  - model_dir / "checkpoints" / checkpoint_name / "best.pt"
+                            ''')
+    parser.add_argument('--output_dir', metavar='odir', type=str, default=str(Path.cwd() / "output"),
+                        help='Output directory: Where metrics .csv will be saved')
+    parser.add_argument('--img_dir_name', metavar='name_new_directory', type=str, default="microsam_imgs",
+                        help='''New directory where new images will be copied and follow format:
+                                train/image/img_1.png
+                                test/cht_mask/img_1_mask.png
+                                validation/seg_mask/img_1_seg.tif
+                                ''')
+    parser.add_argument('--model_type', metavar='starting micro-sam model', type=str, default="vit_b_lm",
+                        help='''
+                        LM Generalist Models (for Light Microscopy)
+                            vit_l_lm             Large Vision Transformer (ViT-L) LM generalist
+                            vit_b_lm             Base Vision Transformer (ViT-B) LM generalist
+                            vit_t_lm             Tiny Vision Transformer (ViT-T) LM generalist (MobileSAM-based)
+                        
+                        EM Organelle Models (for Electron Microscopy / Organelle Segmentation)
+                            vit_l_em_organelles  Large ViT, EM organelle specialist
+                            vit_b_em_organelles  Base ViT, EM organelle specialist
+                            vit_t_em_organelles  Tiny ViT, EM organelle specialist (MobileSAM-based)
+                        
+                        Histopathology Models
+                            vit_b_histopathology Base ViT, histopathology specialist
+                            vit_l_histopathology Large ViT, histopathology specialist
+                            vit_h_histopathology Huge ViT, histopathology specialist
+                            ''')
+    parser.add_argument('--patch_size', metavar='ps', type=int, default=512, help='Resized patches for micro-sam: def 512 to match micro-sam image size + cell size')
+    parser.add_argument('--batch_size', type=int, default=3,
+                        help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
+                        help='Number of epochs that training loop will run with no improvement in test image loss value')
+    parser.add_argument('--n_objects_per_batch', metavar='# of augmentations per training image', type=int, default=5,
+                        help='Number of augmented images generated per training full fish image -- default 5')
+    parser.add_argument('--max_epochs', type=int, default=500,
+                        help='max # of epochs allowed in training')
+    parser.add_argument('--epoch_interval', type=int, default=10,
+                        help='# of epochs between instance segmentation metrics analysis')
+    parser.add_argument('--print_imgs', type=bool, default=False,
+                        help='only interactive -- print example of train/test loaders')
+    parser.add_argument('--train_instance_segmentation', type=bool, default=True,
+                        help='True if looking to complete instance segmentation')
+    parser.add_argument(
+        '--rgb_to_grey',
+        choices=['rgb', 'none','stdgreyconv', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
+        default='pick_red',
+        help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; default = pick_red -- just run on first channel.'
+    )
+    parser.add_argument('--final_hw', type=int, default=None)
+    parser.add_argument('--scale_factor', type=float, default=None)
+    return parser
+
+### ------------------------ command-line tool ------------------------------- 
+def cli(args: argparse.Namespace):
+    # normalize paths
+    img_dir  = Path(args.img_dir).expanduser().resolve()
+    model_dir   = Path(args.model_dir).expanduser().resolve()
+    output_dir = Path(args.output_dir).expanduser().resolve()
+    
+    # require img_dir to exists
+    assert img_dir.exists(), f"[ERROR] {img_dir} does not exist."
+    
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    ## what are the splits for the data 
+    partition = ["train", "test", "validation"]
+
+    ### ------------------------ loader variables ---------------------------------- 
+    device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
+    # The name of the checkpoint. The checkpoints will be stored in './checkpoints/<checkpoint_name>'
+    mdy = strftime("%m%d%Y", gmtime()) 
+    checkpoint_name = f"{args.img_dir_name}_{args.model_type}_{mdy}"
+    
+    C = 3 if args.rgb_to_grey in ("rgb", "none", "rep_red", "rep_blue", "rep_green") else 1
+    patch_shape = (C, args.patch_size, args.patch_size)
+    
+    callable_raw_transform = RawResizeTransform(
+                                rgb_to_grey=args.rgb_to_grey,
+                                final_hw=args.final_hw,       
+                                scale_factor=args.scale_factor,
+    )
+    
+    callable_label_transform = LabelResizeTransform(
+                                final_hw=args.final_hw,  
+                                scale_factor=args.scale_factor,
+    )
+
+    train_raw_tensor_list, train_label_np_list, train_img_paths, train_label_img_paths = save_tensor_lists(
+        search_dir=img_dir / "train",
+        normalize01=False,
+        remove_empty=True,
+        return_img_paths=True,
+        return_cached_label_paths=True,
+    )
+    
+    test_raw_tensor_list, test_label_np_list, test_img_paths, test_label_img_paths = save_tensor_lists(
+        search_dir=img_dir / "test",
+        normalize01=False,
+        remove_empty=True,
+        return_img_paths=True,
+        return_cached_label_paths=True,
+    )
+        
+    train_loader = sam_training.default_sam_loader(
+        raw_paths=train_img_paths,
+        raw_key=None,
+        label_paths=train_label_img_paths,   # <--- PATHS NOW
+        label_key=None,
+        with_segmentation_decoder=args.train_instance_segmentation,
+        patch_shape=patch_shape,
+        batch_size=args.batch_size,
+        is_seg_dataset=True,
+        shuffle=True,
+        raw_transform=callable_raw_transform,
+        label_transform=callable_label_transform,
+        sampler=MinInstanceSampler(min_num_instances=1),
+        max_sampling_attempts=500,
+        min_size=4,
+        is_multi_tensor=False,
+    )
+
+    test_loader = sam_training.default_sam_loader(
+        raw_paths=test_img_paths,
+        raw_key=None,
+        label_paths=test_label_img_paths, 
+        label_key=None,
+        with_segmentation_decoder=args.train_instance_segmentation,
+        patch_shape=patch_shape,
+        batch_size=args.batch_size,
+        is_seg_dataset=True,
+        shuffle=True,
+        raw_transform=callable_raw_transform,
+        label_transform=callable_label_transform,
+        sampler=MinInstanceSampler(min_num_instances=1),
+        max_sampling_attempts=500,
+        min_size=4,
+        is_multi_tensor=False,
+    )
+    
+    if args.print_imgs:
+        check_loader(train_loader, 4, plt=True)
+        # Save the current matplotlib figure
+        plt.savefig(os.path.join(output_dir, "train_loader.png"), dpi=300, bbox_inches='tight')
+        plt.close()
+        check_loader(test_loader, 4, plt=True)
+        plt.savefig(os.path.join(output_dir, "test_loader.png"), dpi=300, bbox_inches='tight')
+        plt.close()
+    
+    microsam_epoch_loop(img_dir=img_dir,
+                        model_dir = model_dir,
+                        output_dir = output_dir,
+                        train_loader = train_loader,
+                        test_loader = test_loader,
+                        test_dir = str(img_dir / "test"),
+                        val_dir = str(img_dir / "validation"),
+                        rgb_to_grey=args.rgb_to_grey,
+                        final_hw=args.final_hw, 
+                        scale_factor=args.scale_factor,
+                        patch_shape=patch_shape,
+                        checkpoint_name = checkpoint_name,
+                        model_type =  args.model_type,
+                        n_objects_per_batch = args.n_objects_per_batch,
+                        max_epochs = args.max_epochs,
+                        epoch_interval = args.epoch_interval,
+                        f_one_nonimprove = args.f_one_nonimprove,
+                        train_instance_segmentation = args.train_instance_segmentation,
+                        tolerance = float(0.01))
+    derived = {
+        "img_dir_resolved": str(img_dir),
+        "model_dir_resolved": str(model_dir),
+        "output_dir_resolved": str(output_dir),
+    
+        "checkpoint_name": checkpoint_name,
+        "model_type": args.model_type,
+        "device": "cuda" if torch.cuda.is_available() else "cpu",
+    
+        "rgb_to_grey": args.rgb_to_grey,
+        "final_hw": args.final_hw,
+        "scale_factor": args.scale_factor,
+    
+        "patch_shape": list(patch_shape),
+    }
+    
+    manifests = {
+        "train": make_manifest(
+            "train",
+            train_img_paths,
+            train_label_img_paths,
+            example_raw_shape=getattr(train_raw_tensor_list[0], "shape", None),
+            example_label_shape=getattr(train_label_np_list[0], "shape", None),
+        ),
+        "test": make_manifest(
+            "test",
+            test_img_paths,
+            test_label_img_paths,
+            example_raw_shape=getattr(test_raw_tensor_list[0], "shape", None),
+            example_label_shape=getattr(test_label_np_list[0], "shape", None),
+        ),
+    }
+    ckpt_dir = model_dir / "checkpoints" / checkpoint_name
+    save_run_bundle(out_dir=ckpt_dir, args=args, derived=derived, manifests=manifests)
+                        
+    return 0 ## ensures ran               
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return cli(args)
+
+### supports both main function and and python - .py running 
+if __name__ == "__main__":
+    raise SystemExit(main())
+  
