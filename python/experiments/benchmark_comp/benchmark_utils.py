@@ -7,9 +7,20 @@ import torch.nn.functional as F
 from torchvision.io import decode_image, ImageReadMode
 import os 
 import sys
+from datetime import datetime
+import socket
+import json 
+from math import sqrt, pi
 
 from skimage.segmentation import relabel_sequential
 import imageio.v3 as iio
+
+
+## to get median cell area calculation
+current_dir = os.path.dirname(__file__)
+src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
+sys.path.insert(0, src_path)
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 
 ## to get correct patches
 current_dir = os.path.dirname(__file__)
@@ -137,6 +148,13 @@ def img_rgb_to_tensor(path: Union[str, Path], device=None, normalize01: bool = F
 
     return t
 
+def relabel_seg(list_nps, dtype=np.uint16):
+    seq_list = []
+    for l in list_nps:
+        relab, _, _ = relabel_sequential(l) 
+        seq_list.append(relab.astype(dtype, copy=False))
+    return seq_list
+  
 def _load_seg_npy(seg_path: Union[str, Path]) -> np.ndarray:
     seg_path = Path(seg_path)
     y = np.load(seg_path, allow_pickle=True)
@@ -460,16 +478,81 @@ def list_images(
         if p.suffix not in exts:
             continue
 
-        if p.suffix.lower() == ".png":
-            lname = p.name.lower()
-            # exclude things like *_mask.png, *_full.png, etc.
-            if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
-                continue
+        lname = p.name.lower()
+        if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
+            continue
 
         paths.append(p)
 
     return paths
 
+def list_files_by_name_suffix(
+    input_dir: Union[str, Path],
+    *,
+    include_suffixes: Tuple[str, ...],
+    exclude_suffixes: Tuple[str, ...] = (),
+    recursive: bool = False,
+) -> List[Path]:
+    input_dir = Path(input_dir).expanduser().resolve()
+
+    it = input_dir.rglob("*") if recursive else input_dir.iterdir()
+    paths: List[Path] = []
+
+    for p in sorted(it):
+        if not p.is_file():
+            continue
+
+        lname = p.name.lower()
+        if not any(lname.endswith(s.lower()) for s in include_suffixes):
+            continue
+        if any(lname.endswith(s.lower()) for s in exclude_suffixes):
+            continue
+
+        paths.append(p)
+
+    return paths
+
+def find_diameter_aware_scale_factor(
+    input_dir: Union[str, Path],
+    goal_diameter: float,
+    *,
+    seg_suffixes: Tuple[str, ...] = ("_seg.npy",),
+    exclude_suffixes: Tuple[str, ...] = ("_inst.npy", "_probs.npy"),
+    recursive: bool = False,
+) -> float:
+    seg_paths = list_files_by_name_suffix(
+        input_dir,
+        include_suffixes=seg_suffixes,
+        exclude_suffixes=exclude_suffixes,
+        recursive=recursive,
+    )
+
+    if not seg_paths:
+        raise FileNotFoundError(
+            f"No segmentation files found in {Path(input_dir).resolve()} "
+            f"matching suffixes {seg_suffixes} (recursive={recursive})."
+        )
+
+    seg_npys = [_load_seg_npy(p) for p in seg_paths]
+
+    med_area, p95_area = calc_med_cell_p95(
+        mask=seg_npys,
+        med_cell_area=None,
+        ninety_five_perc_area=None,
+    )
+
+    est_diam_px = 2.0 * sqrt(float(med_area) / pi)
+    scale_factor = float(goal_diameter) / max(est_diam_px, 1e-6)
+
+    print("Since neither final_hw nor scale_factor were defined, estimated cell diameter from masks.")
+    print(
+        f"Estimated median diameter: {est_diam_px:.2f} px; "
+        f"target: {goal_diameter:.1f} px (mean from Cellpose-SAM training)"
+    )
+    print(f"Computed scale_factor: {scale_factor:.4f}")
+
+    return scale_factor
+  
 def create_inference_lists(
         inf_dir: Union[str, Path], 
         rgb_to_grey: str,
@@ -479,12 +562,52 @@ def create_inference_lists(
         squeeze_img: bool = False,
         exclude_png_suffixes: tuple = ("_mask.png", "_croprot.png", "_full.png"),
     ):
-      
+    """
+    Load images for inference and apply the same resizing / preprocessing
+    logic used during training.
+    args:
+        inf_dir (str or Path):
+            Directory containing inference images.
+
+        rgb_to_grey (str):
+            Strategy for converting RGB → grayscale inside RawResizeTransform
+            (e.g., "pick_red", "mean", etc.).
+
+        final_hw (int, optional):
+            If provided, images are resized to (final_hw, final_hw).
+            Overrides scale_factor.
+
+        scale_factor (float, optional):
+            If provided (and final_hw is None), scales image spatial
+            dimensions by this factor.
+
+        axis (str, default="CHW"):
+            Output image format.
+            - "CHW" → (C, H, W)
+            - "HWC" → (H, W, C)
+
+        squeeze_img (bool, default=False):
+            If True and image has a single channel, remove the
+            singleton channel dimension.
+
+        exclude_png_suffixes (tuple):
+            PNG filename suffixes to exclude when collecting images.
+    returns:
+        img_np_raws (List[np.ndarray]):
+            List of processed image arrays.
+
+        img_paths (List[str]):
+            Corresponding list of image file paths.
+
+        hw_list (List[Tuple[int, int]]):
+            Original (H, W) dimensions before resizing.
+    """
     inf_dir = Path(inf_dir).expanduser().resolve()
     assert inf_dir.exists(), f"Directory: {test_dir} does not exist"
     
     img_np_raws: List[np.ndarray] = []
     img_paths: List[str] = []  
+    hw_list: List[tuple] = []
     ## same normalization and resizing as training + test loaders
     raw_transform = RawResizeTransform(
         rgb_to_grey=rgb_to_grey,
@@ -493,7 +616,6 @@ def create_inference_lists(
     )
 
     all_img_paths = list_images(input_dir, exclude_png_suffixes=exclude_png_suffixes)
-    
     if len(img_paths) == 0:
         raise RuntimeError(f"No images found in {input_dir}")
 
@@ -512,8 +634,9 @@ def create_inference_lists(
                 img = img[..., 0]       # (H,W,1) -> (H,W)
         img_np_raws.append(img)
         img_paths.append(p)
-    
-    return img_np_raws, img_paths
+        hw = (H0, W0)
+        hw_list.append(hw)
+    return img_np_raws, img_paths, hw_list
 
 def make_manifest(split_name, raw_paths, label_paths, example_raw_shape=None, example_label_shape=None):
     return {
@@ -524,5 +647,34 @@ def make_manifest(split_name, raw_paths, label_paths, example_raw_shape=None, ex
         "example_raw_shape": list(example_raw_shape) if example_raw_shape is not None else None,
         "example_label_shape": list(example_label_shape) if example_label_shape is not None else None,
     }
+
+def save_run_bundle(
+    *,
+    out_dir: Union[str,Path],            
+    args,
+    derived: dict,              
+    manifests: dict,
+    name: str = "run_config",
+):
+    out_dir = Path(out_dir).expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    bundle = {
+        "timestamp_local": datetime.now().isoformat(timespec="seconds"),
+        "hostname": socket.gethostname(),
+        "script": str(Path(__file__).name),
+        "cwd": str(Path.cwd()),
+
+        "args": vars(args),        # CLI defaults + overrides
+        "derived": derived,        # computed variables you care about
+
+        "manifests": manifests,    # file lists, counts, example shapes
+    }
+
+    p = out_dir / f"{name}.json"
+    with open(p, "w") as f:
+        json.dump(bundle, f, indent=2, default=str)
+    print(f"[INFO] wrote: {p}")
+    return p
 
 

@@ -60,7 +60,7 @@ df_long <- df_mean |>
   )
 
 df_long |>
-  filter(metric %in% c("area_px_log", "roi_vs_bg_z_log", "density_k5")) |>
+  filter(metric %in% c("area_px", "roi_vs_bg_z_log", "density_k5")) |>
   ggplot(aes(x = dataset, y = value)) +
   geom_bar(stat = "identity") +
   facet_wrap(~ metric, scales="free_y") +

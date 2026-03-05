@@ -24,17 +24,17 @@ from stardist.models import Config2D, StarDist2D, StarDistData2D
 
 import argparse
 
-## to get correct patches
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
-sys.path.insert(0, src_path)
-from zf_cht_cell_counter.utils.foundational_model_utils import label_data_extract_patch
+experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
+sys.path.insert(0, experiments_dir)
+from benchmark_comp.benchmark_utils import create_inference_lists
 
-def run_stardist(patch_dir: str,
+def run_stardist(inf_dir: str,
                  model_dir: str,
                  local_name: str = "stardist_vers_fluo_finetune",
-                 final_hw: int = 256,
-                 as_gray: bool = True,
+                 rgb_to_grey: str,
+                 final_hw: Optional[int], 
+                 scale_factor: Optional[float],
                  use_gpu: bool = True):
     '''
     args:
@@ -50,33 +50,31 @@ def run_stardist(patch_dir: str,
     mdy = strftime("%m%d%Y", gmtime()) 
     ## actual intervals of our epochs                      
     model_dir = Path(model_dir).expanduser().resolve()
-    patch_dir = Path(patch_dir).expanduser().resolve()
-    assert patch_dir.exists(), f"PATCH DIR {patch_dir} does not exist"
-    pths = [] ## getting paths of new "_inst.npy"                                       
-  
+    inf_dir = Path(inf_dir).expanduser().resolve()
+    assert inf_dir.exists(), f"INF DIR {inf_dir} does not exist"
+
     model = StarDist2D(None, name=local_name, basedir=str(model_dir)) ## reload model
-
-    stems = sorted({
-        p.stem for p in patch_dir.glob("*.png")
-        if not p.name.endswith(("_mask.png", "_cellseg.png", "_croprot.png", "_full.png"))
-    })
-
-data, roots = create_inference_lists(
-                inf_dir: Union[str, Path], 
-                rgb_to_grey: str,
-                final_hw: Optional[int], 
-                scale_factor: Optional[float],
-                axis="HWC",
-                squeeze_img=True,
-                )
+    
+    ## data (List[np.ndarray]): image arrays either HW or HWC where C=3
+    ## roots (List[str]) list of image file paths.
+    ## orig_hw (List[Tuple[int, int]]): original hw of image
+            Original (H, W) dimensions before resizing.
+    data, roots, orig_hw = create_inference_lists(
+                            inf_dir=inf_dir,
+                            rgb_to_grey=rgb_to_grey,
+                            final_hw=final_hw
+                            scale_factor=scale_factor,
+                            axis="HWC",
+                            squeeze_img=True,
+                    )
 
     axis_norm = (0,1)   ## normalize channels independently
     data = [normalize(t,1,99.8,axis=axis_norm) for t in tqdm(data)]
 
     out_paths = []
-    for root, arr in tqdm(list(zip(roots, data)), total=len(data)):
+    for arr, root, oghw in tqdm(list(zip(data, roots, orig_hw)), total=len(data)):
         stem = Path(root).stem
-        H0, W0 = orig_hw[stem]
+        H0, W0 = oghw
 
         inst = model.predict_instances(
             arr,
@@ -89,7 +87,7 @@ data, roots = create_inference_lists(
         inst_dn = F.interpolate(inst_t, size=(H0, W0), mode="nearest")
         inst_np = inst_dn.squeeze(0).squeeze(0).cpu().numpy().astype(np.int32)
 
-        inst_path = patch_dir / f"{stem}_inst.npy"
+        inst_path = inf_dir / f"{stem}_inst.npy"
         np.save(str(inst_path), inst_np)
         out_paths.append(str(inst_path))
 
@@ -100,53 +98,68 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run Stardist inference on a patch directory and write *_inst.npy predictions."
     )
     parser.add_argument(
-        "--patch_dir",
+        "--inf_dir",
         required=True,
         type=str,
         help="Directory containing patches (PNG + optional *_mask.png / *_seg.npy)."
     )
-    parser.add_argument(
-        "--model_dir",
-        required=True,
-        type=str,
-        help="Directory containing the trained Stardist model (basedir for `local_name`)."
-    )
-    parser.add_argument(
-        "--local_name",
-        default="stardist_vers_fluo_finetune",
-        type=str,
-        help="Local Stardist model name (the 'name' inside model_dir/basedir)."
-    )
-    parser.add_argument(
-        "--final_hw",
-        default=256,
-        type=int,
-        help="Final dimensions scaled to for running Stardist (default 256)."
-    )
-    parser.add_argument(
-            "--as_gray",
-            default=True,
-            type=lambda s: s.lower() in {"1","true","t","yes","y"},
-            help="Convert input to grayscale before prediction (default: True). Pass 'false' to disable."
-        )
+    p.add_argument("--run_config", type=str, required=True,
+                   help="Path to run_config.json produced during training.")
+    p.add_argument("--out_dir", type=str, default=None,
+                   help="Optional override output dir. Default: alongside run_config.json")
     return parser
-
+  
+def load_run_config(run_config_path: Union[str, Path]) -> dict:
+    run_config_path = Path(run_config_path).expanduser().resolve()
+    with open(run_config_path, "r") as f:
+        cfg = json.load(f)
+    return cfg, run_config_path
+  
 def cli(args: argparse.Namespace) -> int:
-    patch_dir = Path(args.patch_dir).expanduser().resolve()
-    model_dir = Path(args.model_dir).expanduser().resolve()
+    cfg, run_cfg_path = load_run_config(args.run_config)
+    inf_dir = Path(args.inf_dir).expanduser().resolve()
 
-    assert patch_dir.exists(), f"[ERROR] patch_dir does not exist: {patch_dir}"
-    assert model_dir.exists(), f"[ERROR] model_dir does not exist: {model_dir}"
+    assert inf_dir.exists(), f"[ERROR] inf_dir does not exist: {inf_dir}"
 
-    # call your inference function
-    run_stardist(
-        patch_dir=str(patch_dir),
-        model_dir=str(model_dir),
-        local_name=args.local_name,
-        final_hw=int(args.final_hw),
-        as_gray=bool(args.as_gray),
-        use_gpu=True,
-    )
+    derived = cfg.get("derived", {})
+    cfg_args = cfg.get("args", {})
+    model_dir = derived.get("model_dir_resolved") or cfg_args.get("model_dir")
+    local_name = derived.get("local_name") or cfg_args.get("local_name") or "stardist_vers_fluo_finetune"
+    rgb_to_grey = derived.get("rgb_to_grey") or cfg_args.get("rgb_to_grey") or "pick_red"
+    final_hw = derived.get("final_hw") if "final_hw" in derived else cfg_args.get("final_hw", 256)
+    scale_factor = derived.get("scale_factor") if "scale_factor" in derived else cfg_args.get("scale_factor", None)
+
+    if model_dir is None:
+        raise RuntimeError("Could not find model_dir in run_config.json (derived.model_dir_resolved or args.model_dir).")
+
+    out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else run_cfg_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # call inference function
+    out_paths = run_stardist(inf_dir=inf_dir,
+                             model_dir=model_dir,
+                             local_name=local_name,
+                             rgb_to_grey=rgb_to_grey,
+                             final_hw=final_hw, 
+                             scale_factor=scale_factor
+                             )
+
+    # inference record
+    infer_record = {
+        "run_config": str(run_cfg_path),
+        "split": split,
+        "n_images": len(raw_paths),
+        "model_dir": str(model_dir),
+        "local_name": local_name,
+        "rgb_to_grey": rgb_to_grey,
+        "final_hw": final_hw,
+        "scale_factor": scale_factor,
+        "outputs": list(map(str, out_paths)),
+        "timestamp_local": datetime.now().isoformat(timespec="seconds"),
+    }
+    with open(out_dir / f"infer_record_{split}.json", "w") as f:
+        json.dump(infer_record, f, indent=2)
+    print(f"[INFO] wrote {len(out_paths)} predictions into {out_dir}")
     return 0
 
 def main(argv: list[str] | None = None) -> int:

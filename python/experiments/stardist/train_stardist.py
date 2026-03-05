@@ -8,11 +8,13 @@ import matplotlib.pyplot as plt
 from glob import glob
 from tqdm import tqdm
 import pandas as pd
-from csbdeep.utils import Path, normalize
+from csbdeep.utils import normalize
 from math import ceil
 from time import gmtime, strftime
 from random import sample
 from pathlib import Path
+from datetime import datetime 
+from shutil import copy2
 
 from stardist import fill_label_holes, random_label_cmap, relabel_image_stardist, calculate_extents, gputools_available
 from stardist.matching import matching, matching_dataset
@@ -34,7 +36,11 @@ from benchmark_comp.benchmark_utils import (
   save_tensor_lists,
   RawResizeTransform, 
   LabelResizeTransform,
-  build_dir_lists
+  build_dir_lists,
+  relabel_seg, 
+  make_manifest, 
+  save_run_bundle, 
+  find_diameter_aware_scale_factor
 )
 
 def stardist_epoch_loop(model_dir: str,
@@ -161,23 +167,24 @@ def stardist_epoch_loop(model_dir: str,
         ]
         
         ## comparing instance segmentation at I.O.U >= 0.5
-        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=test_labels,
+        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=tr_labels,
                                                                  med_cell_area=None,
                                                                  ninety_five_perc_area=None)
                                                                  
-        inst_df, mean, ninety =  compare_instance_seg(y_pred = test_preds, 
-                                                           img = test_data, 
-                                                           mask = test_labels, 
-                                                           image_path = test_roots, 
-                                                           cht_binary = test_cht_binary, 
-                                                           thresholds = [0.50], 
-                                                           epoch = ep, 
-                                                           train_test = "test",
-                                                           cellprob_thresholds = None,
-                                                           med_cell_area=med_cell_area, 
-                                                           ninety_five_perc_area=ninety_five_perc_area, 
-                                                           save_prob_maps = False,
-                                                           save_fps_dir = None)
+        inst_df, _, _ = compare_instance_seg(y_pred = test_preds, 
+                                                      img = test_data, 
+                                                      mask = test_labels, 
+                                                      image_path = test_roots, 
+                                                      cht_binary = test_cht_binary, 
+                                                      thresholds = [0.50], 
+                                                      epoch = ep, 
+                                                      train_test = "test",
+                                                      cellprob_thresholds = None,
+                                                      med_cell_area=med_cell_area, 
+                                                      ninety_five_perc_area=ninety_five_perc_area, 
+                                                      save_prob_maps = False,
+                                                      save_fps_dir = None
+                                                      )
         del test_preds
         inst_dfs.append(inst_df) ## add in stats from instance seg 
         tot_tp = inst_df["tp"].sum()
@@ -191,7 +198,7 @@ def stardist_epoch_loop(model_dir: str,
         # --- early stopping
         improved = tot_f1 > (max_f1 + tolerance)
         if improved:
-            # reset patience and update best score
+            # reset  and update best score
             non_improve = 0
             max_f1 = tot_f1
         
@@ -235,7 +242,7 @@ def stardist_epoch_loop(model_dir: str,
         
                 val_df.to_csv(val_path)
                 test_df.to_csv(test_path)
-                return model, test_df
+                return model, test_df, med_cell_area, ninety_five_perc_area
 
     ## if runs to max epoch        
     test_df = pd.concat(inst_dfs, axis = 0)
@@ -281,9 +288,20 @@ def build_parser() -> argparse.ArgumentParser:
         default='pick_red',
         help='Color handling: rgb=3ch; stdgreyconv=fixed 0.299/0.587/0.114; default = pick_red -- just run on first channel.'
     )
-    parser.add_argument('--final_hw', metavar='ph', type=int, default=256,
-                    help='Patch size provided to stardist (resized to these dims) Default = 256 HW:(256,256)')
+    parser.add_argument('--final_hw', metavar='ph', type=int, default=None,
+                    help='Patch size provided to stardist (resized to these dims) Default = None, but should run 256 HW:(256,256)')
     parser.add_argument('--scale_factor', type=float, default=None)
+    parser.add_argument(
+        "--goal_diameter",
+        type=float,
+        default=None,
+        help=(
+            "Target cell diameter in pixels used to compute an image scale factor. "
+            "The script estimates the median cell diameter from segmentation masks "
+            "and rescales images so that the median cell diameter matches this value. "
+            "Default: None."
+        ),
+    )    
     parser.add_argument('--f_one_nonimprove', metavar='non_improving_epochs_allowed', type=int, default=50,
                         help='Number of epochs that training loop will run with no improvement in test image loss value')
     parser.add_argument('--max_epochs', type=int, default=500,
@@ -298,6 +316,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help='True if want to run on pretrained model - default = True')
     parser.add_argument('--total_memory', type=int, default=24000,
                         help='Total GPU in MiB for training loop')
+    parser.add_argument(
+        "--no_cht",
+        action="store_true",
+        help="Disable use of CHT binary masks (default is to use CHT)."
+    )                        
     return parser
 
 def cli(args: argparse.Namespace):
@@ -305,6 +328,8 @@ def cli(args: argparse.Namespace):
     output_dir  = Path(args.output_dir).expanduser().resolve()
     model_dir   = Path(args.model_dir).expanduser().resolve()
     img_dir = Path(args.img_dir).expanduser().resolve()
+
+    use_cht = not args.no_cht
 
     # require img_dir to exists
     assert img_dir.exists(), f"[ERROR] {img_dir} does not exist."
@@ -314,11 +339,18 @@ def cli(args: argparse.Namespace):
     pretrained = args.pretrained
     quick_demo = args.quick_demo
 
+    if args.final_hw is None and args.scale_factor is None and isinstance(args.goal_diameter, float):
+        scale_factor = find_diameter_aware_scale_factor(input_dir = img_dir / "train",
+                                                        goal_diameter = args.goal_diameter,
+                                                        )
+    else:
+        scale_factor = args.scale_factor
+
     tr_data, tr_labels, tr_mask_data, tr_roots = build_dir_lists(
                                                     test_dir=img_dir / "train",
                                                     rgb_to_grey=args.rgb_to_grey,
                                                     final_hw=args.final_hw,
-                                                    scale_factor=args.scale_factor,
+                                                    scale_factor=scale_factor,
                                                     axis="HWC",
                                                     squeeze_img=True
                                                     )
@@ -326,7 +358,7 @@ def cli(args: argparse.Namespace):
                                                     test_dir= img_dir / "test",
                                                     rgb_to_grey=args.rgb_to_grey,
                                                     final_hw=args.final_hw,
-                                                    scale_factor=args.scale_factor,
+                                                    scale_factor=scale_factor,
                                                     axis="HWC",
                                                     squeeze_img=True
                                                     )
@@ -334,13 +366,19 @@ def cli(args: argparse.Namespace):
                                                     test_dir= img_dir / "validation",
                                                     rgb_to_grey=args.rgb_to_grey,
                                                     final_hw=args.final_hw,
-                                                    scale_factor=args.scale_factor,
+                                                    scale_factor=scale_factor,
                                                     axis="HWC",
                                                     squeeze_img=True
                                                     )
-    print(f"Training Data Imgs:{len(tr_data)}, Labels:{len(tr_labels)}, Paths:{len(tr_roots)}")
-    print(f"Testing Data Imgs:{len(test_mask_data)}, Labels:{len(test_labels)}, Paths:{len(test_roots)}")
-
+    ## flag default to using mask_data
+    test_cht = test_mask_data if use_cht else None
+    val_cht  = val_mask_data  if use_cht else None                                                    
+    
+    print(f"Train: imgs={len(tr_data)} labels={len(tr_labels)} cht_masks={len(tr_mask_data)} paths={len(tr_roots)}")
+    print(f"Test:  imgs={len(test_data)} labels={len(test_labels)} cht_masks={len(test_mask_data)} paths={len(test_roots)}")
+    print(f"Val:   imgs={len(val_data)} labels={len(val_labels)} cht_masks={len(val_mask_data)} paths={len(val_roots)}")
+    print(f"use_cht={use_cht}")
+    
       ## ensure that we have the right data type and relabelled for seg_npy instance seg
     tr_labels = relabel_seg(tr_labels)
     test_labels = relabel_seg(test_labels)
@@ -405,7 +443,48 @@ def cli(args: argparse.Namespace):
         return 0 
     else:
         print("Training own model")
-        model, comb_df = stardist_epoch_loop(starting_model_name = args.starting_stardist_model,
+        mdy = strftime("%m%d%Y", gmtime())
+        use_gpu = True and gputools_available()
+        derived = {
+            "img_dir_resolved": str(img_dir),
+            "model_dir_resolved": str(model_dir),
+            "output_dir_resolved": str(output_dir),
+
+            "local_name": args.local_name,
+            "starting_stardist_model": args.starting_stardist_model,
+            "use_gpu": use_gpu,
+            "use_cht": bool(use_cht),
+
+            "rgb_to_grey": args.rgb_to_grey,
+            "goal_diameter": args.goal_diameter,
+            "final_hw": args.final_hw,
+            "scale_factor": scale_factor,
+        }
+        manifests = {
+            "train": make_manifest(
+                "train",
+                raw_paths=tr_roots,
+                label_paths=[],
+                example_raw_shape=tr_data[0].shape if len(tr_data) else None,
+                example_label_shape=tr_labels[0].shape if len(tr_labels) else None,
+            ),
+            "test": make_manifest(
+                "test",
+                raw_paths=test_roots,
+                label_paths=[],
+                example_raw_shape=test_data[0].shape if len(test_data) else None,
+                example_label_shape=test_labels[0].shape if len(test_labels) else None,
+            ),
+            "validation": make_manifest(
+                "validation",
+                raw_paths=val_roots,
+                label_paths=[],
+                example_raw_shape=val_data[0].shape if len(val_data) else None,
+                example_label_shape=val_labels[0].shape if len(val_labels) else None,
+            ),
+        }
+        print(val_cht)
+        model, comb_df, mca, p95 = stardist_epoch_loop(starting_model_name = args.starting_stardist_model,
                                             local_name = args.local_name,
                                             model_dir = model_dir,
                                             output_dir = output_dir,
@@ -415,17 +494,22 @@ def cli(args: argparse.Namespace):
                                             test_roots = test_roots,
                                             test_data = test_data,
                                             test_labels = test_labels,
-                                            test_cht_binary =  test_mask_data,
+                                            test_cht_binary =  test_cht,
                                             val_roots = val_roots,
                                             val_data = val_data,
                                             val_labels = val_labels,
-                                            val_cht_binary = val_mask_data,
+                                            val_cht_binary = val_cht,
                                             max_epochs = args.max_epochs,
                                             epoch_interval = args.epoch_interval,
                                             f_one_nonimprove = args.f_one_nonimprove,
                                             tolerance = float(0.001), 
                                             augmenter = augmenter,
                                             use_gpu = use_gpu)
+                                            
+        derived["med_cell_area"] = float(mca) if mca is not None else None
+        derived["ninety_five_perc_area"] = float(p95) if p95 is not None else None
+        save_run_bundle(out_dir=output_dir, args=args, derived=derived, manifests=manifests)
+
         return 0   
 
 def main(argv: list[str] | None = None) -> int:

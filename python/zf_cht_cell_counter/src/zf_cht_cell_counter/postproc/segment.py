@@ -12,7 +12,6 @@ from skimage.morphology import remove_small_objects
 
 from scipy.spatial.distance import cdist
 
-
 def fps_split(region, med_cell_area, full_mask, start_index = 1, niter = 20):
     '''
     args:

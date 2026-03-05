@@ -1,0 +1,2 @@
+$SDST_DIAM=22.0
+$CP_DIAM=30

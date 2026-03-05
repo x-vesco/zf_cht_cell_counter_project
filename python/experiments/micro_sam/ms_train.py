@@ -38,43 +38,15 @@ from benchmark_comp.benchmark_utils import (
   RawResizeTransform, 
   LabelResizeTransform,
   build_dir_lists,
-  make_manifest
+  make_manifest, 
+  save_run_bundle,
+  find_diameter_aware_scale_factor
 )
   
 src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_counter", "src"))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
-
-def save_run_bundle(
-    *,
-    out_dir: Path,            
-    args,
-    derived: dict,              
-    manifests: dict,         
-):
-    out_dir = Path(out_dir).expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    bundle = {
-        "timestamp_local": datetime.now().isoformat(timespec="seconds"),
-        "hostname": socket.gethostname(),
-        "script": Path(__file__).name,
-        "cwd": str(Path.cwd()),
-
-        "args": vars(args),        # CLI defaults + overrides
-        "derived": derived,        # computed variables you care about
-
-        "manifests": manifests,    # file lists, counts, example shapes
-    }
-
-    p = out_dir / "run_config.json"
-    with open(p, "w") as f:
-        json.dump(bundle, f, indent=2)
-    print(f"[INFO] wrote: {p}")
-    return p
-
-
   
 ## -----------------------instance segmentation function------------------------
 
@@ -101,29 +73,47 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
   
     preds, imgs, seg_masks, cht_masks, clean_img_paths = [], [], [], [], []
 
-    for img, seg, cht, img_path in zip(chw_np_raws, label_nps, cht_nps, img_paths):
-        pred = automatic_instance_segmentation(
-            predictor=predictor,
-            segmenter=segmenter,
-            input_path=to_ais_format(img),
-            ndim=2,
-            tile_shape=tile_shape,
-            halo=halo
-        )
-        pred = pred.astype(np.int32, copy=False)
-        pred, _, _ = relabel_sequential(pred)
-
-        seg = seg.astype(np.int32, copy=False)
-        seg, _, _ = relabel_sequential(seg)
-
-        preds.append(pred)
-        imgs.append(img)
-        seg_masks.append(seg)
-        cht_masks.append(cht.astype(np.uint8, copy=False))
-        clean_img_paths.append(str(img_path))
-
-    assert len(imgs) > 0, f"No samples found in {dir_path}"
-    assert len(imgs) == len(seg_masks) == len(cht_masks) == len(preds) == len(clean_img_paths)
+    if cht_nps is None:
+        iterator = zip(chw_np_raws, label_nps, img_paths)
+        for img, seg, img_path in iterator:
+            cht = None
+            pred = automatic_instance_segmentation(
+                predictor=predictor,
+                segmenter=segmenter,
+                input_path=to_ais_format(img),
+                ndim=2,
+                tile_shape=tile_shape,
+                halo=halo
+            )
+            pred = pred.astype(np.int32, copy=False)
+            pred, _, _ = relabel_sequential(pred)
+            seg = seg.astype(np.int32, copy=False)
+            seg, _, _ = relabel_sequential(seg)
+            preds.append(pred)
+            imgs.append(img)
+            seg_masks.append(seg)
+            clean_img_paths.append(str(img_path))
+    else:
+        iterator = zip(chw_np_raws, label_nps, cht_nps, img_paths)
+        for img, seg, cht, img_path in iterator:
+            pred = automatic_instance_segmentation(
+                predictor=predictor,
+                segmenter=segmenter,
+                input_path=to_ais_format(img),
+                ndim=2,
+                tile_shape=tile_shape,
+                halo=halo
+            )
+            pred = pred.astype(np.int32, copy=False)
+            pred, _, _ = relabel_sequential(pred)
+            seg = seg.astype(np.int32, copy=False)
+            seg, _, _ = relabel_sequential(seg)
+            preds.append(pred)
+            imgs.append(img)
+            seg_masks.append(seg)
+            cht_masks.append(cht.astype(np.uint8, copy=False))
+            clean_img_paths.append(str(img_path))
+        
 
     med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=seg_masks)
 
@@ -132,7 +122,7 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
         img=imgs,
         mask=seg_masks,
         image_path=clean_img_paths,
-        cht_binary=cht_masks,
+        cht_binary=(cht_masks if cht_nps is not None else None),
         thresholds=thresholds,
         epoch=epoch,
         train_test="test",
@@ -157,6 +147,7 @@ def microsam_epoch_loop(img_dir: str,
                         patch_shape: tuple,
                         final_hw: Optional[int] = None,
                         scale_factor: Optional[float] = None,
+                        goal_diameter: Optional[float] = None,
                         test_dir: Optional[str] = None,
                         val_dir: Optional[str] = None,
                         checkpoint_name: str = "ckpt",
@@ -166,7 +157,8 @@ def microsam_epoch_loop(img_dir: str,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
                         tolerance: float = 0.01,
-                        train_instance_segmentation: bool = True
+                        train_instance_segmentation: bool = True, 
+                        use_cht: bool = True,
                         ):
     '''
     args:
@@ -218,6 +210,10 @@ def microsam_epoch_loop(img_dir: str,
                                                                                        final_hw=final_hw,
                                                                                        scale_factor=scale_factor,
                                                                                  )
+                                                                                 
+    ## flag default to using mask_data
+    test_cht = test_cht_nps if use_cht else None
+    val_cht  = val_cht_nps  if use_cht else None                                                    
                                                                  
     ## iterate through each needed epoch
     for ep in epochs:
@@ -242,7 +238,7 @@ def microsam_epoch_loop(img_dir: str,
         inst_df = inst_seg_dir_wise(dir_path=test_dir, 
                                     chw_np_raws=test_chw_np_raws,
                                     label_nps=test_label_nps,
-                                    cht_nps=test_cht_nps,
+                                    cht_nps=test_cht,
                                     img_paths=test_img_paths,
                                     patch_shape=patch_shape,
                                     epoch = ep, 
@@ -275,7 +271,7 @@ def microsam_epoch_loop(img_dir: str,
                     val_df = inst_seg_dir_wise(dir_path=test_dir, 
                                     chw_np_raws=val_chw_np_raws,
                                     label_nps=val_label_nps,
-                                    cht_nps=val_cht_nps,
+                                    cht_nps=val_cht,
                                     img_paths=val_img_paths,
                                     patch_shape=patch_shape,
                                     epoch = ep, 
@@ -293,7 +289,7 @@ def microsam_epoch_loop(img_dir: str,
         val_df = inst_seg_dir_wise(dir_path=test_dir, 
                         chw_np_raws=val_chw_np_raws,
                         label_nps=val_label_nps,
-                        cht_nps=val_cht_nps,
+                        cht_nps=val_cht,
                         img_paths=val_img_paths,
                         patch_shape=patch_shape,
                         epoch = ep, 
@@ -361,6 +357,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument('--final_hw', type=int, default=None)
     parser.add_argument('--scale_factor', type=float, default=None)
+    parser.add_argument(
+        "--goal_diameter",
+        type=float,
+        default=None,
+        help=(
+            "Target cell diameter in pixels used to compute an image scale factor. "
+            "The script estimates the median cell diameter from segmentation masks "
+            "and rescales images so that the median cell diameter matches this value. "
+            "Default: None."
+        ),
+    )    
+    parser.add_argument(
+        "--no_cht",
+        action="store_true",
+        help="Disable use of CHT binary masks (default is to use CHT)."
+    )                        
     return parser
 
 ### ------------------------ command-line tool ------------------------------- 
@@ -372,7 +384,10 @@ def cli(args: argparse.Namespace):
     
     # require img_dir to exists
     assert img_dir.exists(), f"[ERROR] {img_dir} does not exist."
-    
+
+    ## if use_cht == True, we are bounding predictions only to this area
+    use_cht = not args.no_cht
+
     output_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
@@ -387,16 +402,24 @@ def cli(args: argparse.Namespace):
     
     C = 3 if args.rgb_to_grey in ("rgb", "none", "rep_red", "rep_blue", "rep_green") else 1
     patch_shape = (C, args.patch_size, args.patch_size)
+
+    if args.final_hw is None and args.scale_factor is None and isinstance(args.goal_diameter, float):
+        scale_factor = find_diameter_aware_scale_factor(input_dir = img_dir / "train",
+                                                        goal_diameter = args.goal_diameter,
+                                                        )
+    else:
+        scale_factor = args.scale_factor
+    
     
     callable_raw_transform = RawResizeTransform(
                                 rgb_to_grey=args.rgb_to_grey,
                                 final_hw=args.final_hw,       
-                                scale_factor=args.scale_factor,
+                                scale_factor=scale_factor,
     )
     
     callable_label_transform = LabelResizeTransform(
                                 final_hw=args.final_hw,  
-                                scale_factor=args.scale_factor,
+                                scale_factor=scale_factor,
     )
 
     train_raw_tensor_list, train_label_np_list, train_img_paths, train_label_img_paths = save_tensor_lists(
@@ -469,7 +492,7 @@ def cli(args: argparse.Namespace):
                         val_dir = str(img_dir / "validation"),
                         rgb_to_grey=args.rgb_to_grey,
                         final_hw=args.final_hw, 
-                        scale_factor=args.scale_factor,
+                        scale_factor=scale_factor,
                         patch_shape=patch_shape,
                         checkpoint_name = checkpoint_name,
                         model_type =  args.model_type,
@@ -478,7 +501,8 @@ def cli(args: argparse.Namespace):
                         epoch_interval = args.epoch_interval,
                         f_one_nonimprove = args.f_one_nonimprove,
                         train_instance_segmentation = args.train_instance_segmentation,
-                        tolerance = float(0.01))
+                        tolerance = float(0.01),
+                        use_cht=use_cht)
     derived = {
         "img_dir_resolved": str(img_dir),
         "model_dir_resolved": str(model_dir),
@@ -490,8 +514,8 @@ def cli(args: argparse.Namespace):
     
         "rgb_to_grey": args.rgb_to_grey,
         "final_hw": args.final_hw,
-        "scale_factor": args.scale_factor,
-    
+        "scale_factor": scale_factor,
+        "goal_diameter": args.goal_diameter,
         "patch_shape": list(patch_shape),
     }
     

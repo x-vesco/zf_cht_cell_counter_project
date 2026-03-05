@@ -46,7 +46,6 @@ def pick_checkpoint(ckpt_dir: Path, which: str) -> Path:
 
 
 # ---------------- inference ----------------
-
 def run_inference(
     *,
     run_json: Path,

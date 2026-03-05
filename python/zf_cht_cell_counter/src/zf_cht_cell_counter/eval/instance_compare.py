@@ -59,27 +59,30 @@ def compare_instance_seg(y_pred,
                                                                  med_cell_area=med_cell_area,
                                                                  ninety_five_perc_area=ninety_five_perc_area)
 
-    # iteration
     if mask is not None and cht_binary is not None:
         iterator = zip(y_pred, img, mask, image_path, cht_binary)
-
-    elif mask is None and cht_binary is not None:    
-          iterator = zip(y_pred, img, image_path, cht_binary)
+    elif mask is not None and cht_binary is None:
+        iterator = zip(y_pred, img, mask, image_path)
+    elif mask is None and cht_binary is not None:
+        iterator = zip(y_pred, img, image_path, cht_binary)
     else:
         iterator = zip(y_pred, img, image_path)
-        
-    
-    # iterate
+
     for items in iterator:
-        if mask is not None and cht_binary is not None:
+        if len(items) == 5:
             ypd, ig, mk, im_pth, cht_bin = items
-        elif mask is None and cht_binary is not None:    
-            ypd, ig, im_pth, cht_bin = items
-            mk = None
+        elif len(items) == 4:
+            if mask is not None and cht_binary is None:
+                ypd, ig, mk, im_pth = items
+                cht_bin = None
+            else:
+                ypd, ig, im_pth, cht_bin = items
+                mk = None
         else:
             ypd, ig, im_pth = items
             mk = None
-            cht_bin = None          
+            cht_bin = None
+        
         ## img/mask vars must be np.arrays
         img_name = os.path.basename(im_pth)
             
