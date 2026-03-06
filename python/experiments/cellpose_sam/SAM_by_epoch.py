@@ -376,6 +376,8 @@ def train_cellpose_SAM(
                                       save_prob_maps=False,
                                       save_fps_dir=None
                                       )
+                                      
+                            val_df.to_csv(save_dir / f"validation_results_{mdy}.csv", index=False)
                             break  # stop iterating epochs for this combo
 
                 derived["learning_rate"] = float(learning_rate) if learning_rate is not None else None
@@ -477,9 +479,11 @@ def main(argv: List[str] | None = None) -> str:
         use_cht=use_cht
     )
     print(csv_path)
-    return str(csv_path)
+    return 0
 
 
 ### supports both main function and and python - .py running 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+

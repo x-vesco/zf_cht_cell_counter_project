@@ -21,8 +21,9 @@ from zf_cht_cell_counter.training.losses import (
 
 from zf_cht_cell_counter.eval.metrics import (
   dice_by_threshold, 
-  compute_detected_cell_percentage
-)
+  compute_detected_cell_percentage, 
+  _dice_at_threshold,
+  )
 
 from zf_cht_cell_counter.postproc.mask_resize import gen_original_dimension_mask_batchwise
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
@@ -63,7 +64,7 @@ def test_unet(model_path,
     root_dir (str): file locations for images -- should have train + test folders inside
     output_path (str): path for csv of metrics on test images
     batch_size (int): number of images/masks per batch
-    fract_cell_threshold (float): Percentage of cell in mask threshold for counting cell as detected in CHT
+    fract_cell_threshold (float): DEPRECIATED -- NOW IF CENTER POINT IS IN CHT Percentage of cell in mask threshold for counting cell as detected in CHT
     mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
     save_prob_maps (bol): save the probability maps -- esp when computing for full image
@@ -105,10 +106,10 @@ def test_unet(model_path,
 
     
     # expanding output path
-    csv_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}.csv")
     metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
-    spec_output_csv = os.path.join(output_path,csv_save_name)
+    per_img_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_per_img_dice_met.csv")
     metric_output_csv = os.path.join(output_path,metric_save_name)
+    per_image_dice_best_csv = os.path.join(output_path,per_img_save_name)
     
     if validation:
         dataset_type = "validation"
@@ -174,6 +175,7 @@ def test_unet(model_path,
     model.load_state_dict(torch.load(model_path))
     
     ap_dfs = []
+    per_image_rows = []   
     ## for counting hspcs
     epoch_counts = None
     if mask_type == "hspc":
@@ -247,12 +249,14 @@ def test_unet(model_path,
             dc = dice_coefficient(y_pred, mask)
             
             if mask_type == "tail":
+                lefts, tops, rights, bottoms = padding[0], padding[1], padding[2], padding[3]
                 print(f"\n[Batch {idx}] Average Dice by threshold:")
+                
                 dice_by_thresh = dice_by_threshold(y_pred, mask, cellprob_thresholds)
                 for t, score in dice_by_thresh.items(): ## multiply by batch size
                     dice_sum[t] += score * mask.shape[0]
                     dice_n[t]   += mask.shape[0]
-                    
+                
             if mask_type == "hspc":
                 ap_metrics_df, _, _ = compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
@@ -286,59 +290,6 @@ def test_unet(model_path,
                     epoch_counts[t]["fp"] += int(rows[fp_col].sum())
                     epoch_counts[t]["fn"] += int(rows[fn_col].sum())
 
-    
-            # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-            lefts = padding[0]
-            tops = padding[1]
-            rights = padding[2]
-            bottoms = padding[3]
-            
-            test_all_cell_perc = []
-            for i in range(img.shape[0]):  # i in [0..batch_size-1]
-              
-                # computing single image dice -- connecting to csv of counts
-                single_dice = dice_coefficient(y_pred[i], mask[i])
-                single_dice = single_dice.detach().cpu().item()
-                single_image_path = os.path.basename(image_path[i])
-                # check if the current image exists in the DataFrame's "real_path" column
-                df_check = hspcs_count_df.with_columns(
-                    pl.col("real_path").is_in([single_image_path]).alias("contains")
-                )
-                
-                if df_check.select(pl.col("contains").any()).item():
-                  hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
-                  hspcs_comb = hspcs_row.with_columns([
-                        pl.lit(single_dice).alias("single_dice"),
-                        pl.lit(idx).alias("batch_idx"),
-                        pl.lit(i).alias("term_idx"),
-                        pl.lit("test").alias("train_test_type")
-                  ])
-                  hspcs_counts_df_list.append(hspcs_comb)
-                  # else:
-    
-                single_left = int(lefts[i].item())
-                single_top = int(tops[i].item())
-                single_right = int(rights[i].item())
-                single_bottom = int(bottoms[i].item())
-        
-                #  have one sample's in the form of integers:
-                single_padding = (single_left, single_top, single_right, single_bottom)
-                
-    
-                if needs_interpol:
-                  # pass  to 'compute_detected_cell_percentage'
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 fract_cell_threshold=0.7)
-                    if cell_perc is None:
-                        continue ## skip
-                    test_all_cell_perc.append(cell_perc)  
-            
-            if needs_interpol:
-                test_avg_cell_perc = sum(test_all_cell_perc) / len(test_all_cell_perc) if test_all_cell_perc else 0                      
-                test_running_cell_perc += test_avg_cell_perc
-                    
             test_running_loss += loss.item()
             test_running_dc += dc.item()
             
@@ -407,6 +358,58 @@ def test_unet(model_path,
     if mask_type == "hspc": 
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(metric_output_csv, index=False)
+    elif mask_type == "tail":
+      
+        # second pass -  per-image metrics at best_t 
+        per_image_rows = []
+        with torch.no_grad():
+            for (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in tqdm(test_loader, desc="Per-image @ best_t"):
+                img = img.float().to(device)
+                mask = mask.float().to(device)
+        
+                # forward (same logic you already use)
+                B, C, H_before, W_before = img.shape
+                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                    og_size = (int(post_proc_rescale), int(post_proc_rescale))
+                    img_in = F.interpolate(img, size=og_size, mode="bilinear", align_corners=False)
+                else:
+                    img_in = img
+        
+                y_pred_small = model(img_in)
+        
+                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                    y_pred = F.interpolate(y_pred_small, size=(H_before, W_before), mode="bilinear", align_corners=False)
+                else:
+                    y_pred = y_pred_small
+        
+                # padding tensors
+                lefts, tops, rights, bottoms = padding[0], padding[1], padding[2], padding[3]
+                for i in range(img.shape[0]):
+                    single_padding = (
+                        int(lefts[i].item()),
+                        int(tops[i].item()),
+                        int(rights[i].item()),
+                        int(bottoms[i].item()),
+                    )
+        
+                    single_dice = _dice_at_threshold(y_pred[i], mask[i], thr=best_t, device=device)
+        
+                    cell_frac = compute_detected_cell_percentage(
+                        mask=y_pred[i],
+                        image_path=image_path[i],
+                        padding=single_padding,
+                        threshold=float(best_t),
+                    )
+        
+                    per_image_rows.append({
+                        "image": os.path.basename(image_path[i]),
+                        "best_threshold": float(best_t),
+                        "single_dice": float(single_dice),
+                        "cell_detected_frac": None if cell_frac is None else float(cell_frac),
+                    })
+        
+        per_img_best_df = pd.DataFrame(per_image_rows)
+        per_img_best_df.to_csv(per_image_dice_best_csv, index=False)
         
     return float(best_t)    
 

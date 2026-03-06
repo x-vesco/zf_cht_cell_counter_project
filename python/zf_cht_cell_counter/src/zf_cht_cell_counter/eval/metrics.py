@@ -2,6 +2,7 @@ import os
 import numpy as np
 import torch
 from PIL import Image
+from typing import Optional
 
 from scipy.sparse import csr_matrix
 from scipy.optimize import linear_sum_assignment
@@ -159,6 +160,30 @@ def _true_positive(iou, th):
     return tp
 ####---------------------END OF CELLPOSE METRICS--------------------------######
 
+def _dice_at_threshold(y_logits_1hw: torch.Tensor, 
+                        y_true_1hw: torch.Tensor, 
+                        thr: float, 
+                        device="cuda") -> float:
+    """
+    Per-image dice where prediction is binarized by sigmoid(logits) >= thr.
+    Expects y_logits_1hw and y_true_1hw as (1,H,W) or (H,W).
+    """
+    y = y_logits_1hw.detach()
+    if y.ndim == 3:
+        y = y.squeeze(0)
+    prob = torch.sigmoid(y)
+    pred = (prob >= float(thr)).to(torch.float32)
+
+    t = y_true_1hw.detach()
+    if t.ndim == 3:
+        t = t.squeeze(0)
+    # ensure binary GT
+    t = (t > 0).to(torch.float32).to(device)
+
+    inter = torch.sum(pred * t)
+    denom = torch.sum(pred) + torch.sum(t)
+    return float((2.0 * inter + 1e-7) / (denom + 1e-7))
+
 def dice_by_threshold(prob_map: torch.Tensor, 
                      mask: torch.Tensor, 
                      thresholds = [0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9]):
@@ -180,10 +205,18 @@ def dice_by_threshold(prob_map: torch.Tensor,
         dice_scores[t] = dice.mean().item()
     return dice_scores
 
+def _to_bin_mask(y_logits: torch.Tensor, thr: float) -> np.ndarray:
+    """Convert 1xHxW or HxW logits to uint8 binary mask using sigmoid+thr."""
+    prob = torch.sigmoid(y_logits.detach())
+    if prob.ndim == 3:
+        prob = prob.squeeze(0)
+    return (prob >= float(thr)).to(torch.uint8).cpu().numpy()
+
 def compute_detected_cell_percentage(mask, 
                                     image_path: str, 
                                     padding: tuple[int, int, int, int],
-                                    fract_cell_threshold: float = 0.75):
+                                    threshold: Optional[float] = None,
+                                    device="cuda"):
     """
     Computes the % of cells in "_seg.npy" file that meet IoU threshold
     Note: "seg_npy needs to be in same folder as those that created DatSet
@@ -191,23 +224,14 @@ def compute_detected_cell_percentage(mask,
         mask: (as loaded by dataloader)
         image_path: (str) path of images -- passed thorugh dataloader
         padding(touple of 4 floats): tuple (left, top, right, bottom) for change in image height
-        fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
     Returns:
     detect_percentage (float): the % of detected cells at threshold for mask
     """
-    def cell_overlap(cell_mask, mask_pred):
-        height, width = cell_mask.shape
-        if cell_mask.shape != mask_pred.shape: 
-          raise ValueError("Mismatch between cell and prediction shape")
-          return 0
-        bool_cell_mask = (cell_mask > 0)
-        bool_mask_pred = (mask_pred > 0)
-        intersection = np.sum(np.logical_and(bool_mask_pred, bool_cell_mask)) ## intersection of binary 1s overlap
-        pred_size = np.sum(bool_cell_mask) # number of 1s in cell mask
-        return intersection / pred_size if pred_size > 0 else 0 
-
-    pred_mask = mask.cpu().detach().squeeze().numpy()
-    pred_mask = (pred_mask > 0).astype(np.uint8)
+    if threshold is not None:
+        pred_mask=_to_bin_mask(y_logits=mask, thr=threshold)
+    else:
+        pred_mask = mask.cpu().detach().squeeze().numpy()
+        pred_mask = (pred_mask > 0).astype(np.uint8)
 
     path_dir, filename = os.path.split(image_path)
     base, _ = os.path.splitext(filename)  # no original extension
@@ -242,3 +266,5 @@ def compute_detected_cell_percentage(mask,
             detected += 1
 
     return detected / float(cell_ids.size)
+
+

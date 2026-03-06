@@ -375,6 +375,8 @@ class RawResizeTransform:
                 x.unsqueeze(0), size=target_hw, mode="bilinear", align_corners=False
             ).squeeze(0)
 
+        x = torch.clamp(x, 0.0, 255.0).to(torch.uint8)
+        
         return x.detach().cpu().numpy()
       
 ## same resize function

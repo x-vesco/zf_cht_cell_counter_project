@@ -135,8 +135,6 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
     return inst_df
 ## -----------------------------------------------------------------------------
 
-
-
 ##---------------------------micro-sam epoch loop ------------------------------
 def microsam_epoch_loop(img_dir: str,
                         model_dir: str,

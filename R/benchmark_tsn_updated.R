@@ -3,6 +3,8 @@ library(Rtsne)
 library(gtools)
 library(colorspace)
 library(RColorBrewer)
+library(ComplexHeatmap)
+library(circlize)
 
 basedir <- "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/found_model_comparision/prelim_paper_viz/benchmark_comp"
 
@@ -10,19 +12,15 @@ cos_arr   <- read_csv(file.path(basedir, "embedding_cosine_matrix.csv"))
 all_embed <- read_csv(file.path(basedir, "embeddings.csv"))
 
 pick_farthest <- function(candidates, anchors, k = 5) {
-
   cand_lab <- as(hex2RGB(candidates), "LAB")@coords
   anc_lab  <- as(hex2RGB(anchors), "LAB")@coords
-
   dist_to <- function(X, y)
     sqrt(rowSums((X - matrix(y, nrow(X), 3, byrow = TRUE))^2))
 
     d_to_anchor <- apply(cand_lab, 1, function(v) {
     min(sqrt(rowSums((anc_lab - matrix(v, nrow(anc_lab), 3, byrow=TRUE))^2)))
   })
-
   picked <- character(0)
-
   for (i in seq_len(k)) {
     if (length(picked) == 0) {
       idx <- which.max(d_to_anchor)
@@ -61,8 +59,6 @@ all_embed2 <- all_embed %>%
     extra = "merge"
   ) %>%
   mutate(across(c(dataset, subdataset, name), ~na_if(.x, "")))
-
-library(tidyverse)
 
 trained_on <- list(
   chem_screen = c("chem_screen"),
@@ -121,6 +117,30 @@ pal <- c(
   setNames(chosen, setdiff(membership_levels, c("chem_screen", "keyence")))
 )
 
+
+mat_df <- membership %>%
+  transmute(
+    dataset,
+    micro_sam    = as.integer(micro_sam),
+    cellpose_sam = as.integer(cellpose_sam),
+    stardist     = as.integer(stardist),
+    membership_code
+  ) %>%
+  pivot_longer(c(micro_sam, cellpose_sam, stardist),
+               names_to = "model", values_to = "has") %>%
+  mutate(
+    model = factor(model, levels = c("micro_sam", "cellpose_sam", "stardist")),
+    dataset = fct_reorder(dataset, has, .fun = sum, .desc = TRUE)
+  )
+
+ggplot(mat_df, aes(x = model, y = dataset, fill = factor(has))) +
+  geom_tile(color = "grey70", linewidth = 0.2) +
+  scale_fill_manual(values = c(`0` = "white", `1` = "black"), guide = "none") +
+  labs(title = "Training membership matrix", x = NULL, y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid = element_blank())
+
+
 # ensure order matches factor levels
 pal <- pal[membership_levels]
 # cosine matrix
@@ -141,16 +161,26 @@ sampled_paths <- all_embed3 %>%
   ungroup() %>%
   pull(path)
 
-# subset matrix + embed table
-cos_sub   <- cos_max[sampled_paths, sampled_paths, drop = FALSE]
 embed_sub <- all_embed3 %>% filter(path %in% sampled_paths)
 
-# t-SNE on sampled points
-perp <- max(5, min(30, floor((nrow(cos_sub) - 1) / 3)))
-tsne_res <- Rtsne(cos_sub, perplexity = perp, check_duplicates = FALSE)
+X <- embed_sub %>%
+  column_to_rownames(var = "path") |>
+  select(where(is.numeric) & starts_with("e")) |>
+  as.matrix()
+
+set.seed(42)
+perp <- max(5, min(30, floor((nrow(X) - 1) / 3)))
+
+tsne_res <- Rtsne(
+  X,
+  perplexity = perp,
+  pca = TRUE,
+  check_duplicates = FALSE,
+  verbose = TRUE
+)
 
 tsne_points <- tibble(
-  path   = rownames(cos_sub),
+  path   = rownames(X),
   tsne_1 = tsne_res$Y[, 1],
   tsne_2 = tsne_res$Y[, 2]
 ) %>%

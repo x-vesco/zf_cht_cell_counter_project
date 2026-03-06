@@ -25,7 +25,8 @@ from zf_cht_cell_counter.training.losses import (
 
 from zf_cht_cell_counter.eval.metrics import (
   dice_by_threshold, 
-  compute_detected_cell_percentage
+  compute_detected_cell_percentage,
+  _dice_at_threshold,
 )
 
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
@@ -113,7 +114,7 @@ def train_unet(root_dir,
     batch_size = # of training samples in one pass to update weights
     learning_rate = step size of moving towards loss function -- default taken from Carvana ex.
     epochs (int): # of epochs or training iterations
-    fract_cell_threshold (float): Fraction of cell in mask threshold for counting cell as detected in CHT
+    fract_cell_threshold (float): DEPRECIATED NOW IF CELL CENTER IN CONSIDERED POSITIVE: Fraction of cell in mask threshold for counting cell as detected in CHT
     mask_type(str) : either "tail" or "hspc" -- different ground truths depending on model
     weighted_BCEWithLogitsLoss(bol): True for calculated greater weight for positive class due to imbalence
     starting_model(str): path to a previous model to start at those given weights 
@@ -125,9 +126,6 @@ def train_unet(root_dir,
     df_metrics(df, polar): polar df saved as csv that has loss, dcs for train test at each epoch
     *** also outputs two plots 1. dice over epcohs, 2. loss over epochs
     """
-    ## loading in pandas for csv of hspcs counts
-    hspcs_count_df = pl.read_csv('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_counted_images/combined_all_treatment_counts_cleaned_hspcs.csv')
-    
     # getting date to save in output names 
     date_mm_dd_yyyy = datetime.now().strftime("%m%d%Y")
     
@@ -135,7 +133,7 @@ def train_unet(root_dir,
     n_stagnent = 0
     ## for best checkpoint
     comp_score = 0
-    best_global_t = 0
+    best_global_t = 0.5
     
     poss_thresh = np.arange(0.20, 0.85, 0.05).tolist()
     if mask_type == "hspc":
@@ -148,12 +146,13 @@ def train_unet(root_dir,
     if root_base == "crop_and_rotated" or root_base == "validation" or root_base == "stitched" or root_base == "patches":
         root_base = f"{root_base}_{os.path.basename(os.path.dirname(root_dir))}"
       
-    save_name = (f"{implementation}_{mask_type}_{rgb_to_grey}_{aug_type}_{learning_rate}_{root_base}_loss_{loss_function}_chtonly{loss_cht_only}_{loss_weightmap_use}_{date_mm_dd_yyyy}")
-    save_pth = (f"{save_name}_ckpt.pth")
-    best_save_pth = f"best_{save_name}_ckpt.pth"
-    metric_csv = (f"{save_name}_met.csv")
-    ap_metrics_csv = (f"{save_name}_ap_metrics.csv")
-    hspcs_csv = (f"{save_name}_hspcs_dice.csv")
+    # expanding output path
+    run_id = f"{implementation}_{mask_type}_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}"
+    save_pth = f"{run_id}_ckpt.pth"
+    best_save_pth = f"best_{run_id}_ckpt.pth"
+    metric_csv = f"{run_id}_metrics.csv"
+    ap_metrics_csv = f"{run_id}_ap_metrics.csv"
+    per_img_save_name = f"{run_id}_per_img_best.csv"    
     
     print(f"aug_type = {aug_type}")
     if mask_type == "tail":
@@ -287,11 +286,8 @@ def train_unet(root_dir,
 
     train_losses = []
     train_dcs = []
-    train_cell_percs = []
     test_losses = []
     test_dcs = []
-    test_cell_percs = []
-    hspcs_counts_df_list = []
     ap_dfs = []
     epochs_list = []
 
@@ -299,7 +295,6 @@ def train_unet(root_dir,
         model.train()
         train_running_loss = 0.0
         train_running_dc = 0.0
-        train_running_cell_perc = 0.0
         n_cell_batches = 0      
         
         epochs_list.append(epoch+1)
@@ -381,61 +376,7 @@ def train_unet(root_dir,
                                       rgb_to_grey = rgb_to_grey,
                                       save_fps_dir = None)
                 ap_dfs.append(ap_metrics_df)
-                
-             # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-            pad = padding
-            if torch.is_tensor(pad):
-                # accept [B,4] or [4,B]
-                if pad.shape[0] == 4:
-                    lefts, tops, rights, bottoms = pad[0], pad[1], pad[2], pad[3]
-                else:
-                    lefts, tops, rights, bottoms = pad[:,0], pad[:,1], pad[:,2], pad[:,3]
-            else:
-                lefts, tops, rights, bottoms = pad  # list/tuple of 4 tensors
-
-            train_all_cell_perc = []
-  
-            for i in range(img.shape[0]):  # i in [0..batch_size-1]
-    
-                # computing single image dice -- connecting to csv of counts
-                single_dice = dice_coefficient(y_pred[i], mask[i])
-                single_dice = single_dice.detach().cpu().item()
-                single_image_path = os.path.basename(image_path[i])
-                # check if the current image exists in the DataFrame's "real_path" column
-                df_check = hspcs_count_df.with_columns(
-                    pl.col("real_path").is_in([single_image_path]).alias("contains")
-                )
-                
-                if df_check.select(pl.col("contains").any()).item():
-                  hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
-                  hspcs_comb = hspcs_row.with_columns([
-                        pl.lit(single_dice).alias("single_dice"),
-                        pl.lit(epoch).alias("epoch"),
-                        pl.lit(idx).alias("batch_idx"),
-                        pl.lit(i).alias("term_idx"),
-                        pl.lit("train").alias("train_test_type")
-                  ])
-                  hspcs_counts_df_list.append(hspcs_comb)
-
-                single_padding = (
-                    int(lefts[i].item()),
-                    int(tops[i].item()),
-                    int(rights[i].item()),
-                    int(bottoms[i].item()),
-                )
-                
-                cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                             image_path=image_path[i],
-                                                             padding=single_padding,
-                                                             fract_cell_threshold=0.7)
-            if cell_perc is None:
-                continue ## skip is None
-            train_all_cell_perc.append(cell_perc)
-          
-            if train_all_cell_perc:
-                batch_cell_perc = float(np.mean(train_all_cell_perc))
-                train_running_cell_perc += batch_cell_perc
-                n_cell_batches += 1
+            
 
             train_running_loss += loss.item()
             train_running_dc += dc.item()
@@ -444,11 +385,9 @@ def train_unet(root_dir,
             loss.backward()
             optimizer.step()
 
-        train_cell_perc = train_running_cell_perc / max(1, n_cell_batches)
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
         
-        train_cell_percs.append(train_cell_perc)
         train_losses.append(train_loss)
         train_dcs.append(train_dc) 
         
@@ -515,7 +454,8 @@ def train_unet(root_dir,
                         dice_n[t]   += mask.shape[0]
                         
                 if mask_type == "hspc":
-                    ap_metrics_df, _, _ = compare_instance_seg(y_pred=y_pred, 
+                    ap_metrics_df, _, _ = compare_instance_seg(
+                                          y_pred=y_pred, 
                                           img=img, 
                                           mask=mask_int, 
                                           image_path=image_path, 
@@ -548,74 +488,21 @@ def train_unet(root_dir,
                         epoch_counts[t]["fp"] += int(rows[fp_col].sum())
                         epoch_counts[t]["fn"] += int(rows[fn_col].sum())
 
-                # 'padding' is now a list of 4 Tensors or a Tensor of shape [4, batch_size].
-                lefts = padding[0]
-                tops = padding[1]
-                rights = padding[2]
-                bottoms = padding[3]
-                
-                test_all_cell_perc = []
-                for i in range(img.shape[0]):  # i in [0..batch_size-1]
-                  
-                    # computing single image dice -- connecting to csv of counts
-                    single_dice = dice_coefficient(y_pred[i], mask[i])
-                    single_dice = single_dice.detach().cpu().item()
-                    single_image_path = os.path.basename(image_path[i])
-                    # check if the current image exists in the DataFrame's "real_path" column
-                    df_check = hspcs_count_df.with_columns(
-                        pl.col("real_path").is_in([single_image_path]).alias("contains")
-                    )
-                    
-                    if df_check.select(pl.col("contains").any()).item():
-                      hspcs_row = hspcs_count_df.filter(pl.col("real_path") == single_image_path)
-                      hspcs_comb = hspcs_row.with_columns([
-                            pl.lit(single_dice).alias("single_dice"),
-                            pl.lit(epoch).alias("epoch"),
-                            pl.lit(idx).alias("batch_idx"),
-                            pl.lit(i).alias("term_idx"),
-                            pl.lit("test").alias("train_test_type")
-                      ])
-                      hspcs_counts_df_list.append(hspcs_comb)
-
-                    single_padding = (
-                        int(lefts[i].item()),
-                        int(tops[i].item()),
-                        int(rights[i].item()),
-                        int(bottoms[i].item()),
-                    )
-
-                    cell_perc = compute_detected_cell_percentage(mask=y_pred[i],
-                                                                 image_path=image_path[i],
-                                                                 padding=single_padding,
-                                                                 fract_cell_threshold=0.7)
-                                                                 
-                    if cell_perc is not None:
-                        test_all_cell_perc.append(cell_perc)  
-                
-                if test_all_cell_perc:
-                    test_batch_cell_perc = float(np.mean(test_all_cell_perc))
-                    test_running_cell_perc += test_batch_cell_perc
-                    n_cell_batches += 1
-                        
                 test_running_loss += loss.item()
                 test_running_dc += dc.item()
                 
             test_loss = test_running_loss / (idx + 1)
             test_dc = test_running_dc / (idx + 1)
-            test_cell_perc = test_running_cell_perc / max(1, n_cell_batches)                
-  
+
         test_losses.append(test_loss)
         test_dcs.append(test_dc)
-        test_cell_percs.append(test_cell_perc)
-        
+
         print("-" * 30)
         print(f"Training Loss EPOCH {epoch + 1}: {train_loss:.4f}")
         print(f"Training DICE EPOCH {epoch + 1}: {train_dc:.4f}")
-        print(f"Training Cell %epochs Cover {epoch + 1}: {train_cell_perc:.4f}")
         print("\n")
         print(f"Validation Loss EPOCH {epoch + 1}: {test_loss:.4f}")
         print(f"Validation DICE EPOCH {epoch + 1}: {test_dc:.4f}")
-        print(f"Validation Cell % Cover {epoch + 1}: {test_cell_perc:.4f}")
         print("-" * 30)
         
         ##  FINDING THE BEST CHPT
@@ -633,7 +520,6 @@ def train_unet(root_dir,
             score_name = "F1 at 0.5"
         print(f"Best threshold: {best_t:.2f}  ({score_name} = {best_score:.4f})")
 
-        ## NEEDS TO BE LAST -- IF NOT WILL BREAK PREMATRUALY 
         ## counts the number of times -- has not improved
         if epoch == 0:
             min_test_loss = min(test_losses) # making sure doesnt take current one
@@ -644,7 +530,7 @@ def train_unet(root_dir,
             torch.save(model.state_dict(), best_model_path)
             comp_score = best_score
             best_global_t = best_t
-
+            
         if test_loss < min_test_loss:
             n_stagnent = 0
         else:
@@ -652,6 +538,65 @@ def train_unet(root_dir,
         if n_stagnent >= number_non_improve:
             print(f"Epoch {epoch + 1} complete. Best loss: {min_test_loss:.4f}")
             break ## stop the training
+
+    ## unique_model_path
+    model_path = os.path.join(output_path,save_pth)
+
+    ## Saving the model
+    torch.save(model.state_dict(), model_path)
+    
+    if mask_type == "tail":
+        model.load_state_dict(torch.load(best_model_path))
+
+        per_image_rows = []
+        for idx, (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in enumerate(tqdm(test_loader, position=0, leave=True)):
+            
+            img = img.float().to(device)
+            mask = mask.float().to(device)
+  
+            # forward (same logic you already use)
+            B, C, H_before, W_before = img.shape
+            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                og_size = (int(post_proc_rescale), int(post_proc_rescale))
+                img_in = F.interpolate(img, size=og_size, mode="bilinear", align_corners=False)
+            else:
+                img_in = img
+    
+            y_pred_small = best_model(img_in)
+    
+            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
+                y_pred = F.interpolate(y_pred_small, size=(H_before, W_before), mode="bilinear", align_corners=False)
+            else:
+                y_pred = y_pred_small
+            
+            # padding tensors
+            lefts, tops, rights, bottoms = padding[0], padding[1], padding[2], padding[3]
+            
+            for i in range(img.shape[0]):
+                single_padding = (
+                    int(lefts[i].item()),
+                    int(tops[i].item()),
+                    int(rights[i].item()),
+                    int(bottoms[i].item()),
+                )
+                single_dice = _dice_at_threshold(y_pred[i], mask[i], thr=float(best_global_t), device=device)
+                cell_frac = compute_detected_cell_percentage(
+                    mask=y_pred[i],
+                    image_path=image_path[i],
+                    padding=single_padding,
+                    threshold=float(best_global_t),
+                )
+                per_image_rows.append({
+                    "image": os.path.basename(image_path[i]),
+                    "best_threshold": float(best_global_t),
+                    "single_dice": float(single_dice),
+                    "cell_detected_frac": None if cell_frac is None else float(cell_frac),
+                    "epoch": epoch
+                })
+                
+        per_img_best_df = pd.DataFrame(per_image_rows)
+        per_img_best_df.to_csv(os.path.join(output_path, per_img_save_name), index=False)                        
+
 
     # creating polar structure 
     df_loss_dc_export = pl.DataFrame({
@@ -662,23 +607,6 @@ def train_unet(root_dir,
         "test_dc": test_dcs
     })
   
-  
-    if train_cell_percs:  # only add these columns if they exist
-      df_loss_dc_export = df_loss_dc_export.with_columns(
-          pl.Series("train_cell_perc", train_cell_percs)
-      )
-    
-    if test_cell_percs:  # only add these columns if they exist
-      df_loss_dc_export = df_loss_dc_export.with_columns(
-          pl.Series("test_cell_perc", test_cell_percs)
-      )
-  
-    ## unique_model_path
-    model_path = os.path.join(output_path,save_pth)
-
-    ## Saving the model
-    torch.save(model.state_dict(), model_path)
-    
     ## unique output path for csv 
     metric_output_path = os.path.join(output_path,metric_csv)
     hspcs_count_output_path = os.path.join(output_path,hspcs_csv)
@@ -688,23 +616,6 @@ def train_unet(root_dir,
     df_loss_dc_export.write_csv(metric_output_path)
     print(f"Sucessful Loss/DICE csv {os.path.exists(metric_output_path)}")
 
-    
-    ## concentrate and then save hspcs count as csv
-    # first, determine a standard schema based on the first DataFrame
-    if hspcs_counts_df_list:
-        schema = hspcs_counts_df_list[0].schema
-        
-        # all df to same schema
-        hspcs_counts_df_list = [
-            i.cast(schema) for i in hspcs_counts_df_list
-        ]
-    
-        # Now concatenate
-        hspcs_counts_df = pl.concat(hspcs_counts_df_list, how="vertical")
-        hspcs_counts_df.write_csv(hspcs_count_output_path)
-    else:
-        print("hspcs_counts_df_list is empty. No export of hspcs counts.")
-    
     ## save ap_dfs panda to csv
     if mask_type == 'hspc': 
         metric_ap_df = pd.concat(ap_dfs)
@@ -718,7 +629,6 @@ def train_unet(root_dir,
         train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png"))})
         test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png"))})
 
-    
     save_dict = {
         # run info
         "date":  date_mm_dd_yyyy, 
@@ -765,14 +675,11 @@ def train_unet(root_dir,
         "best_test_loss": min(test_losses),
         "best_score": comp_score,
         "best_threshold": best_global_t,
-        "final_train_cell_perc": train_cell_percs[-1] if train_cell_percs else None,
-        "final_test_cell_perc": test_cell_percs[-1] if test_cell_percs else None,
-    
+
         # output paths
         "model_path": model_path,
         "best_model_path": best_model_path,
         "metric_csv": metric_output_path,
-        "hspcs_count_csv": hspcs_count_output_path,
         "ap_metrics_csv": ap_metrics_output_path
     }
     if  mask_type == "hspc":
