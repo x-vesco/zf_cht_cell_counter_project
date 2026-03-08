@@ -165,7 +165,7 @@ def _load_seg_npy(seg_path: Union[str, Path]) -> np.ndarray:
     y = np.asarray(y)
     if y.ndim != 2:
         raise ValueError(f"Expected 2D mask for {seg_path}, got shape {y.shape}")
-    return y.astype(np.int32, copy=False)
+    return y.astype(np.int16, copy=False)
 
 def resize_instance_mask_to_hw(mask_hw: np.ndarray, hw: Tuple[int, int]) -> np.ndarray:
     """Nearest-neighbor resize for instance-labeled masks."""
@@ -185,7 +185,7 @@ def save_tensor_lists(
     remove_empty: bool = False,
     return_cht_seg: bool = False,
     return_img_paths: bool = False,
-    return_cached_label_paths: bool = False,   # <--- NEW
+    return_cached_label_paths: bool = False,   
 ) -> Union[
     Tuple[List[torch.Tensor], List[np.ndarray]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray]],
@@ -353,17 +353,18 @@ class RawResizeTransform:
         self.final_hw = final_hw
         self.scale_factor = scale_factor
 
-    def __call__(self, x: Union[torch.Tensor,np.ndarray]) -> np.ndarray:
+    def __call__(self, x: Union[torch.Tensor, np.ndarray]) -> np.ndarray:
         if x.ndim != 3:
             raise ValueError(f"Expected CHW, got {tuple(x.shape)}")
 
-        # ---- raw -> torch CHW float32
         if isinstance(x, np.ndarray):
             x = torch.from_numpy(x)
-        x = x.to(torch.float32)
-        
+
+        if x.dtype != torch.uint8:
+            x = x.to(torch.uint8)
+
         if self.rgb_to_grey not in ("none", "rgb"):
-            x = rgb_to_one_channel(x, self.rgb_to_grey)  # CHW
+            x = rgb_to_one_channel(x, self.rgb_to_grey)  
 
         target_hw = target_hw_from_params(
             (int(x.shape[1]), int(x.shape[2])),
@@ -371,14 +372,13 @@ class RawResizeTransform:
             scale_factor=self.scale_factor,
         )
         if target_hw is not None:
+            x = x.to(torch.float32)
             x = F.interpolate(
                 x.unsqueeze(0), size=target_hw, mode="bilinear", align_corners=False
             ).squeeze(0)
+            x = torch.clamp(x, 0.0, 255.0).to(torch.uint8)
 
-        x = torch.clamp(x, 0.0, 255.0).to(torch.uint8)
-        
-        return x.detach().cpu().numpy()
-      
+        return x.cpu().numpy()      
 ## same resize function
 class LabelResizeTransform:
     def __init__(
@@ -401,11 +401,11 @@ class LabelResizeTransform:
             scale_factor=self.scale_factor,
         )
         if target_hw is None:
-            return y.astype(np.int32, copy=False)
+            return y.astype(np.uint16, copy=False)
 
         yt = torch.from_numpy(y).unsqueeze(0).unsqueeze(0).to(torch.float32) 
         yt = F.interpolate(yt, size=target_hw, mode="nearest")
-        return yt.squeeze(0).squeeze(0).to(torch.int32).cpu().numpy()
+        return yt.squeeze(0).squeeze(0).to(torch.uint16).cpu().numpy()
 
 def build_dir_lists(
         test_dir: Union[str, Path], 

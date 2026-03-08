@@ -1,7 +1,7 @@
 ## training same combined data on micro-sam finetuned model 
 ## CONDA ENV -- micro-sam_env --- just ran -- conda install -c conda-forge micro_sam
 ## source:: https://github.com/computational-cell-analytics/micro-sam/blob/master/notebooks/sam_finetuning.ipynb
-
+import gc
 import os
 import sys
 import json
@@ -233,6 +233,7 @@ def microsam_epoch_loop(img_dir: str,
             with_segmentation_decoder=train_instance_segmentation,
             device=device
         )
+        
         inst_df = inst_seg_dir_wise(dir_path=test_dir, 
                                     chw_np_raws=test_chw_np_raws,
                                     label_nps=test_label_nps,
@@ -249,6 +250,10 @@ def microsam_epoch_loop(img_dir: str,
         tot_tp = inst_df["tp"].sum()
         tot_fp = inst_df["fp"].sum()
         tot_fn = inst_df["fn"].sum()
+        del inst_df
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()        
         tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
         tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
         tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
@@ -278,6 +283,10 @@ def microsam_epoch_loop(img_dir: str,
                                     device = device,
                                     thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
                     val_df.to_csv(val_path)
+                    del val_df
+                    gc.collect()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()                    
                 return ## stop training    
               
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
@@ -296,6 +305,13 @@ def microsam_epoch_loop(img_dir: str,
                         device = device,
                         thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
         val_df.to_csv(val_path)
+        del val_df
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+              
+    return ## stop training    
+
         
 
 def build_parser() -> argparse.ArgumentParser:
@@ -420,7 +436,7 @@ def cli(args: argparse.Namespace):
                                 scale_factor=scale_factor,
     )
 
-    train_raw_tensor_list, train_label_np_list, train_img_paths, train_label_img_paths = save_tensor_lists(
+    _, _, train_label_img_paths = save_tensor_lists(
         search_dir=img_dir / "train",
         normalize01=False,
         remove_empty=True,
@@ -428,7 +444,7 @@ def cli(args: argparse.Namespace):
         return_cached_label_paths=True,
     )
     
-    test_raw_tensor_list, test_label_np_list, test_img_paths, test_label_img_paths = save_tensor_lists(
+    _, _, test_img_paths, test_label_img_paths = save_tensor_lists(
         search_dir=img_dir / "test",
         normalize01=False,
         remove_empty=True,
@@ -448,7 +464,7 @@ def cli(args: argparse.Namespace):
         shuffle=True,
         raw_transform=callable_raw_transform,
         label_transform=callable_label_transform,
-        sampler=MinInstanceSampler(min_num_instances=1),
+        sampler=MinInstanceSampler(min_num_instances=2),
         max_sampling_attempts=500,
         min_size=4,
         is_multi_tensor=False,
@@ -466,7 +482,7 @@ def cli(args: argparse.Namespace):
         shuffle=True,
         raw_transform=callable_raw_transform,
         label_transform=callable_label_transform,
-        sampler=MinInstanceSampler(min_num_instances=1),
+        sampler=MinInstanceSampler(min_num_instances=2),
         max_sampling_attempts=500,
         min_size=4,
         is_multi_tensor=False,

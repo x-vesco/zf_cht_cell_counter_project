@@ -16,6 +16,7 @@ from PIL import Image
 from pathlib import Path
 from tqdm import trange
 from time import gmtime, strftime
+import gc 
 
 import random
 import shutil
@@ -97,8 +98,8 @@ def train_cellpose_SAM(
     epoch_interval: int = 10,
     f_one_nonimprove: int = 50,
     batch_size: int = 4,
-    flow_thresholds: Sequence[float] = (0.4, 0.7, 1.0),
-    cellprob_thresholds: Sequence[float] = (-1.0, -0.5, 0.0),
+    flow_thresholds: Sequence[float] = (0.4, 0.7),
+    cellprob_thresholds: Sequence[float] = (-0.5, 0.0),
     learning_rates: Sequence[float] = (5e-5,),
     weight_decay: float = 0.01,
     final_hw: Optional[int] = None,
@@ -287,15 +288,32 @@ def train_cellpose_SAM(
                         model_name="latest.ph"
                     )
                    
-                    model = models.CellposeModel(gpu=True, pretrained_model=new_model_path)
-                                                           
-                    test_pred_masks, test_flows, test_styles = model.eval( 
-                        test_data,
-                        min_size = min_size,
-                        flow_threshold=flow_threshold,
-                        cellprob_threshold=cellprob_threshold
-                    )
-                  
+                    model = models.CellposeModel(gpu=True, pretrained_model=str(new_model_path))
+                    
+                    test_pred_masks = []
+                    for idx, img in enumerate(test_data):
+
+                        pred, _, _ = model.eval(
+                            img,
+                            min_size=3,
+                            flow_threshold=flow_threshold,
+                            cellprob_threshold=cellprob_threshold,
+                        )
+                        pred = pred.astype(np.int32, copy=False)
+                    
+                        if validation and (test_mask_data is not None):
+                            cht_mask = test_mask_data[idx]
+                            mask_bin = (cht_mask > 0).astype(np.int32)
+                        else:
+                            mask_bin = None
+                    
+                        if mask_bin is not None:
+                            pred = pred * mask_bin
+                        test_pred_masks.append(pred)
+                        del pred
+                        if idx % 10 == 0 and torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+        
                     ## needs to be global variable for subsequent for loop
                     thresholds = [0.25, 0.5, 0.75]
                   
@@ -308,6 +326,10 @@ def train_cellpose_SAM(
 
                     prec_results = flatten_average_precision(test_labels, test_pred_masks, thresholds = thresholds)
             
+                    del test_pred_masks
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                        
                     result_dict = {
                         'training_directory': os.path.basename(img_dir),
                         'n_train': len(tr_roots),
@@ -354,7 +376,7 @@ def train_cellpose_SAM(
                         if non_improve >= temperance:
                             print(f"Early stop at epoch chunk={epoch}; best AP@0.5={best_score:.4f} at epoch={best_epoch}")
                             
-                            val_preds, test_flows, test_styles = model.eval( 
+                            val_preds, _, _ = model.eval( 
                                     val_data,
                                     min_size = min_size,
                                     flow_threshold=flow_threshold,
@@ -376,8 +398,10 @@ def train_cellpose_SAM(
                                       save_prob_maps=False,
                                       save_fps_dir=None
                                       )
-                                      
                             val_df.to_csv(save_dir / f"validation_results_{mdy}.csv", index=False)
+                            del val_preds, val_df
+                            if torch.cuda.is_available():
+                                torch.cuda.empty_cache()
                             break  # stop iterating epochs for this combo
 
                 derived["learning_rate"] = float(learning_rate) if learning_rate is not None else None
@@ -389,12 +413,21 @@ def train_cellpose_SAM(
                                 derived=derived, 
                                 manifests=manifests, 
                                 )
+                                
+                del model
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
             
     # convert results to a DataFrame
     results_df = pd.DataFrame(results)
             
     # Save results to a CSV file
     results_df.to_csv(output_csv, index=False)
+
+
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()    
     
     return output_csv
 

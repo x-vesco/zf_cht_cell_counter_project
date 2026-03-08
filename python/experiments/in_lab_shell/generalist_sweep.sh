@@ -11,7 +11,7 @@ set -u
 #   PERCENTS="50 75 100"                # percent sweep values
 #   CELLPOSE_GENERALIST_DIAMETER=30      # 100% baseline for cellpose_sam
 #   MICROSAM_GENERALIST_DIAMETER=30      # 100% baseline for micro_sam
-#   STARDIST_GENERALIST_DIAMETER=30      # 100% baseline for stardist
+#   STARDIST_GENERALIST_DIAMETER=22.0      # 100% baseline for stardist
 #   MAX_EPOCHS=500 EPOCH_INTERVAL=10 F_ONE_NONIMPROVE=50 BATCH_SIZE=3
 #   RGB_TO_GREY=pick_red FINAL_HW= SCALE_FACTOR= NO_CHT=0
 #   DRY_RUN=1                            # print commands only
@@ -39,15 +39,14 @@ fi
 
 MAX_EPOCHS="${MAX_EPOCHS:-500}"
 EPOCH_INTERVAL="${EPOCH_INTERVAL:-10}"
-F_ONE_NONIMPROVE="${F_ONE_NONIMPROVE:-30}"
-BATCH_SIZE="${BATCH_SIZE:-3}"
+F_ONE_NONIMPROVE="${F_ONE_NONIMPROVE:-50}"
 RGB_TO_GREY="${RGB_TO_GREY:-pick_red}"
 FINAL_HW="${FINAL_HW:-}"
 SCALE_FACTOR="${SCALE_FACTOR:-}"
 NO_CHT="${NO_CHT:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
-IMG_TYPE="${IMG_TYPE:-keyence}
+IMG_TYPE="${IMG_TYPE:-keyence}"
 
 CELLPOSE_GENERALIST_DIAMETER="${CELLPOSE_GENERALIST_DIAMETER:-30.0}"
 MICROSAM_GENERALIST_DIAMETER="${MICROSAM_GENERALIST_DIAMETER:-30.0}"
@@ -56,6 +55,9 @@ STARDIST_GENERALIST_DIAMETER="${STARDIST_GENERALIST_DIAMETER:-22.0}"
 CELLPOSE_CONDA_ENV="${CELLPOSE_CONDA_ENV:-"tail_label"}"
 MICROSAM_CONDA_ENV="${MICROSAM_CONDA_ENV:-"micro-sam_env"}"
 STARDIST_CONDA_ENV="${STARDIST_CONDA_ENV:-"sdst_env"}"
+
+CELLPOSE_GENERALIST_BATCH_SIZE="${CELLPOSE_GENERALIST_BATCH_SIZE:-4}"
+MICROSAM_GENERALIST_BATCH_SIZE="${MICROSAM_GENERALIST_BATCH_SIZE:-2}"
 
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 read -r -a PERCENTS <<< "$PERCENTS_STR"
@@ -86,10 +88,19 @@ run_one() {
   local pct="$2"
 
   local base_diameter=""
+  local batch_size=""
   case "$model" in
-    cellpose_sam) base_diameter="$CELLPOSE_GENERALIST_DIAMETER" ;;
-    micro_sam)    base_diameter="$MICROSAM_GENERALIST_DIAMETER" ;;
-    stardist)     base_diameter="$STARDIST_GENERALIST_DIAMETER" ;;
+    cellpose_sam)
+      base_diameter="$CELLPOSE_GENERALIST_DIAMETER"
+      batch_size="$CELLPOSE_GENERALIST_BATCH_SIZE"
+      ;;
+    micro_sam)
+      base_diameter="$MICROSAM_GENERALIST_DIAMETER"
+      batch_size="$MICROSAM_GENERALIST_BATCH_SIZE"
+      ;;
+    stardist)
+      base_diameter="$STARDIST_GENERALIST_DIAMETER"
+      ;;
     *)
       echo "[ERROR] Unknown model: $model"
       return 1
@@ -110,7 +121,6 @@ run_one() {
     --max_epochs "$MAX_EPOCHS"
     --epoch_interval "$EPOCH_INTERVAL"
     --f_one_nonimprove "$F_ONE_NONIMPROVE"
-    --batch_size "$BATCH_SIZE"
     --rgb_to_grey "$RGB_TO_GREY"
     --goal_diameter "$goal_diameter"
   )
@@ -131,17 +141,17 @@ run_one() {
     cellpose_sam)
       conda_env="$CELLPOSE_CONDA_ENV"
       if [[ -n "$conda_env" ]]; then
-        cmd=(conda run -n "$conda_env" python "$REPO_ROOT/python/experiments/cellpose_sam/SAM_by_epoch.py" "${common_args[@]}" --starting_model "${CELLPOSE_STARTING_MODEL:-cpsam}")
+        cmd=(conda run -n "$conda_env" python "$REPO_ROOT/python/experiments/cellpose_sam/SAM_by_epoch.py" "${common_args[@]}" --starting_model "${CELLPOSE_STARTING_MODEL:-cpsam}" --batch_size "$batch_size")
       else
-        cmd=(python "$REPO_ROOT/python/experiments/cellpose_sam/SAM_by_epoch.py" "${common_args[@]}" --starting_model "${CELLPOSE_STARTING_MODEL:-cpsam}")
+        cmd=(python "$REPO_ROOT/python/experiments/cellpose_sam/SAM_by_epoch.py" "${common_args[@]}" --starting_model "${CELLPOSE_STARTING_MODEL:-cpsam}" --batch_size "$batch_size")
       fi
       ;;
     micro_sam)
       conda_env="$MICROSAM_CONDA_ENV"
       if [[ -n "$conda_env" ]]; then
-        cmd=(conda run -n "$conda_env" python "$REPO_ROOT/python/experiments/micro_sam/ms_train.py" "${common_args[@]}" --model_type "${MICROSAM_MODEL_TYPE:-vit_b_lm}" --img_dir_name "${MICROSAM_IMG_DIR_NAME:-microsam_imgs}")
+        cmd=(conda run -n "$conda_env" python "$REPO_ROOT/python/experiments/micro_sam/ms_train.py" "${common_args[@]}" --model_type "${MICROSAM_MODEL_TYPE:-vit_b_lm}" --img_dir_name "${MICROSAM_IMG_DIR_NAME:-microsam_imgs}" --batch_size "$batch_size")
       else
-        cmd=(python "$REPO_ROOT/python/experiments/micro_sam/ms_train.py" "${common_args[@]}" --model_type "${MICROSAM_MODEL_TYPE:-vit_b_lm}" --img_dir_name "${MICROSAM_IMG_DIR_NAME:-microsam_imgs}")
+        cmd=(python "$REPO_ROOT/python/experiments/micro_sam/ms_train.py" "${common_args[@]}" --model_type "${MICROSAM_MODEL_TYPE:-vit_b_lm}" --img_dir_name "${MICROSAM_IMG_DIR_NAME:-microsam_imgs}" --batch_size "$batch_size")
       fi
       ;;
     stardist)

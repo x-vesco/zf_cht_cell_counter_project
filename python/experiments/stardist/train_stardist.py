@@ -266,7 +266,7 @@ def stardist_epoch_loop(model_dir: str,
                                                save_fps_dir = None)
     val_df.to_csv(val_path)
     test_df.to_csv(test_path)
-    return model, test_df
+    return model, test_df, med_cell_area, ninety_five_perc_area
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Finetune a pre-trained model for HSPC segmentation using Stardist')
@@ -280,8 +280,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help="model name used in .ph file")
     parser.add_argument('--starting_stardist_model', metavar='start_mod', type=str, default="2D_versatile_fluo",
                         help="starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)")
-    parser.add_argument('--batch_size', type=int, default=3,
-                        help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
     parser.add_argument(
         '--rgb_to_grey',
         choices=['rgb', 'none','stdgreyconv', 'auto', 'pick_red', 'pick_green', 'pick_blue'],
