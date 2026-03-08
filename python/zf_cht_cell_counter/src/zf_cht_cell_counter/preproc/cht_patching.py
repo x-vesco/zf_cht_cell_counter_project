@@ -27,11 +27,21 @@ from zf_cht_cell_counter.training.weight_adj_area import (
 
 from zf_cht_cell_counter.utils.viz import (
     plot_patch_boxes,
+    get_patch_colors,
     export_patch_svgs, 
     export_unrotated_bbox_svg,
     save_raw_gt_panel_png,
-    save_gt_png
+    save_gt_png,
+    save_rgb_png
 )
+
+## plotting hyperperams 
+PATCH_CMAP = "tab20"
+EXCLUDED_COLS = ["#B8860B", "#E41A1C"]
+IMG_ALPHA = 0.4
+BDR_ALPHA = 0.2
+BDR_FRAC = 1/32
+
 def find_img_strides(img_width,
                     patch_height,
                     min_prop_overlap = None,
@@ -67,6 +77,9 @@ def create_crops(img,
                  patch_label_viz_dir: Optional[str] = None,
                  label_color_viz_dir: Optional[str] = None,
                  label_bw_viz_dir: Optional[str] = None,
+                 rgb_border_viz_dir: Optional[str] = None,
+                 excluded_patch_hex_colors = EXCLUDED_COLS,
+                 cmap_name: str = PATCH_CMAP, 
                  ):
 
     half_cht_dim = cht_final_dim // 2
@@ -140,7 +153,13 @@ def create_crops(img,
         crop_and_pad_cell_seg = np.pad(crop_cell_seg, ((pad_minr, pad_maxr), (pad_minc, pad_maxc)), mode = 'constant')
         assert crop_and_pad_mask.shape == crop_and_pad_cell_seg.shape, \
             f"Shape mismatch: mask {crop_and_pad_mask.shape} vs seg {crop_and_pad_cell_seg.shape}"
-
+    
+    patch_colors = get_patch_colors(
+        len(stride_pairs),
+        cmap_name=cmap_name,
+        excluded_hex=excluded_patch_hex_colors,
+    )
+    
     for idx, p in enumerate(stride_pairs):
         patch_suffix = f"_p{idx:02d}"
         if crop_and_pad_img.ndim == 2: ## greyscale
@@ -202,24 +221,40 @@ def create_crops(img,
                                   gt_labels=patch_seg_npy,     
                                   save_path=viz_panel_path,
                                   gap_px=2,
-                                  seed=42
+                                  seed=42, 
+                                  border_color=patch_colors[idx],
+                                  border_frac=BDR_FRAC,
                                   )
+
         if label_color_viz_dir is not None:
             viz_col_label_path = os.path.join(label_color_viz_dir,f"{root_name}{patch_suffix}.png")
             save_gt_png(gt_labels=patch_seg_npy,     
                         save_path=viz_col_label_path,
                         instance_color=True,
-                        seed=42
+                        seed=42, 
+                        border_color=patch_colors[idx],
+                        border_frac=BDR_FRAC,
+                        border_alpha=BDR_ALPHA,
                         )
         if label_bw_viz_dir is not None:
             viz_bw_label_path = os.path.join(label_bw_viz_dir,f"{root_name}{patch_suffix}.png")
             save_gt_png(gt_labels=patch_seg_npy,     
                         save_path=viz_bw_label_path,
                         instance_color=False,
-                        seed=42
+                        seed=42,
+                        border_color=patch_colors[idx],
+                        border_frac=BDR_FRAC,
+                        border_alpha=BDR_ALPHA,
                         )
                             
-
+        if rgb_border_viz_dir is not None:
+            viz_rgb_border_path = os.path.join(rgb_border_viz_dir, f"{root_name}{patch_suffix}.png")
+            save_rgb_png(rgb_img=patch_img_uint8,
+                        save_path=viz_rgb_border_path,
+                        border_frac=BDR_FRAC,
+                        border_alpha = IMG_ALPHA,
+                        )
+            
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
                       aug_type: Optional[str] = None,
@@ -236,6 +271,9 @@ def dir_image_proc_cht(root_dir,
                       patch_label_viz_dir: Optional[str] = None, 
                       label_color_viz_dir: Optional[str] = None,
                       label_bw_viz_dir: Optional[str] = None,
+                      rgb_border_viz_dir: Optional[str] = None,
+                      excluded_patch_hex_colors = EXCLUDED_COLS,
+                      cmap_name: str = PATCH_CMAP, 
                       ):
   """
   root_dir (str):
@@ -614,37 +652,52 @@ def dir_image_proc_cht(root_dir,
           rot_angle_true=float(rot_angle_true),
           root_name_spec=root_name_spec,
           root_name=root_name,
-          patch_bbox_svg_dir=patch_bbox_svg_dir
+          patch_bbox_svg_dir=patch_bbox_svg_dir, 
+          excluded_hex=excluded_patch_hex_colors,
+          cmap_name=cmap_name,
           )
 
       if print_img:
+          from pathlib import Path
           import matplotlib.pyplot as plt
-          fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)
+  
+          fig, ax = plt.subplots()
       
-          # reloading original image
-          img = Image.open(img_path)
-          axes[0].imshow(img_np)
-          axes[0].set_title("Original Image")
-          axes[0].axis('off')
+          ax.imshow(crop_and_pad_img)
+          plot_patch_boxes(
+              ax,
+              stride_pairs,
+              patch_height,
+              cht_final_dim,
+              excluded_hex=excluded_patch_hex_colors,
+          )
+          ax.axis("off")
       
-          # 2) Fish & CHT centroids
-          axes[1].imshow(bw, cmap="gray")
-          axes[1].plot(x_fish, y_fish, 'r+', ms=12, mew=2, label='Fish centroid')
-          axes[1].plot(x_mask, y_mask, 'bo', ms=8, mew=2, label='CHT centroid')
-          axes[1].legend(loc='lower right')
-          axes[1].set_title("Centroids on Body Mask")
-          axes[1].axis('off')
-      
-          # 3) Cropped & rotated mask with patch boxes
-          axes[2].imshow(crop_and_pad_img)
-          plot_patch_boxes(axes[2], stride_pairs, patch_height, cht_final_dim)
-          axes[2].set_title("Mask with Patch Windows")
-          axes[2].axis('off')
-      
+          p = Path(new_image_path)
+          save_path = str(p.with_name(f"{p.stem}_croprot.png"))
+          fig.savefig(save_path, dpi=300, bbox_inches="tight")
+          plt.close(fig)
+    
           # Save figure
           save_path = new_image_path.replace(".png", "_croprot.png")
-          plt.savefig(save_path, dpi=300)
+          fig.savefig(save_path, dpi=600, bbox_inches="tight")
           plt.close(fig)
+
+          ##OLD VISUALIZATION TO ASSURE WORKING CORRECTLY 
+          # fig, axes = plt.subplots(1, 3, figsize=(20, 5), constrained_layout=True)
+          # reloading original image
+          #img = Image.open(img_path)
+          # axes[0].imshow(img_np)
+          # axes[0].set_title("Original Image")
+          # axes[0].axis('off')
+          # 
+          # # 2) Fish & CHT centroids
+          # axes[1].imshow(bw, cmap="gray")
+          # axes[1].plot(x_fish, y_fish, 'r+', ms=12, mew=2, label='Fish centroid')
+          # axes[1].plot(x_mask, y_mask, 'bo', ms=8, mew=2, label='CHT centroid')
+          # axes[1].legend(loc='lower right')
+          # axes[1].set_title("Centroids on Body Mask")
+          # axes[1].axis('off')
 
   if "roi_meta_rows" in locals() and roi_meta_rows:
       roi_meta_df = pd.DataFrame(roi_meta_rows)

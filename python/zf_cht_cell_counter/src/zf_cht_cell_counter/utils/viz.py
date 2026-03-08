@@ -1,10 +1,106 @@
 from pathlib import Path
 from PIL import Image
 import numpy as np
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Sequence
 import os
 
+## from Codex -- 
+def _hex_to_rgb01(hex_color: str) -> np.ndarray:
+    c = hex_color.strip().lstrip("#")
+    if len(c) != 6:
+        raise ValueError(f"Expected 6-char hex color, got: {hex_color}")
+    
+    return np.array([int(c[i : i + 2], 16) / 255.0 for i in (0, 2, 4)], dtype=np.float32)
+
+def get_patch_colors(
+    n_patches: int,
+    cmap_name: str = "tab20",
+    excluded_hex: Optional[Sequence[str]] = None,
+    candidate_pool: int = 256,
+) -> List[Tuple[float, float, float, float]]:
+    """
+    Return deterministic RGBA colors for patch indices [0, n_patches).
+    excluded_hex represents keyence + chemscreen images
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    
+    ## does not need color scheme
+    if n_patches <= 0:
+        return []
+
+    cmap = plt.get_cmap(cmap_name)
+    n_candidates = max(int(candidate_pool), n_patches + 8)
+    candidates = np.asarray([cmap(i / max(1, n_candidates - 1)) for i in range(n_candidates)], dtype=np.float32)
+
+    keep_idx = np.arange(n_candidates)
+    if excluded_hex:
+        remove_idx = set()
+        cand_rgb = candidates[:, :3]
+        for hx in excluded_hex:
+            target = _hex_to_rgb01(hx)
+            d2 = np.sum((cand_rgb - target[None, :]) ** 2, axis=1)
+            for idx in np.argsort(d2):
+                if int(idx) not in remove_idx:
+                    remove_idx.add(int(idx))
+                    break
+        keep_idx = np.array([i for i in range(n_candidates) if i not in remove_idx], dtype=int)
+
+    if keep_idx.size == 0:
+        keep_idx = np.arange(n_candidates)
+
+    if n_patches == 1:
+        return [tuple(candidates[int(keep_idx[0])])]
+
+    pick = np.linspace(0, keep_idx.size - 1, n_patches).round().astype(int)
+    return [tuple(candidates[int(keep_idx[i])]) for i in pick]
+
+def _add_colored_border(
+    img_rgb: np.ndarray,
+    border_color: Tuple[float, float, float, float] | Tuple[float, float, float],
+    border_frac: float,
+    border_alpha: Optional[float] = None,
+) -> np.ndarray:
+    """Add a border with optional alpha."""
+    out = np.asarray(img_rgb).copy()
+    if out.ndim != 3 or out.shape[2] != 3:
+        raise ValueError(f"Expected RGB image with shape (H,W,3), got {out.shape}")
+
+    h, w = out.shape[:2]
+    border_px = max(1, int(round(min(h, w) * float(border_frac))))
+
+    color_arr = np.asarray(border_color, dtype=np.float32)
+    if color_arr.size < 3:
+        raise ValueError("border_color must contain at least 3 channels (RGB)")
+
+    border_rgb = np.clip(color_arr[:3], 0.0, 1.0) * 255.0
+    if border_alpha is None:
+        border_alpha = float(color_arr[3]) if color_arr.size >= 4 else 1.0
+    a = float(np.clip(border_alpha, 0.0, 1.0))
+
+    def _paint(region: np.ndarray) -> np.ndarray:
+        if a >= 1.0:
+            region[...] = border_rgb.astype(np.uint8)
+            return region
+        blended = ((1.0 - a) * region.astype(np.float32)) + (a * border_rgb[None, None, :])
+        region[...] = np.clip(blended, 0, 255).astype(np.uint8)
+        return region
+
+    _paint(out[:border_px, :, :])
+    _paint(out[-border_px:, :, :])
+    _paint(out[:, :border_px, :])
+    _paint(out[:, -border_px:, :])
+    return out
+  
+def rgba_to_hex(color: Tuple[float, float, float, float] | Tuple[float, float, float]) -> str:
+    rgb = np.asarray(color[:3], dtype=np.float32)
+    rgb = np.clip(rgb, 0.0, 1.0)
+    rgb255 = (rgb * 255.0).astype(np.uint8)
+    return f"#{rgb255[0]:02x}{rgb255[1]:02x}{rgb255[2]:02x}"
+
 def randomized_label_map(label_image: np.ndarray, seed: int = 42, cmap_name="hsv"):
+    
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -65,15 +161,20 @@ def create_stack_img(img_png_path, down_path="stitched", cell_seg_ext="_cellseg.
 
     return stacked
 
-def plot_patch_boxes(ax, stride_pairs, patch_height, cht_final_dim, alpha=0.5):
-    import matplotlib.pyplot as plt
+def plot_patch_boxes(
+    ax,
+    stride_pairs,
+    patch_height,
+    cht_final_dim,
+    alpha=0.5,
+    excluded_hex: Optional[Sequence[str]] = None,
+    cmap_name: str = "tab20", 
+    ):
     from matplotlib.patches import Rectangle
     
     y0 = (cht_final_dim - patch_height) // 2
-    
-    # Choose a categorical colormap with enough distinct colors
-    cmap = plt.get_cmap("tab20") 
-    colors = [cmap(i / max(1, len(stride_pairs)-1)) for i in range(len(stride_pairs))]
+
+    colors = get_patch_colors(len(stride_pairs), cmap_name=cmap_name, excluded_hex=excluded_hex)
     
     for idx, (start_x, end_x) in enumerate(stride_pairs):
         ax.add_patch(Rectangle(
@@ -95,12 +196,22 @@ def rotate_xy_about_center(x: float, y: float, cx: float, cy: float, angle_deg: 
     yr = cy + (sin_t * dx + cos_t * dy)
     return xr, yr
 
+def rotate_xy_about_center(x: float, y: float, cx: float, cy: float, angle_deg: float):
+    """Rotate (x, y) around (cx, cy) by angle_deg in image coordinates."""
+    theta = np.deg2rad(angle_deg)
+    cos_t, sin_t = np.cos(theta), np.sin(theta)
+    dx, dy = (x - cx), (y - cy)
+    xr = cx + (cos_t * dx - sin_t * dy)
+    yr = cy + (sin_t * dx + cos_t * dy)
+    return xr, yr
+
 def save_bbox_svg(
     svg_path: str,
     bbox_corners_rc: np.ndarray,
     full_width: int,
     full_height: int,
     stroke_width: int = 2,
+    stroke_color: str = "#C0C0C0",
 ):
     """Write a standalone SVG polygon in ORIGINAL image coordinates."""
     # corners expected as [[row, col], ...]
@@ -109,7 +220,7 @@ def save_bbox_svg(
 
     svg_txt = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {int(full_width)} {int(full_height)}">\n'
-        f'  <polygon points="{pts_str}" fill="none" stroke="red" '
+        f'  <polygon points="{pts_str}" fill="none" stroke="{stroke_color}" '
         f'stroke-width="{stroke_width}"/>\n'
         f'</svg>\n'
     )
@@ -130,7 +241,8 @@ def export_unrotated_bbox_svg(
     root_name_spec: Dict[str, Any],
     rot_angle_true: float,
     svg_suffix: str = "bbox",
-    invert_angle: bool = False, 
+    invert_angle: bool = False,
+    stroke_color: str = "#C0C0C0",
 ) -> Optional[str]:
     if bbox_svg_dir is None:
         return None
@@ -195,6 +307,8 @@ def export_patch_svgs(
     root_name_spec: Dict[str, Any],
     root_name: str,
     patch_bbox_svg_dir: Optional[str],
+    excluded_hex: Optional[Sequence[str]] = None,
+    cmap_name: str = "tab20",
 ):
     """
     Each patch window is:
@@ -228,6 +342,7 @@ def export_patch_svgs(
     # origin of the *padded* crop in rotated full-image coords
     crop0_r = int(bbp_minr) - int(padp_minr)
     crop0_c = int(bbp_minc) - int(padp_minc)
+    patch_colors = get_patch_colors(len(stride_pairs), cmap_name=cmap_name, excluded_hex=excluded_hex)
 
     for idx, (p0, p1) in enumerate(stride_pairs):
 
@@ -248,6 +363,7 @@ def export_patch_svgs(
             root_name_spec=root_name_spec,
             rot_angle_true=float(rot_angle_true),
             svg_suffix="patch",
+            stroke_color=rgba_to_hex(patch_colors[idx]),
         )
 
 def save_raw_gt_panel_png(
@@ -257,6 +373,9 @@ def save_raw_gt_panel_png(
     save_path: str,
     gap_px: int = 2,
     seed: int = 42,
+    border_color: Optional[Tuple[float, float, float, float] | Tuple[float, float, float]] = None,
+    border_frac: float = 1.0 / 32.0,
+    border_alpha: Optional[float] = None,
 ):
     """
     Save single PNG: [raw_patch][gap_px][random-colored GT]
@@ -282,6 +401,14 @@ def save_raw_gt_panel_png(
     canvas[:, :w, :] = raw_rgb
     canvas[:, w + gap_px : w + gap_px + w, :] = gt_rgb
 
+    if border_color is not None:
+        canvas = _add_colored_border(
+            canvas,
+            border_color=border_color,
+            border_frac=border_frac,
+            border_alpha=border_alpha,
+        )
+        
     Image.fromarray(canvas, mode="RGB").save(save_path)
     return save_path        
 
@@ -291,18 +418,71 @@ def save_gt_png(
     save_path: str,
     instance_color: bool = True,
     seed: int = 42,
-):
+    border_color: Optional[Tuple[float, float, float, float] | Tuple[float, float, float]] = None,
+    border_frac: float = 1.0 / 32.0,
+    border_alpha: Optional[float] = None,
+):    
+
     """
     Save single PNG: [random-colored GT or black/white-colored GT]
     """
     if instance_color:
         gt_rgb = randomized_label_map(gt_labels, seed=43210)
+        if border_color is not None:
+            gt_rgb = _add_colored_border(
+                gt_rgb,
+                border_color=border_color,
+                border_frac=border_frac,
+                border_alpha=border_alpha,
+            )
         Image.fromarray(gt_rgb, mode="RGB").save(save_path)
     else:
         bw = (gt_labels > 0).astype(np.uint8) * 255  # 0 or 255
-        Image.fromarray(bw, mode="L").save(save_path)
+        if border_color is not None:
+            bw_rgb = np.stack([bw, bw, bw], axis=-1)
+            bw_rgb = _add_colored_border(
+                bw_rgb,
+                border_color=border_color,
+                border_frac=border_frac,
+                border_alpha=border_alpha,
+            )
+            Image.fromarray(bw_rgb, mode="RGB").save(save_path)
+        else:
+            Image.fromarray(bw, mode="L").save(save_path)
   
-    return save_path        
+    return save_path             
+
+def save_rgb_png(
+    *,
+    rgb_img: np.ndarray,      # HWC(3) uint8 preferred
+    save_path: str,
+    border_color: Optional[Tuple[float, float, float, float] | Tuple[float, float, float]] = None,
+    border_frac: float = 1.0 / 32.0,
+    border_alpha: Optional[float] = None,
+):
+    """Save RGB patch PNG with optional colored border."""
+    arr = np.asarray(rgb_img)
+    ## repeat as greyscale
+    if arr.ndim == 2:
+        arr = np.stack([arr, arr, arr], axis=-1)
+    elif arr.ndim == 3 and arr.shape[2] == 3:
+        pass
+    else:
+        raise ValueError(f"rgb_img must be HW or HWC(3), got {arr.shape}")
+
+    if arr.dtype != np.uint8:
+        arr = np.clip(arr, 0, 255).astype(np.uint8)
+
+    if border_color is not None:
+        arr = _add_colored_border(
+            arr,
+            border_color=border_color,
+            border_frac=border_frac,
+            border_alpha=border_alpha,
+        )
+
+    Image.fromarray(arr, mode="RGB").save(save_path)
+    return save_path
   
 def map_tp_fp_fn(
     gt_masks: np.ndarray,
