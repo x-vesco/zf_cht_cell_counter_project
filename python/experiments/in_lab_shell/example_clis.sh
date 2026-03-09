@@ -198,13 +198,13 @@ train_count \
 
 ##--------------------- now running for chem_screen images----------------------
   ## for micro-sam we used (128.128) patches with 8x scale-up to create (512,512) patches
-python train_micro_sam.py \
-  --original_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches \
+CUDA_VISIBLE_DEVICES=1 python ms_train.py \
+  --img_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/stdgreyconvXnormalize_originalX0.00003/patches \
   --model_dir /workspace/ai_imaging_models/models/micro_sam \
   --output_dir $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/micro_sam \
-  --dest_dir_name micro_sam_chem_screen \
+  --dest_dir_name ms_cs_n_func \
   --model_type vit_b_lm \
-  --max_epochs 100 \
+  --max_epochs 500 \
   --patch_shape 512
 
 CUDA_VISIBLE_DEVICES=1 python run_micro_sam.py --dir_path $HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xpick_red/patches/validation \

@@ -3,7 +3,7 @@ library(tidyverse)
 color_map <- c(
   "stardist"     = "#009E73",
   "micro_sam"    = "#56B4E9",
-  "own_method"   = "#CC79A7",
+  "combined"   = "#CC79A7",
   "chem_screen"  = "#B8860B",
   "keyence"      = "#E41A1C",
   "cellpose_sam" = "#0072B2",
@@ -14,7 +14,17 @@ color_map <- c(
 method_label_map <- c(
   "stardist"    = "StarDist",
   "micro_sam"   = "Micro-SAM",
-  "own_method"  = "Custom (Combined)",
+  "combined"  = "Custom (Combined)",
+  "chem_screen" = "In-Lab (Chem-Screen Only)",
+  "keyence"     = "In-Lab (Keyence Only)",
+  "cellpose_sam"= "Cellpose SAM",
+  "uw"      = "Cross Genotype (Alt Micrscope, Reporter)"
+)
+
+method_label_map <- c(
+  "stardist"    = "StarDist",
+  "micro_sam"   = "Micro-SAM",
+  "combined"  = "Custom (Combined)",
   "chem_screen" = "In-Lab (Chem-Screen Only)",
   "keyence"     = "In-Lab (Keyence Only)",
   "cellpose_sam"= "Cellpose SAM",

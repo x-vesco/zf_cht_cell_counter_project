@@ -183,7 +183,7 @@ python combine_instance_segs.py \
 ```{r}
 chem_specs <- tibble::tribble(
   ~method,        ~path,                                                                                                                         ~filter_fps,
-  "own_method",  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/hspcs__stdgreyconv_cellcounts_02_11_2026.csv",    TRUE,
+  "combined",  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/hspcs__stdgreyconv_cellcounts_02_11_2026.csv",    TRUE,
   "cellpose_sam", "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation_cellpose_sam_cellcounts_02_10_2026.csv", FALSE,
   "stardist",     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation_stardist_cellcounts_02_10_2026.csv", FALSE,
   "micro_sam",    "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/crop_and_rotated/validation_micro_sam_cellcounts_02_10_2026.csv", FALSE
@@ -192,7 +192,7 @@ chem_specs <- tibble::tribble(
 comb_comp <- plot_metrics_from_specs(
   specs      = chem_specs,
   color_map  = color_map,
-  label_map  = label_map,
+  label_map  = method_label_map,
   metric_hash= metric_hash,
   ref_df     = ref_df,
 )
@@ -260,7 +260,7 @@ key_global_specs <- tibble::tribble(
 key_global_comp <- plot_metrics_from_specs(
   specs      = key_global_specs,
   color_map  = color_map,
-  label_map  = label_map,
+  label_map  = method_label_map,
   metric_hash= metric_hash,
   ref_df     = ref_df,
 )

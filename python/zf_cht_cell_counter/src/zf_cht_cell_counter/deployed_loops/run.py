@@ -106,9 +106,13 @@ def test_unet(model_path,
 
     
     # expanding output path
+    spec_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_met.csv")
     metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
     per_img_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_per_img_dice_met.csv")
     metric_output_csv = os.path.join(output_path,metric_save_name)
+    spec_output_csv = os.path.join(output_path,spec_name)
+    meutput_csv = os.path.join(output_path,metric_save_name)
+
     per_image_dice_best_csv = os.path.join(output_path,per_img_save_name)
     
     if validation:

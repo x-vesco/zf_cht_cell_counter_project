@@ -89,7 +89,7 @@ plot_metrics_from_specs <- function(
   # Add interhuman agreement lines ONLY if those methods are present
   present_methods <- unique(dat$method)
 
-  if (any(c("keyence", "own_method") %in% present_methods)) {
+  if (any(c("keyence", "combined") %in% present_methods)) {
     pch_gen <- pch_gen +
       geom_hline(
         data = dplyr::filter(ref_df, method == "keyence"),
@@ -100,7 +100,7 @@ plot_metrics_from_specs <- function(
       )
   }
 
-  if (any(c("chem_screen", "own_method") %in% present_methods)) {
+  if (any(c("chem_screen", "combined") %in% present_methods)) {
     pch_gen <- pch_gen +
       geom_hline(
         data = dplyr::filter(ref_df, method == "chem_screen"),
@@ -112,13 +112,13 @@ plot_metrics_from_specs <- function(
   }
 
   # Only show linetype legend if we actually added any ref lines
-  if (any(c("keyence", "chem_screen", "own_method") %in% present_methods)) {
+  if (any(c("keyence", "chem_screen", "combined") %in% present_methods)) {
     pch_gen <- pch_gen +
       scale_linetype_manual(
         values = c("Keyence" = "dashed", "Chem-Screen" = "dotted"),
         breaks = intersect(c("Keyence", "Chem-Screen"),
-                           c(if (any(c("keyence", "chem_screen", "own_method") %in% present_methods)) "Keyence",
-                             if (any(c("keyence", "chem_screen", "own_method") %in% present_methods)) "Chem-Screen")),
+                           c(if (any(c("keyence", "chem_screen", "combined") %in% present_methods)) "Keyence",
+                             if (any(c("keyence", "chem_screen", "combined") %in% present_methods)) "Chem-Screen")),
         name = "Interhuman\nAgreement"
       ) +
       guides(

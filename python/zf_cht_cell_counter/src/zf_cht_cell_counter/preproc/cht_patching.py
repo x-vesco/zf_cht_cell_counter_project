@@ -38,8 +38,8 @@ from zf_cht_cell_counter.utils.viz import (
 ## plotting hyperperams 
 PATCH_CMAP = "tab20"
 EXCLUDED_COLS = ["#B8860B", "#E41A1C"]
-IMG_ALPHA = 0.4
-BDR_ALPHA = 0.2
+IMG_ALPHA = 0.6
+BDR_ALPHA = 0.3
 BDR_FRAC = 1/32
 
 def find_img_strides(img_width,
@@ -251,6 +251,7 @@ def create_crops(img,
             viz_rgb_border_path = os.path.join(rgb_border_viz_dir, f"{root_name}{patch_suffix}.png")
             save_rgb_png(rgb_img=patch_img_uint8,
                         save_path=viz_rgb_border_path,
+                        border_color=patch_colors[idx],
                         border_frac=BDR_FRAC,
                         border_alpha = IMG_ALPHA,
                         )
@@ -307,7 +308,8 @@ def dir_image_proc_cht(root_dir,
   patch_label_viz_dir = find_create_dir(patch_label_viz_dir)
   label_color_viz_dir = find_create_dir(label_color_viz_dir)
   label_bw_viz_dir = find_create_dir(label_bw_viz_dir)
-
+  rgb_border_viz_dir = find_create_dir(rgb_border_viz_dir)
+  
   if not os.path.exists(root_dir):
       root_dir = os.path.expanduser(root_dir)
       
@@ -528,6 +530,7 @@ def dir_image_proc_cht(root_dir,
                       patch_label_viz_dir=patch_label_viz_dir,
                       label_color_viz_dir=label_color_viz_dir,
                       label_bw_viz_dir=label_bw_viz_dir,
+                      rgb_border_viz_dir=rgb_border_viz_dir,
                       )
   
       ## getting height and width for rotated image

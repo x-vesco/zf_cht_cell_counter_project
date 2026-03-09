@@ -32,6 +32,7 @@ def visualize_bbox_dir(
     label_color_viz_dir = base_inf_dir / img_type / "gt_inst_col"
     label_bw_viz_dir = base_inf_dir / img_type / "gt_inst_bw"
     rgb_border_viz_dir = base_inf_dir / img_type / "gt_img"
+    
     # copy only needed files
     copy_new_dir(img_dir, inf_dir, needed_exts=("_seg.npy", ".json"))
     

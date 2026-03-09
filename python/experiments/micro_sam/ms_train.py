@@ -436,7 +436,7 @@ def cli(args: argparse.Namespace):
                                 scale_factor=scale_factor,
     )
 
-    _, _, train_label_img_paths = save_tensor_lists(
+    _, _, train_img_paths, train_label_img_paths = save_tensor_lists(
         search_dir=img_dir / "train",
         normalize01=False,
         remove_empty=True,
@@ -455,7 +455,7 @@ def cli(args: argparse.Namespace):
     train_loader = sam_training.default_sam_loader(
         raw_paths=train_img_paths,
         raw_key=None,
-        label_paths=train_label_img_paths,   # <--- PATHS NOW
+        label_paths=train_label_img_paths,  
         label_key=None,
         with_segmentation_decoder=args.train_instance_segmentation,
         patch_shape=patch_shape,
@@ -466,7 +466,7 @@ def cli(args: argparse.Namespace):
         label_transform=callable_label_transform,
         sampler=MinInstanceSampler(min_num_instances=2),
         max_sampling_attempts=500,
-        min_size=4,
+        min_size=2,
         is_multi_tensor=False,
     )
 
@@ -484,7 +484,7 @@ def cli(args: argparse.Namespace):
         label_transform=callable_label_transform,
         sampler=MinInstanceSampler(min_num_instances=2),
         max_sampling_attempts=500,
-        min_size=4,
+        min_size=2,
         is_multi_tensor=False,
     )
     

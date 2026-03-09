@@ -32,7 +32,6 @@ from zf_cht_cell_counter.eval.metrics import (
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95_from_loader
 
-
   ## function for dice coefficent 
 def dice_coefficient(prediction, target, epsilon=1e-07):
     prediction_copy = prediction.clone()
@@ -70,7 +69,7 @@ def calc_chosen_weight(loader, squareroot: bool=True, device="cuda") -> torch.Te
     chosen_weight = torch.tensor([pos_weight], dtype=torch.float32, device=device)
     print(f"{flag} {pos_weight} pix weight")
     return chosen_weight
-
+  
 ##---------------------TRAIN UNET FUNCTION START -------------------------------
 def train_unet(root_dir,
                model_path,
@@ -562,7 +561,7 @@ def train_unet(root_dir,
             else:
                 img_in = img
     
-            y_pred_small = best_model(img_in)
+            y_pred_small = model(img_in)
     
             if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
                 y_pred = F.interpolate(y_pred_small, size=(H_before, W_before), mode="bilinear", align_corners=False)
@@ -609,7 +608,6 @@ def train_unet(root_dir,
   
     ## unique output path for csv 
     metric_output_path = os.path.join(output_path,metric_csv)
-    hspcs_count_output_path = os.path.join(output_path,hspcs_csv)
     ap_metrics_output_path = os.path.join(output_path,ap_metrics_csv)
   
     # save the polars df as a csv

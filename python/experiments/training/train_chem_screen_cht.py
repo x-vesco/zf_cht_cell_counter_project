@@ -35,14 +35,14 @@ BASE_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Ima
 OUTPUT_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output").expanduser()
 
 CHEM_SCREEN_GT_MASKS = BASE_DIR / "combined_dirs" / "chem_screen_upd"
-CHEM_SCREEN_DIR = BASE_DIR / "custom_training_loop"  / "cscreen_aug_lr_norm_loop"
+CHEM_SCREEN_DIR = BASE_DIR / "custom_training_loop"  / "csn_auglr_loop"
 
 MODEL_DIR = CHEM_SCREEN_DIR / "output"
-OUTPUT_PATH = OUTPUT_DIR / "cscreen_aug_lr_norm_loop"
+OUTPUT_PATH = OUTPUT_DIR / "csn_auglr_loop"
 OUTPUT_PATH.mkdir(parents=True, exist_ok=True)
 
-AUG_TYPE_LIST = ["original_rotation", "original", "normalize_original"]
-RGB_TO_GREY_LIST = ["stdgreyconv", "pick_red"]
+AUG_TYPE_LIST = ["original", "original_rotation", "normalize_original"]
+RGB_TO_GREY_LIST = ["pick_red", "stdgreyconv"]
 LR_LIST = {
     "low":  {"train": 3e-5, "finetune": 1e-5},
     "med":  {"train": 1e-4, "finetune": 3e-5},
@@ -138,7 +138,7 @@ for aug_type in AUG_TYPE_LIST:
                                                                       output_path=str(ft_output_path),
                                                                       rgb_to_grey=rgb_to_grey,
                                                                       train_aug_multiply=TRAIN_AUG_MULTIPLY,
-                                                                      batch_size=BATCH_SIZE,
+                                                                      batch_size=(BATCH_SIZE//2),
                                                                       learning_rate=ft_lr,
                                                                       epochs=500,
                                                                       fract_cell_threshold=FRACT_CELL_THRESHOLD,

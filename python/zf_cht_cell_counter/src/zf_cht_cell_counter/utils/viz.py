@@ -289,9 +289,9 @@ def export_unrotated_bbox_svg(
         bbox_corners_rc=np.asarray(corners_orig_rc, dtype=np.float32),
         full_width=full_w,
         full_height=full_h,
+        stroke_color=stroke_color,
     )
     return bbox_svg_path
-
 
 def export_patch_svgs(
     *,

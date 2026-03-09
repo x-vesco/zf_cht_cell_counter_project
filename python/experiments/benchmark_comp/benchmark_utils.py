@@ -380,6 +380,7 @@ class RawResizeTransform:
 
         return x.cpu().numpy()      
 ## same resize function
+
 class LabelResizeTransform:
     def __init__(
         self,
@@ -395,18 +396,24 @@ class LabelResizeTransform:
         if y.ndim != 2:
             raise ValueError(f"Expected HW label, got {y.shape}")
 
+        y = y.astype(np.int32, copy=False)
+
         target_hw = target_hw_from_params(
             (int(y.shape[0]), int(y.shape[1])),
             final_hw=self.final_hw,
             scale_factor=self.scale_factor,
         )
+
         if target_hw is None:
-            return y.astype(np.uint16, copy=False)
+            out, _, _ = relabel_sequential(y)
+        else:
+            yt = torch.from_numpy(np.ascontiguousarray(y)).unsqueeze(0).unsqueeze(0).to(torch.float32)
+            yt = F.interpolate(yt, size=target_hw, mode="nearest")
+            out = yt.squeeze(0).squeeze(0).to(torch.int32).cpu().numpy()
+            out, _, _ = relabel_sequential(out)
 
-        yt = torch.from_numpy(y).unsqueeze(0).unsqueeze(0).to(torch.float32) 
-        yt = F.interpolate(yt, size=target_hw, mode="nearest")
-        return yt.squeeze(0).squeeze(0).to(torch.uint16).cpu().numpy()
-
+        return out.astype(np.int32, copy=False)
+      
 def build_dir_lists(
         test_dir: Union[str, Path], 
         rgb_to_grey: str,
