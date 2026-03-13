@@ -26,7 +26,7 @@ CUTOFF=2048
 NUMBER_NON_IMPROVE=10
 FT_NUMBER_NON_IMPROVE=5
 FRACT_CELL_THRESHOLD=0.7
-BATCH_SIZE=8
+BATCH_SIZE=4
 ARCH="Unet"
 W_BCE=True
 TRAIN_AUG_MULTIPLY=3
@@ -35,10 +35,10 @@ BASE_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Ima
 OUTPUT_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output").expanduser()
 
 CHEM_SCREEN_GT_MASKS = BASE_DIR / "combined_dirs" / "chem_screen_upd"
-CHEM_SCREEN_DIR = BASE_DIR / "custom_training_loop"  / "csn_auglr_loop"
+CHEM_SCREEN_DIR = BASE_DIR / "custom_training_loop"  / "aug_lr_cs_loop"
 
 MODEL_DIR = CHEM_SCREEN_DIR / "output"
-OUTPUT_PATH = OUTPUT_DIR / "csn_auglr_loop"
+OUTPUT_PATH = OUTPUT_DIR / "aug_lr_cs_loop"
 OUTPUT_PATH.mkdir(parents=True, exist_ok=True)
 
 AUG_TYPE_LIST = ["original", "original_rotation", "normalize_original"]
@@ -68,13 +68,13 @@ large_dir = CHEM_SCREEN_DIR / "full_img_split" / "large_imgs"
 has_large = large_dir.is_dir() and any(large_dir.glob("*.png"))
 
 if has_large:
-    ## now fine-tune 2048 max model to focus on larger images 
+    ## now fine-tune 2048 max model to focus on larger images
     png_train_test_part(str(CHEM_SCREEN_DIR / "full_img_split" / "large_imgs"),
                         str(CHEM_SCREEN_DIR / "large_img_split"),
                         perc_test = PERC_TEST,
                         perc_val = PERC_VAL,
                         max_dim = None)
-                                        
+
 ## grid search
 for aug_type in AUG_TYPE_LIST:
     for rgb_to_grey in RGB_TO_GREY_LIST:
@@ -136,6 +136,7 @@ for aug_type in AUG_TYPE_LIST:
                 retrained_large_cht_model_path=train_unet(root_dir =  str(CHEM_SCREEN_DIR / "large_img_split"),
                                                                       model_path=str(ft_model_dir),
                                                                       output_path=str(ft_output_path),
+                                                                      aug_type=aug_type,
                                                                       rgb_to_grey=rgb_to_grey,
                                                                       train_aug_multiply=TRAIN_AUG_MULTIPLY,
                                                                       batch_size=(BATCH_SIZE//2),

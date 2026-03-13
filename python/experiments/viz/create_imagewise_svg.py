@@ -67,7 +67,7 @@ DIR_DICT = {
     "chemscreen": Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_dirs/chem_screen_upd").expanduser()
     }
 
-base_inf_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/prelim_paper_viz/proccess_viz").expanduser()
+base_inf_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/prelim_paper_viz/proc_vis").expanduser()
 
 for img_type, path in DIR_DICT.items():
     visualize_bbox_dir(

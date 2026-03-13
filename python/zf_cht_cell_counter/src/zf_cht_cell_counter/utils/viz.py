@@ -196,15 +196,6 @@ def rotate_xy_about_center(x: float, y: float, cx: float, cy: float, angle_deg: 
     yr = cy + (sin_t * dx + cos_t * dy)
     return xr, yr
 
-def rotate_xy_about_center(x: float, y: float, cx: float, cy: float, angle_deg: float):
-    """Rotate (x, y) around (cx, cy) by angle_deg in image coordinates."""
-    theta = np.deg2rad(angle_deg)
-    cos_t, sin_t = np.cos(theta), np.sin(theta)
-    dx, dy = (x - cx), (y - cy)
-    xr = cx + (cos_t * dx - sin_t * dy)
-    yr = cy + (sin_t * dx + cos_t * dy)
-    return xr, yr
-
 def save_bbox_svg(
     svg_path: str,
     bbox_corners_rc: np.ndarray,

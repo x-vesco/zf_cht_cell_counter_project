@@ -30,6 +30,8 @@ import argparse
 import torch.nn.functional as F
 import torch
 
+from cellpose_utils import calculate_overall_accuracy, flatten_average_precision
+
 current_dir = os.path.dirname(__file__)
 ## to get correct patches
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
@@ -50,42 +52,6 @@ from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 
 ## area code of Ohio State
 random.seed(43210)
-
-## formula to calculate overall accuracy for each epoch
-def calculate_overall_accuracy(exp, cal):
-    if len(exp) != len(cal):
-        raise ValueError("Lengths of experimental and calculated data do not match.")
-    return sum(100 * (1 - abs((c - e) / e)) for e, c in zip(exp, cal)) / len(exp)
-
-## to get metrics
-def flatten_average_precision(masks_true, masks_pred, thresholds):
-    """
-    wrapper function to find mean average precision (ap), true positives (tp), false positives (fn), and false negatives (fn)
-    args:
-        masks_true: list of np.darray(s) : ground true masks
-        masks_pred: list of np.darray(s) : predicted masks
-        thresholds (list): list of IOU thresholds for each evaluation
-    returns:
-        prec_results_dict (dict): a dictionary where each metrics, threshold pair is a name and values are metrics -- recall and f1 score are also calculated
-    note: cellpose, metrics needs to be loaded
-    """
-    ap, tp, fp, fn = metrics.average_precision(masks_true, masks_pred, thresholds)
-    tp_mean = tp.mean(axis=0)
-    fp_mean = fp.mean(axis=0)
-    fn_mean = fn.mean(axis=0)
-    prec_results_dict = {}
-    for i, th in enumerate(thresholds):
-        ap_sum = tp_mean[i] / (tp_mean[i] + fp_mean[i]) if (tp_mean[i] + fp_mean[i]) > 0 else 0
-        recall = tp_mean[i] / (tp_mean[i] + fn_mean[i]) if (tp_mean[i] + fn_mean[i]) > 0 else 0
-        f1_score = (2 * ap_sum * recall) / (ap_sum + recall) if (ap_sum+ recall) > 0 else 0
-        prec_results_dict[f"tp_{th}"] = tp_mean[i]
-        prec_results_dict[f"fp_{th}"] = fp_mean[i]
-        prec_results_dict[f"fn_{th}"] = fn_mean[i]
-        prec_results_dict[f"ap_{th}"] = ap_sum
-        prec_results_dict[f"recall_{th}"] = recall
-        prec_results_dict[f"f1_score_{th}"] = f1_score
-
-    return(prec_results_dict)
 
 def train_cellpose_SAM(
     img_dir: Union[str, Path],
@@ -253,9 +219,10 @@ def train_cellpose_SAM(
                 new_model_path = starting_model
               
                 print(f"Training with LR = {learning_rate}, Flow Th={flow_threshold}, Cellprob Th={cellprob_threshold}")
-
+                
+                sub_dir_name = f"{starting_model}_{mdy}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}"
                 ## model-wise directories
-                save_dir =  model_dir / f"{starting_model}_{mdy}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}"
+                save_dir =  model_dir / sub_dir_name
                 save_dir.mkdir(parents=True, exist_ok=True)
                 best_model_path = save_dir / "best.ph"
                 
@@ -407,6 +374,7 @@ def train_cellpose_SAM(
                 derived["learning_rate"] = float(learning_rate) if learning_rate is not None else None
                 derived["flow_threshold"] = float(flow_threshold) if flow_threshold is not None else None
                 derived["cellprob_threshold"] = float(cellprob_threshold) if cellprob_threshold is not None else None
+                derived["sub_dir_name"] = float(sub_dir_name) if sub_dir_name is not None else None
 
                 save_run_bundle(out_dir=save_dir, 
                                 args=args, 

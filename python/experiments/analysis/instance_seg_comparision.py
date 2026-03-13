@@ -22,7 +22,7 @@ def run_loop(root_dir: str,
              output_dir: str,
              grid: dict,
              img_type: str, 
-             save_name: str
+             save_name: str,
              ):
     all_files = os.listdir(root_dir)
     

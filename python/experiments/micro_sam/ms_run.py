@@ -19,17 +19,14 @@ from benchmark_comp.benchmark_utils import (
     RawResizeTransform, 
     img_rgb_to_tensor, 
     resize_instance_mask_to_hw,
-    list_images
+    list_images, 
+    load_run_bundle,
 )
   
 ## my file not micro-sams
 from ms_utils import tile_halo_from_patch, to_ais_format
 
 # ---------------- run bundle ----------------
-
-def load_run_bundle(run_json: Path) -> dict:
-    with open(run_json, "r") as f:
-        return json.load(f)
 
 def pick_checkpoint(ckpt_dir: Path, which: str) -> Path:
     if which == "best":

@@ -167,6 +167,10 @@ def _load_seg_npy(seg_path: Union[str, Path]) -> np.ndarray:
         raise ValueError(f"Expected 2D mask for {seg_path}, got shape {y.shape}")
     return y.astype(np.int16, copy=False)
 
+def load_run_bundle(run_json: Path) -> dict:
+    with open(run_json, "r") as f:
+        return json.load(f)
+
 def resize_instance_mask_to_hw(mask_hw: np.ndarray, hw: Tuple[int, int]) -> np.ndarray:
     """Nearest-neighbor resize for instance-labeled masks."""
     m = torch.from_numpy(mask_hw.astype(np.int32)).unsqueeze(0).unsqueeze(0).float()
@@ -624,16 +628,16 @@ def create_inference_lists(
         scale_factor=scale_factor,
     )
 
-    all_img_paths = list_images(input_dir, exclude_png_suffixes=exclude_png_suffixes)
-    if len(img_paths) == 0:
-        raise RuntimeError(f"No images found in {input_dir}")
+    all_img_paths = list_images(inf_dir, exclude_png_suffixes=exclude_png_suffixes)
+    if len(all_img_paths) == 0:
+        raise RuntimeError(f"No images found in {inf_dir}")
 
     for p in all_img_paths:
         chw_t = img_rgb_to_tensor(p, device=None, normalize01=False)
         H0, W0 = int(chw_t.shape[1]), int(chw_t.shape[2])
         img_np = raw_transform(chw_t)  # CHW numpy
         
-        img = raw_transform(img)
+        img = raw_transform(img_np)
         if axis == "HWC":
             img = np.transpose(img, (1,2,0))
         if squeeze_img and img.ndim == 3:

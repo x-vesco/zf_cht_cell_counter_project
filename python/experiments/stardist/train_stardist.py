@@ -312,7 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help='True if want to just run quick demo - default = False')
     parser.add_argument('--pretrained', type=bool, default=True,
                         help='True if want to run on pretrained model - default = True')
-    parser.add_argument('--total_memory', type=int, default=24000,
+    parser.add_argument('--total_memory', type=int, default=48000,
                         help='Total GPU in MiB for training loop')
     parser.add_argument(
         "--no_cht",
