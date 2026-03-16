@@ -268,8 +268,8 @@ def train_cellpose_SAM(
                         )
                         pred = pred.astype(np.int32, copy=False)
                     
-                        if validation and (test_mask_data is not None):
-                            cht_mask = test_mask_data[idx]
+                        if test_cht is not None:
+                            cht_mask = test_cht[idx]
                             mask_bin = (cht_mask > 0).astype(np.int32)
                         else:
                             mask_bin = None
