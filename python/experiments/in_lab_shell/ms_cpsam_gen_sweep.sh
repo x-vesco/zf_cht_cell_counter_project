@@ -30,7 +30,7 @@ fi
 IMG_DIR="$(realpath "$1")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-MODEL_DIR="/workspace/ai_imaging_models/models"
+MODEL_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models"
 OUTPUT_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output"
 
 if [[ ! -d "$IMG_DIR" ]]; then
@@ -57,6 +57,9 @@ MICROSAM_CONDA_ENV="${MICROSAM_CONDA_ENV:-micro-sam_env}"
 
 CELLPOSE_GENERALIST_BATCH_SIZE="${CELLPOSE_GENERALIST_BATCH_SIZE:-4}"
 MICROSAM_GENERALIST_BATCH_SIZE="${MICROSAM_GENERALIST_BATCH_SIZE:-2}"
+
+MICROSAM_DISABLE_TB_IMAGES="${MICROSAM_DISABLE_TB_IMAGES:-1}"
+MICROSAM_PRUNE_TB_EVENTS="${MICROSAM_PRUNE_TB_EVENTS:-1}"
 
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 read -r -a PERCENTS <<< "$PERCENTS_STR"
@@ -112,8 +115,8 @@ run_one() {
   local goal_diameter
   goal_diameter="$(awk -v b="$base_diameter" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
 
-  local model_dir="$MODEL_DIR/model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
-  local output_dir="$OUTPUT_DIR/model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
+  local model_dir="$MODEL_DIR/test_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
+  local output_dir="$OUTPUT_DIR/test_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
   mkdir -p "$model_dir" "$output_dir"
 
   local common_args=(
@@ -182,6 +185,14 @@ run_one() {
           --batch_size "$batch_size"
         )
       fi
+
+      if [[ "$MICROSAM_DISABLE_TB_IMAGES" =~ ^(1|yes|true)$ ]]; then
+        cmd+=(--disable_tensorboard_images)
+      fi
+
+      if [[ "$MICROSAM_PRUNE_TB_EVENTS" =~ ^(1|yes|true)$ ]]; then
+        cmd+=(--prune_tensorboard_events)
+      fi
       ;;
   esac
 
@@ -226,6 +237,7 @@ else
   export CELLPOSE_GENERALIST_DIAMETER MICROSAM_GENERALIST_DIAMETER
   export CELLPOSE_GENERALIST_BATCH_SIZE MICROSAM_GENERALIST_BATCH_SIZE
   export CELLPOSE_STARTING_MODEL MICROSAM_MODEL_TYPE MICROSAM_IMG_DIR_NAME
+  export MICROSAM_DISABLE_TB_IMAGES MICROSAM_PRUNE_TB_EVENTS
   export CELLPOSE_CONDA_ENV MICROSAM_CONDA_ENV
 
   jobs_file="$(mktemp)"

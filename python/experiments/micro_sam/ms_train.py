@@ -17,6 +17,7 @@ import torch.nn.functional as F
 from shutil import copy2
 import socket
 from datetime import datetime
+import matplotlib.pyplot as plt
 
 from torch_em.util.debug import check_loader
 from torch_em.data import MinInstanceSampler
@@ -48,6 +49,30 @@ sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
   
+## ----------------------- cleaning cache --------------------------------------
+def clear_cuda_memory() -> None:
+    """Release Python and CUDA cached memory for long-running sweeps."""
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.ipc_collect()
+
+
+def prune_tensorboard_events(root_dir: Path, keep_latest: int = 1) -> None:
+    """Keep only the latest TensorBoard event files per run directory.
+
+    Matches files with names like:
+      events.out.tfevents.<timestamp>.<host>.<pid>.<counter>
+    """
+    event_files = list(root_dir.glob("**/events.out.tfevents.*"))
+    grouped: dict[Path, list[Path]] = {}
+    for event_file in event_files:
+        grouped.setdefault(event_file.parent, []).append(event_file)
+
+    for _, files_in_dir in grouped.items():
+        files_in_dir.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale_file in files_in_dir[keep_latest:]:
+            stale_file.unlink(missing_ok=True)        
 ## -----------------------instance segmentation function------------------------
 
 def inst_seg_dir_wise(dir_path: Union[str, Path],
@@ -157,6 +182,7 @@ def microsam_epoch_loop(img_dir: str,
                         tolerance: float = 0.01,
                         train_instance_segmentation: bool = True, 
                         use_cht: bool = True,
+                        prune_tb_events: bool = False,
                         ):
     '''
     args:
@@ -246,14 +272,17 @@ def microsam_epoch_loop(img_dir: str,
                                     device = device,
                                     thresholds = [0.25, 0.50, 0.75])  
 
+        clear_cuda_memory()
+        clear_cuda_memory()
+        if prune_tb_events:
+            prune_tensorboard_events(model_dir / "logs", keep_latest=1)
+            
         inst_dfs.append(inst_df) ## add in stats from instance seg 
         tot_tp = inst_df["tp"].sum()
         tot_fp = inst_df["fp"].sum()
         tot_fn = inst_df["fn"].sum()
         del inst_df
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()        
+
         tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
         tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
         tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
@@ -284,9 +313,9 @@ def microsam_epoch_loop(img_dir: str,
                                     thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
                     val_df.to_csv(val_path)
                     del val_df
-                    gc.collect()
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()                    
+                    clear_cuda_memory()
+                    if prune_tb_events:
+                        prune_tensorboard_events(ckpt_dir, keep_latest=1)
                 return ## stop training    
               
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
@@ -386,7 +415,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--no_cht",
         action="store_true",
         help="Disable use of CHT binary masks (default is to use CHT)."
-    )                        
+    )
+    parser.add_argument(
+        "--disable_tensorboard_images",
+        action="store_true",
+        help="Disable tensorboard image logging during training to reduce disk usage."
+    )
+    parser.add_argument(
+        "--prune_tensorboard_events",
+        action="store_true",
+        help="After each training interval, delete old tensorboard event files and keep only the latest one."
+    )
     return parser
 
 ### ------------------------ command-line tool ------------------------------- 
@@ -402,6 +441,9 @@ def cli(args: argparse.Namespace):
     ## if use_cht == True, we are bounding predictions only to this area
     use_cht = not args.no_cht
 
+    if args.disable_tensorboard_images:
+        os.environ["MICROSAM_LOG_IMAGE_INTERVAL"] = "0"
+        
     output_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
@@ -516,7 +558,8 @@ def cli(args: argparse.Namespace):
                         f_one_nonimprove = args.f_one_nonimprove,
                         train_instance_segmentation = args.train_instance_segmentation,
                         tolerance = float(0.01),
-                        use_cht=use_cht)
+                        use_cht=use_cht,
+                        prune_tb_events=args.prune_tensorboard_events)
     derived = {
         "img_dir_resolved": str(img_dir),
         "model_dir_resolved": str(model_dir),
@@ -538,16 +581,12 @@ def cli(args: argparse.Namespace):
             "train",
             train_img_paths,
             train_label_img_paths,
-            example_raw_shape=getattr(train_raw_tensor_list[0], "shape", None),
-            example_label_shape=getattr(train_label_np_list[0], "shape", None),
-        ),
+            ),
         "test": make_manifest(
             "test",
             test_img_paths,
             test_label_img_paths,
-            example_raw_shape=getattr(test_raw_tensor_list[0], "shape", None),
-            example_label_shape=getattr(test_label_np_list[0], "shape", None),
-        ),
+            ),
     }
     ckpt_dir = model_dir / "checkpoints" / checkpoint_name
     save_run_bundle(out_dir=ckpt_dir, args=args, derived=derived, manifests=manifests)

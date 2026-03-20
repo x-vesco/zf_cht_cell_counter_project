@@ -53,6 +53,13 @@ from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 ## area code of Ohio State
 random.seed(43210)
 
+def clear_cuda_memory() -> None:
+    """Release Python and CUDA cached memory for long-running sweeps."""
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.ipc_collect()
+        
 def train_cellpose_SAM(
     img_dir: Union[str, Path],
     model_dir: Union[str, Path],
@@ -278,9 +285,9 @@ def train_cellpose_SAM(
                             pred = pred * mask_bin
                         test_pred_masks.append(pred)
                         del pred
-                        if idx % 10 == 0 and torch.cuda.is_available():
-                            torch.cuda.empty_cache()
-        
+                        if idx % 10 == 0:
+                            clear_cuda_memory()
+                            
                     ## needs to be global variable for subsequent for loop
                     thresholds = [0.25, 0.5, 0.75]
                   
@@ -294,9 +301,8 @@ def train_cellpose_SAM(
                     prec_results = flatten_average_precision(test_labels, test_pred_masks, thresholds = thresholds)
             
                     del test_pred_masks
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                        
+                    clear_cuda_memory()
+                    
                     result_dict = {
                         'training_directory': os.path.basename(img_dir),
                         'n_train': len(tr_roots),
@@ -367,14 +373,13 @@ def train_cellpose_SAM(
                                       )
                             val_df.to_csv(save_dir / f"validation_results_{mdy}.csv", index=False)
                             del val_preds, val_df
-                            if torch.cuda.is_available():
-                                torch.cuda.empty_cache()
+                            clear_cuda_memory()                            
                             break  # stop iterating epochs for this combo
 
                 derived["learning_rate"] = float(learning_rate) if learning_rate is not None else None
                 derived["flow_threshold"] = float(flow_threshold) if flow_threshold is not None else None
                 derived["cellprob_threshold"] = float(cellprob_threshold) if cellprob_threshold is not None else None
-                derived["sub_dir_name"] = float(sub_dir_name) if sub_dir_name is not None else None
+                derived["sub_dir_name"] = str(sub_dir_name) if sub_dir_name is not None else None
 
                 save_run_bundle(out_dir=save_dir, 
                                 args=args, 
@@ -383,20 +388,14 @@ def train_cellpose_SAM(
                                 )
                                 
                 del model
-                gc.collect()
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            
+                clear_cuda_memory()
     # convert results to a DataFrame
     results_df = pd.DataFrame(results)
             
     # Save results to a CSV file
     results_df.to_csv(output_csv, index=False)
 
-
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()    
-    
+    clear_cuda_memory()
     return output_csv
 
 def cli_builder() -> argparse.ArgumentParser:
