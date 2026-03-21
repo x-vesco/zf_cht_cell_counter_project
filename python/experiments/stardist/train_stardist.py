@@ -33,14 +33,14 @@ current_dir = os.path.dirname(__file__)
 experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
 sys.path.insert(0, experiments_dir)
 from benchmark_comp.benchmark_utils import (
-  save_tensor_lists,
   RawResizeTransform, 
   LabelResizeTransform,
   build_dir_lists,
   relabel_seg, 
   make_manifest, 
   save_run_bundle, 
-  find_diameter_aware_scale_factor
+  find_diameter_aware_scale_factor,
+  save_val_preds
 )
 
 def stardist_epoch_loop(model_dir: str,
@@ -48,19 +48,23 @@ def stardist_epoch_loop(model_dir: str,
                         tr_roots,
                         tr_data,
                         tr_labels,
+                        tr_og_hws,
                         test_roots,
                         test_data,
                         test_labels,
                         test_cht_binary,
+                        test_og_hws,
                         val_roots,
                         val_data,
                         val_labels,
                         val_cht_binary,
+                        val_og_hws,
                         starting_model_name: str | None = None,
                         local_name: str = "stardist_vers_fluo_finetune",
                         max_epochs: int = 800,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
+                        val_save_dir=None,
                         tolerance: float = 0.01,
                         augmenter=None,
                         use_gpu: bool = True):
@@ -101,6 +105,10 @@ def stardist_epoch_loop(model_dir: str,
     non_improve = int(0) ## counter for non improvement at epoch intervals
     ## collecting all interval instance seg 
     inst_dfs = []
+
+    if val_save_dir is not None:
+        val_save_dir = Path(val_save_dir).expanduser().resolve()
+        val_save_dir.mkdir(parents=True, exist_ok=True)
 
     ## iterate through each needed epoch
     for ep in epochs:
@@ -242,6 +250,14 @@ def stardist_epoch_loop(model_dir: str,
         
                 val_df.to_csv(val_path)
                 test_df.to_csv(test_path)
+                
+                save_val_preds(
+                    preds=val_preds,
+                    img_paths=val_roots,
+                    og_hws=val_og_hws,
+                    save_dir=val_save_dir,
+                )
+                
                 return model, test_df, med_cell_area, ninety_five_perc_area
 
     ## if runs to max epoch        
@@ -266,6 +282,12 @@ def stardist_epoch_loop(model_dir: str,
                                                save_fps_dir = None)
     val_df.to_csv(val_path)
     test_df.to_csv(test_path)
+    save_val_preds(
+        preds=val_preds,
+        img_paths=val_roots,
+        og_hws=val_og_hws,
+        save_dir=val_save_dir,
+    )
     return model, test_df, med_cell_area, ninety_five_perc_area
 
 def build_parser() -> argparse.ArgumentParser:
@@ -318,7 +340,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--no_cht",
         action="store_true",
         help="Disable use of CHT binary masks (default is to use CHT)."
-    )                        
+    )                
+    parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
+                        help="""Validation Prediction Dir: All validation images in 
+                              dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
     return parser
 
 def cli(args: argparse.Namespace):
@@ -344,29 +369,29 @@ def cli(args: argparse.Namespace):
     else:
         scale_factor = args.scale_factor
 
-    tr_data, tr_labels, tr_mask_data, tr_roots = build_dir_lists(
-                                                    test_dir=img_dir / "train",
-                                                    rgb_to_grey=args.rgb_to_grey,
-                                                    final_hw=args.final_hw,
-                                                    scale_factor=scale_factor,
-                                                    axis="HWC",
-                                                    squeeze_img=True
+    tr_data, tr_labels, tr_mask_data, tr_roots, tr_og_hws = build_dir_lists(
+                                                        test_dir=img_dir / "train",
+                                                        rgb_to_grey=args.rgb_to_grey,
+                                                        final_hw=args.final_hw,
+                                                        scale_factor=scale_factor,
+                                                        axis="HWC",
+                                                        squeeze_img=True
                                                     )
-    test_data, test_labels, test_mask_data, test_roots = build_dir_lists(
-                                                    test_dir= img_dir / "test",
-                                                    rgb_to_grey=args.rgb_to_grey,
-                                                    final_hw=args.final_hw,
-                                                    scale_factor=scale_factor,
-                                                    axis="HWC",
-                                                    squeeze_img=True
+    test_data, test_labels, test_mask_data, test_roots, test_og_hws = build_dir_lists(
+                                                        test_dir= img_dir / "test",
+                                                        rgb_to_grey=args.rgb_to_grey,
+                                                        final_hw=args.final_hw,
+                                                        scale_factor=scale_factor,
+                                                        axis="HWC",
+                                                        squeeze_img=True
                                                     )
-    val_data, val_labels, val_mask_data, val_roots = build_dir_lists(
-                                                    test_dir= img_dir / "validation",
-                                                    rgb_to_grey=args.rgb_to_grey,
-                                                    final_hw=args.final_hw,
-                                                    scale_factor=scale_factor,
-                                                    axis="HWC",
-                                                    squeeze_img=True
+    val_data, val_labels, val_mask_data, val_roots, val_og_hws = build_dir_lists(
+                                                        test_dir= img_dir / "validation",
+                                                        rgb_to_grey=args.rgb_to_grey,
+                                                        final_hw=args.final_hw,
+                                                        scale_factor=scale_factor,
+                                                        axis="HWC",
+                                                        squeeze_img=True
                                                     )
     ## flag default to using mask_data
     test_cht = test_mask_data if use_cht else None
@@ -433,6 +458,7 @@ def cli(args: argparse.Namespace):
             "      Please set the variable 'quick_demo = False' for proper (long) training.",
             file=sys.stderr, flush=True
         )
+        model = StarDist2D.from_pretrained(args.starting_stardist_model)        
         model.train(tr_data, tr_labels, validation_data=(test_data,test_labels), augmenter=augmenter,
                     epochs=2, steps_per_epoch=10)
     
@@ -489,17 +515,21 @@ def cli(args: argparse.Namespace):
                                             tr_roots = tr_roots, 
                                             tr_data = tr_data,
                                             tr_labels = tr_labels,
+                                            tr_og_hws=tr_og_hws,
                                             test_roots = test_roots,
-                                            test_data = test_data,
-                                            test_labels = test_labels,
+                                            test_data=test_data,
+                                            test_labels=test_labels,
+                                            test_og_hws=test_og_hws,
                                             test_cht_binary =  test_cht,
                                             val_roots = val_roots,
                                             val_data = val_data,
                                             val_labels = val_labels,
                                             val_cht_binary = val_cht,
+                                            val_og_hws = val_og_hws,
                                             max_epochs = args.max_epochs,
                                             epoch_interval = args.epoch_interval,
                                             f_one_nonimprove = args.f_one_nonimprove,
+                                            val_save_dir=args.val_save_dir,
                                             tolerance = float(0.001), 
                                             augmenter = augmenter,
                                             use_gpu = use_gpu)

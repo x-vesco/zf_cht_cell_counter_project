@@ -11,6 +11,7 @@ from datetime import datetime
 import socket
 import json 
 from math import sqrt, pi
+from shutil import copy2
 
 from skimage.segmentation import relabel_sequential
 import imageio.v3 as iio
@@ -190,13 +191,15 @@ def save_tensor_lists(
     return_cht_seg: bool = False,
     return_img_paths: bool = False,
     return_cached_label_paths: bool = False,   
+    return_og_hw: bool = False,
 ) -> Union[
     Tuple[List[torch.Tensor], List[np.ndarray]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[str]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str]],                 # <--- NEW
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]] # <--- NEW
+    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str]],                
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]] 
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]], List[tuple]
 ]:
     """
     Returns:
@@ -205,6 +208,7 @@ def save_tensor_lists(
       (optional) cht: list of numpy arrays (H,W) uint8 binary (0/1)
       (optional) img_paths: list of raw image file paths
       (optional) label_img_paths: list of cached label tif paths
+      (optional) return_og_hw: list of original image HWs
     """
     search_dir = Path(search_dir).expanduser().resolve()
 
@@ -218,6 +222,7 @@ def save_tensor_lists(
     cht_nps: List[np.ndarray] = []
     img_paths: List[str] = []
     label_img_paths: List[str] = []   # <--- NEW
+    og_hws: List[Tuple[int, int]] = [] 
 
     seg_paths = sorted(search_dir.glob(f"*{seg_suffix}"))
 
@@ -292,6 +297,8 @@ def save_tensor_lists(
             cht_nps.append(cht)
         if return_img_paths:
             img_paths.append(str(raw_p))
+        if return_og_hw:
+            og_hws.append((int(chw_t.shape[1]), int(chw_t.shape[2])))   # NEW
 
     if len(label_nps) == 0:
         raise RuntimeError(
@@ -308,7 +315,20 @@ def save_tensor_lists(
     msg += f". Example raw={tuple(chw_t_raws[0].shape)} mask={label_nps[0].shape}"
     print(msg)
 
-    # ---- returns (add label_img_paths as 5th) ----
+    # ---- returns many diff combos
+    if return_og_hw:
+        if return_cht_seg and return_img_paths and return_cached_label_paths:
+            return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths, og_hws
+        if return_img_paths and return_cached_label_paths:
+            return chw_t_raws, label_nps, img_paths, label_img_paths, og_hws
+        if return_cht_seg and return_img_paths:
+            return chw_t_raws, label_nps, cht_nps, img_paths, og_hws
+        if return_cht_seg:
+            return chw_t_raws, label_nps, cht_nps, og_hws
+        if return_img_paths:
+            return chw_t_raws, label_nps, img_paths, og_hws
+        return chw_t_raws, label_nps, og_hws
+
     if return_cht_seg and return_img_paths and return_cached_label_paths:
         return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths
     if return_img_paths and return_cached_label_paths:
@@ -320,7 +340,6 @@ def save_tensor_lists(
     if return_img_paths:
         return chw_t_raws, label_nps, img_paths
     return chw_t_raws, label_nps
-
 ## -------------creating raw and label transforms-------------------------------
 def target_hw_from_params(
     hw: Tuple[int, int],
@@ -434,6 +453,7 @@ def build_dir_lists(
     label_nps: List[np.ndarray] = []
     cht_nps: List[np.ndarray] = []  
     img_paths: List[str] = []  
+    og_hws: List[Tuple[int, int]] = [] 
 
     ## same normalization and resizing as training + test loaders
     raw_transform = RawResizeTransform(
@@ -446,15 +466,16 @@ def build_dir_lists(
         scale_factor=scale_factor,
     )
     
-    opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths = save_tensor_lists(
-                                                                    search_dir=test_dir,
-                                                                    normalize01=False,
-                                                                    remove_empty=True,
-                                                                    return_cht_seg=True,
-                                                                    return_img_paths=True,
+    opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths, opt_img_og_hw = save_tensor_lists(
+                                                                                search_dir=test_dir,
+                                                                                normalize01=False,
+                                                                                remove_empty=True,
+                                                                                return_cht_seg=True,
+                                                                                return_img_paths=True,
+                                                                                return_og_hw=True,
                                                                     )
                                      
-    for img, seg, cht, img_path in zip(opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths):
+    for img, seg, cht, img_path, og_hw in zip(opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths, opt_img_og_hw):
 
         img = raw_transform(img)
         if axis == "HWC":
@@ -473,7 +494,8 @@ def build_dir_lists(
         label_nps.append(seg)
         cht_nps.append(cht)
         img_paths.append(img_path)
-  
+        og_hws.append(og_hw)
+        
     return img_np_raws, label_nps, cht_nps, img_paths
 
 def list_images(
@@ -690,4 +712,30 @@ def save_run_bundle(
     print(f"[INFO] wrote: {p}")
     return p
 
+def save_val_preds(
+    preds: List[np.ndarray],
+    img_paths: List[str],
+    og_hws: List[tuple],
+    save_dir: Optional[Path],
+):
+    if save_dir is None:
+        return
 
+    save_dir = Path(save_dir).expanduser().resolve()
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    for pred, img_path, og_hw in zip(preds, img_paths, og_hws):
+        img_path = Path(img_path).expanduser().resolve()
+        # copy matching mask/seg files if they exist beside original image
+        mask_p = img_path.with_name(f"{img_path.stem}_mask.png")
+        seg_p = img_path.with_name(f"{img_path.stem}_seg.npy")
+        out_inst = save_dir / f"{img_path.stem}_inst.npy"
+
+        if seg_p.exists() and img_path.exists():
+            copy2(seg_p, save_dir / seg_p.name)
+            copy2(img_path, save_dir / img_path.name)
+            pred_og  = resize_instance_mask_to_hw(mask_hw=pred, hw=og_hw)
+            np.save(out_inst, pred_og)
+        ## OPTIONAL
+        if mask_p.exists():
+            copy2(mask_p, save_dir / mask_p.name)

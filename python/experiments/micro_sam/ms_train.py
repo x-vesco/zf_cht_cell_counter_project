@@ -41,7 +41,8 @@ from benchmark_comp.benchmark_utils import (
   build_dir_lists,
   make_manifest, 
   save_run_bundle,
-  find_diameter_aware_scale_factor
+  find_diameter_aware_scale_factor,
+  save_val_preds
 )
   
 src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_counter", "src"))
@@ -80,12 +81,14 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
                       label_nps: List[np.ndarray],
                       cht_nps: List[np.ndarray],
                       img_paths: List[str],
+                      img_og_hws : List[tuple],
                       patch_shape: tuple,
                       epoch: int = 0,
                       checkpoint_path: str = "latest.pt",
                       model_type: str = "vit_b_lm",
                       device: str = "cuda",
-                      thresholds: Optional[Iterable[float]] = None):
+                      thresholds: Optional[Iterable[float]] = None,
+                      val_save_dir: Optional[Union[str, Path]] = None):
 
     tile_shape, halo = tile_halo_from_patch(patch_shape)
 
@@ -157,6 +160,15 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
         save_prob_maps=False,
         save_fps_dir=None
     )
+    
+    ## will only save if val_save_dir defined will only define for validation set
+    save_val_preds(
+      preds=preds,
+      img_paths=clean_img_paths,
+      og_hws=img_og_hws,
+      save_dir=val_save_dir,
+      )
+
     return inst_df
 ## -----------------------------------------------------------------------------
 
@@ -183,6 +195,7 @@ def microsam_epoch_loop(img_dir: str,
                         train_instance_segmentation: bool = True, 
                         use_cht: bool = True,
                         prune_tb_events: bool = False,
+                        val_save_dir: Optional[Union[str, Path]] = None,
                         ):
     '''
     args:
@@ -223,13 +236,13 @@ def microsam_epoch_loop(img_dir: str,
     ## declaring device 
     device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
 
-    test_chw_np_raws, test_label_nps, test_cht_nps, test_img_paths = build_dir_lists(test_dir= img_dir / "test",
+    test_chw_np_raws, test_label_nps, test_cht_nps, test_img_paths, test_og_hws = build_dir_lists(test_dir= img_dir / "test",
                                                                          rgb_to_grey=rgb_to_grey,
                                                                          final_hw=final_hw,
                                                                          scale_factor=scale_factor,
                                                                        )
 
-    val_chw_np_raws, val_label_nps, val_cht_nps, val_img_paths = build_dir_lists(test_dir= img_dir / "validation",
+    val_chw_np_raws, val_label_nps, val_cht_nps, val_img_paths, val_og_hws = build_dir_lists(test_dir= img_dir / "validation",
                                                                                        rgb_to_grey=rgb_to_grey,
                                                                                        final_hw=final_hw,
                                                                                        scale_factor=scale_factor,
@@ -265,14 +278,16 @@ def microsam_epoch_loop(img_dir: str,
                                     label_nps=test_label_nps,
                                     cht_nps=test_cht,
                                     img_paths=test_img_paths,
+                                    img_og_hws=test_og_hws,
                                     patch_shape=patch_shape,
                                     epoch = ep, 
                                     checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
                                     model_type = model_type,
                                     device = device,
-                                    thresholds = [0.25, 0.50, 0.75])  
+                                    thresholds = [0.25, 0.50, 0.75],
+                                    val_save_dir = None, ## not needed for non val images
+                                    )  
 
-        clear_cuda_memory()
         clear_cuda_memory()
         if prune_tb_events:
             prune_tensorboard_events(model_dir / "logs", keep_latest=1)
@@ -300,18 +315,21 @@ def microsam_epoch_loop(img_dir: str,
                     print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
                     test_df = pd.concat(inst_dfs, axis = 0)
                     test_df.to_csv(test_path)
-                    val_df = inst_seg_dir_wise(dir_path=test_dir, 
-                                    chw_np_raws=val_chw_np_raws,
-                                    label_nps=val_label_nps,
-                                    cht_nps=val_cht,
-                                    img_paths=val_img_paths,
-                                    patch_shape=patch_shape,
-                                    epoch = ep, 
-                                    checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
-                                    model_type = model_type,
-                                    device = device,
-                                    thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
+                    val_df = inst_seg_dir_wise(dir_path=val_dir, 
+                                               chw_np_raws=val_chw_np_raws,
+                                               label_nps=val_label_nps,
+                                               cht_nps=val_cht,
+                                               img_paths=val_img_paths,
+                                               img_og_hws=val_og_hws,
+                                               patch_shape=patch_shape,
+                                               epoch = ep, 
+                                               checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
+                                               model_type = model_type,
+                                               device = device,
+                                               thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
+                                               val_save_dir=val_save_dir)  
                     val_df.to_csv(val_path)
+
                     del val_df
                     clear_cuda_memory()
                     if prune_tb_events:
@@ -322,17 +340,19 @@ def microsam_epoch_loop(img_dir: str,
     test_df = pd.concat(inst_dfs, axis=0) ## if runs to max epoch
     test_df.to_csv(test_path, index=False)
     if val_dir is not None:
-        val_df = inst_seg_dir_wise(dir_path=test_dir, 
-                        chw_np_raws=val_chw_np_raws,
-                        label_nps=val_label_nps,
-                        cht_nps=val_cht,
-                        img_paths=val_img_paths,
-                        patch_shape=patch_shape,
-                        epoch = ep, 
-                        checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
-                        model_type = model_type,
-                        device = device,
-                        thresholds = np.arange(0.2, 0.95, 0.05).tolist())  
+        val_df = inst_seg_dir_wise(dir_path=val_dir, 
+                                   chw_np_raws=val_chw_np_raws,
+                                   label_nps=val_label_nps,
+                                   cht_nps=val_cht,
+                                   img_paths=val_img_paths,
+                                   img_og_hws=val_og_hws,
+                                   patch_shape=patch_shape,
+                                   epoch = ep, 
+                                   checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
+                                   model_type = model_type,
+                                   device = device,
+                                   thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
+                                   val_save_dir=val_save_dir)  
         val_df.to_csv(val_path)
         del val_df
         gc.collect()
@@ -340,8 +360,6 @@ def microsam_epoch_loop(img_dir: str,
             torch.cuda.empty_cache()
               
     return ## stop training    
-
-        
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
@@ -426,6 +444,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="After each training interval, delete old tensorboard event files and keep only the latest one."
     )
+    parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
+                        help="""Validation Prediction Dir: All validation images in 
+                              dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
     return parser
 
 ### ------------------------ command-line tool ------------------------------- 
@@ -443,7 +464,11 @@ def cli(args: argparse.Namespace):
 
     if args.disable_tensorboard_images:
         os.environ["MICROSAM_LOG_IMAGE_INTERVAL"] = "0"
-        
+
+    if args.val_save_dir is not None:
+        val_save_dir = Path(args.val_save_dir).expanduser().resolve()
+        val_save_dir.mkdir(parents=True, exist_ok=True)
+
     output_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
 
@@ -484,6 +509,7 @@ def cli(args: argparse.Namespace):
         remove_empty=True,
         return_img_paths=True,
         return_cached_label_paths=True,
+        return_og_hw=False,
     )
     
     _, _, test_img_paths, test_label_img_paths = save_tensor_lists(
@@ -492,6 +518,7 @@ def cli(args: argparse.Namespace):
         remove_empty=True,
         return_img_paths=True,
         return_cached_label_paths=True,
+        return_og_hw=False,
     )
         
     train_loader = sam_training.default_sam_loader(
@@ -559,7 +586,8 @@ def cli(args: argparse.Namespace):
                         train_instance_segmentation = args.train_instance_segmentation,
                         tolerance = float(0.01),
                         use_cht=use_cht,
-                        prune_tb_events=args.prune_tensorboard_events)
+                        prune_tb_events=args.prune_tensorboard_events,
+                        val_save_dir=val_save_dir)
     derived = {
         "img_dir_resolved": str(img_dir),
         "model_dir_resolved": str(model_dir),
@@ -575,7 +603,6 @@ def cli(args: argparse.Namespace):
         "goal_diameter": args.goal_diameter,
         "patch_shape": list(patch_shape),
     }
-    
     manifests = {
         "train": make_manifest(
             "train",

@@ -115,8 +115,8 @@ run_one() {
   local goal_diameter
   goal_diameter="$(awk -v b="$base_diameter" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
 
-  local model_dir="$MODEL_DIR/test_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
-  local output_dir="$OUTPUT_DIR/test_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
+  local model_dir="$MODEL_DIR/gen_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
+  local output_dir="$OUTPUT_DIR/gen_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
   mkdir -p "$model_dir" "$output_dir"
 
   local common_args=(

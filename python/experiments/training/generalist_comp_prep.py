@@ -44,7 +44,7 @@ DIR_DICT = {
     "keyence": BASE_DIR / "keyence_mip_images",
 }
 
-DEST_ROOT = BASE_DIR / "training" / "shared_splits"
+DEST_ROOT = BASE_DIR / "shared_splits"
 
 # --------------------------- hyperparams -------------------------------------
 CUTOFF = 2048

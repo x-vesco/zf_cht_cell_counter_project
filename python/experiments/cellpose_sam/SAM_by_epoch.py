@@ -42,7 +42,8 @@ from benchmark_comp.benchmark_utils import (
   build_dir_lists,
   make_manifest, 
   save_run_bundle,
-  find_diameter_aware_scale_factor
+  find_diameter_aware_scale_factor,
+  save_val_preds
 )
 
 ## to get same validation calculations
@@ -80,8 +81,9 @@ def train_cellpose_SAM(
     goal_diameter: Optional[float] = None,
     starting_model: str = "cpsam",
     args: Optional[argparse.Namespace] = None,
-    use_cht: bool = True
-    ) -> str:
+    use_cht: bool = True,
+    val_save_dir: Optional[Union[str, Path]] = None,
+) -> str:
     """
     Train Cellpose-SAM inference on a train dataset.
 
@@ -129,12 +131,16 @@ def train_cellpose_SAM(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_csv = output_dir / f"{starting_model}_{mdy}_loop_results.csv"
 
+    if val_save_dir is not None:
+        val_save_dir = Path(val_save_dir).expanduser().resolve()
+        val_save_dir.mkdir(parents=True, exist_ok=True)
+
     if final_hw is None and scale_factor is None and isinstance(goal_diameter, float):
         scale_factor = find_diameter_aware_scale_factor(input_dir = root_dir / "train",
                                                         goal_diameter = goal_diameter,
                                                         )
                                                         
-    tr_data, tr_labels, tr_mask_data, tr_roots = build_dir_lists(
+    tr_data, tr_labels, tr_mask_data, tr_roots, tr_og_hws = build_dir_lists(
                                                     test_dir= root_dir / "train",
                                                     rgb_to_grey=rgb_to_grey,
                                                     final_hw=final_hw,
@@ -152,7 +158,7 @@ def train_cellpose_SAM(
                                                  
     min_size = max(4, int(round(MINSIZE_FRAC_AREA * float(med_cell_area))))
                                                      
-    test_data, test_labels, test_mask_data, test_roots = build_dir_lists(
+    test_data, test_labels, test_mask_data, test_roots, test_og_hws = build_dir_lists(
                                                         test_dir= root_dir / "test",
                                                         rgb_to_grey=rgb_to_grey,
                                                         final_hw=final_hw,
@@ -160,7 +166,7 @@ def train_cellpose_SAM(
                                                         axis="HWC",
                                                         squeeze_img=True
                                                     )
-    val_data, val_labels, val_mask_data, val_roots = build_dir_lists(
+    val_data, val_labels, val_mask_data, val_roots, val_og_hws = build_dir_lists(
                                                         test_dir= root_dir / "validation",
                                                         rgb_to_grey=rgb_to_grey,
                                                         final_hw=final_hw,
@@ -372,6 +378,14 @@ def train_cellpose_SAM(
                                       save_fps_dir=None
                                       )
                             val_df.to_csv(save_dir / f"validation_results_{mdy}.csv", index=False)
+                            
+                            save_val_preds(
+                                preds=val_preds,
+                                img_paths=val_roots,
+                                og_hws=val_og_hws,
+                                save_dir=val_save_dir,
+                            )
+                            
                             del val_preds, val_df
                             clear_cuda_memory()                            
                             break  # stop iterating epochs for this combo
@@ -449,6 +463,9 @@ def cli_builder() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable use of CHT binary masks (default is to use CHT)."
     )                        
+    p.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
+                        help="""Validation Prediction Dir: All validation images in 
+                              dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
 
     return p
 
@@ -476,7 +493,8 @@ def main(argv: List[str] | None = None) -> str:
         goal_diameter=args.goal_diameter,
         starting_model=args.starting_model,
         args=args,
-        use_cht=use_cht
+        use_cht=use_cht,
+        val_save_dir=args.val_save_dir,
     )
     print(csv_path)
     return 0
