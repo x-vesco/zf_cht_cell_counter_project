@@ -384,7 +384,8 @@ def train_cellpose_SAM(
                                 img_paths=val_roots,
                                 og_hws=val_og_hws,
                                 save_dir=val_save_dir,
-                            )
+                                save_overlap=True,
+                                )
                             
                             del val_preds, val_df
                             clear_cuda_memory()                            

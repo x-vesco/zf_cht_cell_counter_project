@@ -256,6 +256,7 @@ def stardist_epoch_loop(model_dir: str,
                     img_paths=val_roots,
                     og_hws=val_og_hws,
                     save_dir=val_save_dir,
+                    save_overlap=True,
                 )
                 
                 return model, test_df, med_cell_area, ninety_five_perc_area

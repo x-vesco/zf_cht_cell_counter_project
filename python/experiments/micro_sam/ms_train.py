@@ -167,6 +167,7 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
       img_paths=clean_img_paths,
       og_hws=img_og_hws,
       save_dir=val_save_dir,
+      save_overlap=True,
       )
 
     return inst_df
@@ -465,6 +466,7 @@ def cli(args: argparse.Namespace):
     if args.disable_tensorboard_images:
         os.environ["MICROSAM_LOG_IMAGE_INTERVAL"] = "0"
 
+    val_save_dir = None
     if args.val_save_dir is not None:
         val_save_dir = Path(args.val_save_dir).expanduser().resolve()
         val_save_dir.mkdir(parents=True, exist_ok=True)

@@ -62,26 +62,31 @@ def main(argv=None) -> int:
             hdict = json.load(p)
             p95 = hdict["ninety_five_perc_area"]
             mca = hdict["med_cell_area"]
-            ext_interest = "_probs.npy"
-            cp_thresh = [hdict["best_threshold"]]
-            
-          ## run unet on this new directory
-        run_unet(
-            model_path=hdict["model_path"],
-            root_dir=run_patch_dir,
-            output_path=run_patch_dir,
-            aug_type=hdict["aug_type"],
-            rgb_to_grey=hdict["rgb_to_grey"],
-            med_cell_area=mca,
-            ninety_five_perc_area=p95,
-            batch_size=8,
-            fract_cell_threshold=0.7,
-            mask_type="hspc",
-            save_prob_maps=True,
-            nd2_chan=None,
-            nd2_rgb_index=None,
-            post_proc_rescale=None,
-        )
+            model_path = hdict.get("model_path", None)
+            if model_path is not None and model_path.endswith("_ckpt.pth"):
+                ext_interest = "_probs.npy"
+                cp_thresh = [hdict["best_threshold"]]
+                 ## run unet on this new directory
+                run_unet(
+                    model_path=hdict["model_path"],
+                    root_dir=run_patch_dir,
+                    output_path=run_patch_dir,
+                    aug_type=hdict["aug_type"],
+                    rgb_to_grey=hdict["rgb_to_grey"],
+                    med_cell_area=mca,
+                    ninety_five_perc_area=p95,
+                    batch_size=8,
+                    fract_cell_threshold=0.7,
+                    mask_type="hspc",
+                    save_prob_maps=True,
+                    nd2_chan=None,
+                    nd2_rgb_index=None,
+                    post_proc_rescale=None,
+                )
+            else:
+                ext_interest = "_inst.npy"
+                cp_thresh = [0.5]
+                cutoff= hdict[cutoff]
     else:
         p95 = args.ninety_five_perc_area
         mca = args.med_cell_area

@@ -628,11 +628,31 @@ def map_tp_fp_fn(
         overlay[roi] = (1.0 - alpha) * overlay[roi] + alpha * fn_rgb
     
     overlay_uint8 = np.clip(overlay, 0, 255).astype(np.uint8)
+    
+    f1 = 0.0 if (2 * summary["tp"] + summary["fp"] + summary["fn"]) == 0 else (
+        2 * summary["tp"] / (2 * summary["tp"] + summary["fp"] + summary["fn"])
+    )    
+
     if save_path is not None:
         save_target = Path(save_path)
         save_target.parent.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(overlay_uint8).save(save_target, format="PNG")
-
+    
+        fig, ax = plt.subplots()
+        ax.imshow(overlay_uint8)
+        ax.axis("off")
+        
+        ax.text(
+            0.98, 0.98, f"F1={f1:.2f}",
+            transform=ax.transAxes,
+            ha="right", va="top",
+            fontsize=12,
+            color="white",
+            alpha=0.95,
+        )
+    
+        plt.savefig(save_target, format="png", dpi=300, bbox_inches="tight", pad_inches=0)
+        plt.close(fig)
+    
     summary = {
         "tp": len(matched_pred),
         "fp": len(fp_ids),

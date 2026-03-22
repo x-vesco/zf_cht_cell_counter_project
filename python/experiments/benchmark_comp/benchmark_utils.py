@@ -22,12 +22,8 @@ current_dir = os.path.dirname(__file__)
 src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
-
-## to get correct patches
-current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
-sys.path.insert(0, src_path)
 from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel
+from zf_cht_cell_counter.utils.viz import map_tp_fp_fn
 
 def _ensure_writable(a: np.ndarray) -> np.ndarray:
     """Make sure numpy arrays passed into torch.from_numpy are writable + contiguous."""
@@ -197,10 +193,15 @@ def save_tensor_lists(
     Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[str]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str]],                
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]] 
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]], List[tuple]
-]:
+    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[Tuple[int, int]]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[Tuple[int, int]]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[Tuple[int, int]]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[Tuple[int, int]]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str], List[Tuple[int, int]]],
+    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str], List[Tuple[int, int]]],
+    ]:
     """
     Returns:
       raws:  list of torch tensors (C,H,W) float32 (optionally normalized)
@@ -496,7 +497,7 @@ def build_dir_lists(
         img_paths.append(img_path)
         og_hws.append(og_hw)
         
-    return img_np_raws, label_nps, cht_nps, img_paths
+    return img_np_raws, label_nps, cht_nps, img_paths, og_hws
 
 def list_images(
     input_dir: Path,
@@ -717,6 +718,7 @@ def save_val_preds(
     img_paths: List[str],
     og_hws: List[tuple],
     save_dir: Optional[Path],
+    save_overlap: bool = False,
 ):
     if save_dir is None:
         return
@@ -736,6 +738,28 @@ def save_val_preds(
             copy2(img_path, save_dir / img_path.name)
             pred_og  = resize_instance_mask_to_hw(mask_hw=pred, hw=og_hw)
             np.save(out_inst, pred_og)
+            
+            if save_overlap == True:
+                base_img = Image.open(img_path)
+                if base_img.mode != "RGB":
+                    base_img = base_img.convert("RGB")
+                use_gt_mask = _load_seg_npy(seg_p)
+
+                overlap_save_path = save_dir / f"{img_path.stem}_overlap.npy"
+                map_tp_fp_fn(
+                    gt_masks=use_gt_mask,
+                    pred_masks=pred_og,
+                    iou_threshold=0.5,
+                    tp_color=(0, 158, 115),
+                    fp_color=(126, 32, 109),
+                    fn_color=(0, 114, 178),
+                    roi_style="bbox",
+                    alpha = 0.6,
+                    background = base_img,
+                    save_path = overlap_save_path
+                    )
         ## OPTIONAL
         if mask_p.exists():
             copy2(mask_p, save_dir / mask_p.name)
+            
+   
