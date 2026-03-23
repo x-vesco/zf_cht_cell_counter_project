@@ -365,7 +365,7 @@ def save_raw_gt_panel_png(
     gap_px: int = 2,
     seed: int = 42,
     border_color: Optional[Tuple[float, float, float, float] | Tuple[float, float, float]] = None,
-    border_frac: float = 1.0 / 32.0,
+    border_frac: float = 1.0 / 16.0,
     border_alpha: Optional[float] = None,
 ):
     """
@@ -448,7 +448,7 @@ def save_rgb_png(
     rgb_img: np.ndarray,      # HWC(3) uint8 preferred
     save_path: str,
     border_color: Optional[Tuple[float, float, float, float] | Tuple[float, float, float]] = None,
-    border_frac: float = 1.0 / 32.0,
+    border_frac: float = 1.0 / 16.0,
     border_alpha: Optional[float] = None,
 ):
     """Save RGB patch PNG with optional colored border."""
@@ -510,6 +510,7 @@ def map_tp_fp_fn(
     from scipy.optimize import linear_sum_assignment
     from scipy.ndimage import binary_erosion
     from matplotlib.colors import to_rgb
+    import matplotlib.pyplot as plt
     
     gt = np.asarray(gt_masks)
     pred = np.asarray(pred_masks)
@@ -531,6 +532,8 @@ def map_tp_fp_fn(
     pred_labels = np.unique(pred)
     gt_labels = gt_labels[gt_labels != 0]
     pred_labels = pred_labels[pred_labels != 0]
+    gt_label_set = {int(x) for x in gt_labels.tolist()}
+    pred_label_set = {int(x) for x in pred_labels.tolist()}
 
     # _intersection_over_union returns a matrix indexed by label-id where
     # row/col 0 corresponds to background (label=0).
@@ -541,16 +544,23 @@ def map_tp_fp_fn(
     iou = iou_full[1:, 1:]
 
     matched_gt = set()
-    matched_pred = set()
+    matched_pred = set()    
     if iou.size > 0:
         n_min = min(iou.shape[0], iou.shape[1])
         costs = -(iou >= iou_threshold).astype(float) - iou / (2 * max(1, n_min))
         gt_ind, pred_ind = linear_sum_assignment(costs)
         for gi, pi in zip(gt_ind, pred_ind):
             if iou[gi, pi] >= iou_threshold:
-                matched_gt.add(int(gt_labels[gi]))
-                matched_pred.add(int(pred_labels[pi]))
-
+                # iou is indexed by label-id after removing background:
+                # iou[row=0, col=0] corresponds to label id 1.
+                gt_id = int(gi + 1)
+                pred_id = int(pi + 1)
+                # Guard for sparse/non-contiguous labels where max label id can
+                # exceed the number of present instances.
+                if gt_id in gt_label_set and pred_id in pred_label_set:
+                    matched_gt.add(gt_id)
+                    matched_pred.add(pred_id)
+                    
     fp_ids = {int(x) for x in pred_labels.tolist()} - matched_pred
     fn_ids = {int(x) for x in gt_labels.tolist()} - matched_gt
 
@@ -628,6 +638,18 @@ def map_tp_fp_fn(
         overlay[roi] = (1.0 - alpha) * overlay[roi] + alpha * fn_rgb
     
     overlay_uint8 = np.clip(overlay, 0, 255).astype(np.uint8)
+
+    summary = {
+        "tp": len(matched_pred),
+        "fp": len(fp_ids),
+        "fn": len(fn_ids),
+        "iou_threshold": float(iou_threshold),
+        "matched_gt_ids": sorted(matched_gt),
+        "matched_pred_ids": sorted(matched_pred),
+        "fp_pred_ids": sorted(fp_ids),
+        "fn_gt_ids": sorted(fn_ids),
+        "iou_matrix": iou,
+    }
     
     f1 = 0.0 if (2 * summary["tp"] + summary["fp"] + summary["fn"]) == 0 else (
         2 * summary["tp"] / (2 * summary["tp"] + summary["fp"] + summary["fn"])
@@ -653,15 +675,5 @@ def map_tp_fp_fn(
         plt.savefig(save_target, format="png", dpi=300, bbox_inches="tight", pad_inches=0)
         plt.close(fig)
     
-    summary = {
-        "tp": len(matched_pred),
-        "fp": len(fp_ids),
-        "fn": len(fn_ids),
-        "iou_threshold": float(iou_threshold),
-        "matched_gt_ids": sorted(matched_gt),
-        "matched_pred_ids": sorted(matched_pred),
-        "fp_pred_ids": sorted(fp_ids),
-        "fn_gt_ids": sorted(fn_ids),
-        "iou_matrix": iou,
-    }
+
     return np.clip(overlay, 0, 255).astype(np.uint8), summary

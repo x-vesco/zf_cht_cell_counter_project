@@ -22,6 +22,8 @@ NO_CHT="${NO_CHT:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
+SAVE_VAL_PREDS="${SAVE_VAL_PREDS:-1}"
+VAL_SAVE_SUBDIR="${VAL_SAVE_SUBDIR:-validation}"
 
 STARDIST_GENERALIST_DIAMETER="${STARDIST_GENERALIST_DIAMETER:-22.0}"
 STARDIST_CONDA_ENV="${STARDIST_CONDA_ENV:-sdst_env}"
@@ -34,8 +36,9 @@ run_one() {
   local goal_diameter
   goal_diameter="$(awk -v b="$STARDIST_GENERALIST_DIAMETER" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
 
-  local model_dir="$MODEL_DIR/generalist_model_sweep/full_img/${IMG_TYPE}/stardist_${pct}pct"
-  local output_dir="$OUTPUT_DIR/generalist_model_sweep/full_img/${IMG_TYPE}/stardist_${pct}pct"
+  local model_dir="$MODEL_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${pct}pct"
+  local output_dir="$OUTPUT_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${pct}pct"
+  local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 
   local common_args=(
@@ -57,6 +60,9 @@ run_one() {
   fi
   if [[ "$NO_CHT" =~ ^(1|yes|true)$ ]]; then
     common_args+=(--no_cht)
+  fi
+  if [[ "$SAVE_VAL_PREDS" =~ ^(1|yes|true)$ ]]; then
+    common_args+=(--val_save_dir "$val_save_dir")
   fi
 
   local cmd=(

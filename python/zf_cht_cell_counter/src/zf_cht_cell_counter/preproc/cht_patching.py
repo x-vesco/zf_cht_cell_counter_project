@@ -38,9 +38,9 @@ from zf_cht_cell_counter.utils.viz import (
 ## plotting hyperperams 
 PATCH_CMAP = "tab20"
 EXCLUDED_COLS = ["#B8860B", "#E41A1C"]
-IMG_ALPHA = 0.6
-BDR_ALPHA = 0.3
-BDR_FRAC = 1/32
+IMG_ALPHA = 0.8
+BDR_ALPHA = 0.6
+BDR_FRAC = 1/16
 
 def find_img_strides(img_width,
                     patch_height,

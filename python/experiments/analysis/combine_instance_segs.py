@@ -83,6 +83,19 @@ def main(argv=None) -> int:
                     nd2_rgb_index=None,
                     post_proc_rescale=None,
                 )
+                out_csv = assemble_probs_per_dir(
+                            image_dir=image_dir,
+                            patch_dir=run_patch_dir,
+                            cht_final_dim=args.cht_final_dim,
+                            validation=args.validation,
+                            cellprob_thresholds=cp_thresh,
+                            med_cell_area=mca,
+                            ninety_five_perc_area=p95,
+                            ext_interest=ext_interest,
+                            target_sub_dir=args.save_name,
+                            metric_save_name=args.save_name,
+                            cutoff=args.cutoff,
+                            )
             else:
                 ext_interest = "_inst.npy"
                 cp_thresh = [0.5]
@@ -95,18 +108,19 @@ def main(argv=None) -> int:
         run_patch_dir = patch_dir
 
     out_csv = assemble_probs_per_dir(
-        image_dir=image_dir,
-        patch_dir=run_patch_dir,
-        cht_final_dim=args.cht_final_dim,
-        validation=args.validation,
-        cellprob_thresholds=cp_thresh,
-        med_cell_area=mca,
-        ninety_five_perc_area=p95,
-        ext_interest=ext_interest,
-        target_sub_dir=args.save_name,
-        metric_save_name=args.save_name,
-        cutoff=args.cutoff,
-    )
+                image_dir=image_dir,
+                patch_dir=run_patch_dir,
+                cht_final_dim=args.cht_final_dim,
+                validation=args.validation,
+                cellprob_thresholds=cp_thresh,
+                med_cell_area=mca,
+                ninety_five_perc_area=p95,
+                ext_interest=ext_interest,
+                target_sub_dir=args.save_name,
+                metric_save_name=args.save_name,
+                cutoff=args.cutoff,
+                )
+
 
     print(out_csv)
     return 0

@@ -720,9 +720,13 @@ def save_val_preds(
     save_dir: Optional[Path],
     save_overlap: bool = False,
 ):
+  
     if save_dir is None:
         return
 
+    from shutil import copy2
+    from PIL import Image
+    
     save_dir = Path(save_dir).expanduser().resolve()
     save_dir.mkdir(parents=True, exist_ok=True)
 
@@ -745,7 +749,7 @@ def save_val_preds(
                     base_img = base_img.convert("RGB")
                 use_gt_mask = _load_seg_npy(seg_p)
 
-                overlap_save_path = save_dir / f"{img_path.stem}_overlap.npy"
+                overlap_save_path = save_dir / f"{img_path.stem}_overlap.png"
                 map_tp_fp_fn(
                     gt_masks=use_gt_mask,
                     pred_masks=pred_og,

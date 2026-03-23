@@ -21,6 +21,8 @@ set -euo pipefail
 #   CELLPOSE_GENERALIST_BATCH_SIZE=4
 #   MICROSAM_GENERALIST_BATCH_SIZE=2
 #   IMG_TYPE=keyence
+#   SAVE_VAL_PREDS=1                      # pass --val_save_dir to train scripts
+#   VAL_SAVE_SUBDIR=validation            # subdir under each output run directory
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 <img_dir_with_train_test_validation>"
@@ -48,6 +50,8 @@ NO_CHT="${NO_CHT:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
+SAVE_VAL_PREDS="${SAVE_VAL_PREDS:-1}"
+VAL_SAVE_SUBDIR="${VAL_SAVE_SUBDIR:-validation}"
 
 CELLPOSE_GENERALIST_DIAMETER="${CELLPOSE_GENERALIST_DIAMETER:-30.0}"
 MICROSAM_GENERALIST_DIAMETER="${MICROSAM_GENERALIST_DIAMETER:-30.0}"
@@ -73,25 +77,7 @@ fi
 
 for py in \
   "$REPO_ROOT/python/experiments/cellpose_sam/SAM_by_epoch.py" \
-  "$REPO_ROOT/python/experiments/micro_sam/ms_train.py"
-do
-  if [[ ! -f "$py" ]]; then
-    echo "[ERROR] Missing expected script: $py"
-    exit 1
-  fi
-done
-
-if [[ -n "${CELLPOSE_CONDA_ENV}${MICROSAM_CONDA_ENV}" ]] && ! command -v conda >/dev/null 2>&1; then
-  echo "[ERROR] Conda env requested but 'conda' command not found in PATH."
-  exit 1
-fi
-
-run_one() {
-  local model="$1"
-  local pct="$2"
-
-  local base_diameter=""
-  local batch_size=""
+@@ -95,78 +99,83 @@ run_one() {
   local conda_env=""
   local cmd=()
 
@@ -117,6 +103,7 @@ run_one() {
 
   local model_dir="$MODEL_DIR/gen_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
   local output_dir="$OUTPUT_DIR/gen_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
+  local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 
   local common_args=(
@@ -145,6 +132,10 @@ run_one() {
     common_args+=(--no_cht)
   fi
 
+  if [[ "$SAVE_VAL_PREDS" =~ ^(1|yes|true)$ ]]; then
+    common_args+=(--val_save_dir "$val_save_dir")
+  fi
+
   case "$model" in
     cellpose_sam)
       if [[ -n "$conda_env" ]]; then
@@ -170,100 +161,3 @@ run_one() {
         cmd=(
           conda run -n "$conda_env" python
           "$REPO_ROOT/python/experiments/micro_sam/ms_train.py"
-          "${common_args[@]}"
-          --model_type "${MICROSAM_MODEL_TYPE:-vit_b_lm}"
-          --img_dir_name "${MICROSAM_IMG_DIR_NAME:-microsam_imgs}"
-          --batch_size "$batch_size"
-        )
-      else
-        cmd=(
-          python
-          "$REPO_ROOT/python/experiments/micro_sam/ms_train.py"
-          "${common_args[@]}"
-          --model_type "${MICROSAM_MODEL_TYPE:-vit_b_lm}"
-          --img_dir_name "${MICROSAM_IMG_DIR_NAME:-microsam_imgs}"
-          --batch_size "$batch_size"
-        )
-      fi
-
-      if [[ "$MICROSAM_DISABLE_TB_IMAGES" =~ ^(1|yes|true)$ ]]; then
-        cmd+=(--disable_tensorboard_images)
-      fi
-
-      if [[ "$MICROSAM_PRUNE_TB_EVENTS" =~ ^(1|yes|true)$ ]]; then
-        cmd+=(--prune_tensorboard_events)
-      fi
-      ;;
-  esac
-
-  echo "[RUN] model=$model pct=$pct goal_diameter=$goal_diameter"
-
-  if [[ "$DRY_RUN" == "1" ]]; then
-    printf '[DRY_RUN] '
-    printf '%q ' "${cmd[@]}"
-    printf '\n'
-    return 0
-  fi
-
-  "${cmd[@]}"
-}
-
-run_and_record() {
-  local model="$1"
-  local pct="$2"
-
-  if run_one "$model" "$pct"; then
-    echo "[OK] ${model}_${pct}pct"
-    return 0
-  else
-    local rc=$?
-    echo "[FAIL] ${model}_${pct}pct (exit=$rc)"
-    return "$rc"
-  fi
-}
-
-FAIL_COUNT=0
-
-if [[ "$PARALLEL_JOBS" == "1" ]]; then
-  for model in "${MODELS[@]}"; do
-    for pct in "${PERCENTS[@]}"; do
-      run_and_record "$model" "$pct" || FAIL_COUNT=$((FAIL_COUNT + 1))
-    done
-  done
-else
-  export -f run_one run_and_record
-  export IMG_DIR REPO_ROOT MODEL_DIR OUTPUT_DIR
-  export MAX_EPOCHS EPOCH_INTERVAL F_ONE_NONIMPROVE RGB_TO_GREY FINAL_HW SCALE_FACTOR NO_CHT DRY_RUN IMG_TYPE
-  export CELLPOSE_GENERALIST_DIAMETER MICROSAM_GENERALIST_DIAMETER
-  export CELLPOSE_GENERALIST_BATCH_SIZE MICROSAM_GENERALIST_BATCH_SIZE
-  export CELLPOSE_STARTING_MODEL MICROSAM_MODEL_TYPE MICROSAM_IMG_DIR_NAME
-  export MICROSAM_DISABLE_TB_IMAGES MICROSAM_PRUNE_TB_EVENTS
-  export CELLPOSE_CONDA_ENV MICROSAM_CONDA_ENV
-
-  jobs_file="$(mktemp)"
-  for model in "${MODELS[@]}"; do
-    for pct in "${PERCENTS[@]}"; do
-      echo "$model $pct" >> "$jobs_file"
-    done
-  done
-
-  while read -r model pct; do
-    bash -lc "run_and_record '$model' '$pct'" &
-    while (( $(jobs -pr | wc -l) >= PARALLEL_JOBS )); do
-      wait -n || true
-    done
-  done < "$jobs_file"
-
-  rm -f "$jobs_file"
-  wait || true
-
-  echo "[INFO] Parallel mode completed. Check output above for any [FAIL] lines."
-  exit 0
-fi
-
-if (( FAIL_COUNT > 0 )); then
-  echo "[DONE] Completed with failures: $FAIL_COUNT"
-  exit 1
-fi
-
-echo "[DONE] All runs completed successfully."
