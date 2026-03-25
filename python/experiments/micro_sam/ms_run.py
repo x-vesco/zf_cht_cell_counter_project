@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import argparse
 from pathlib import Path
@@ -8,6 +9,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from skimage.segmentation import relabel_sequential
+import sys
 
 from micro_sam.automatic_segmentation import get_predictor_and_segmenter, automatic_instance_segmentation
 
@@ -21,6 +23,8 @@ from benchmark_comp.benchmark_utils import (
     resize_instance_mask_to_hw,
     list_images, 
     load_run_bundle,
+    start_inference_record,
+    joint_measure_compute,
 )
   
 ## my file not micro-sams
@@ -49,6 +53,13 @@ def run_inference(
     input_dir: Path,
     checkpoint: str = "best",
 ):
+    record = start_inference_record(
+        model_name="micro_sam",
+        run_json=run_json,
+        input_dir=input_dir,
+        extra_config={"checkpoint": checkpoint},
+    )
+    
     bundle = load_run_bundle(run_json)
 
     args = bundle["args"]
@@ -93,6 +104,7 @@ def run_inference(
     if len(img_paths) == 0:
         raise RuntimeError(f"No images found in {input_dir}")
 
+    out_paths = []
     for p in img_paths:
         chw_t = img_rgb_to_tensor(p, device=None, normalize01=False)  # CHW torch.float32
         H0, W0 = int(chw_t.shape[1]), int(chw_t.shape[2])
@@ -112,8 +124,15 @@ def run_inference(
 
         out_path = input_dir / f"{p.stem}_inst.npy"
         np.save(out_path, pred)
+        out_paths.append(str(out_path))        
         print(f"[OK] {p.name} -> {out_path.name} (orig={H0}x{W0}, pred={pred.shape[0]}x{pred.shape[1]})")
 
+    joint_measure_compute(
+        rec=record,
+        n_images=len(out_paths),
+        outputs=out_paths,
+        out_path=input_dir / "infer_record_micro_sam.json",
+    )
 def build_parser():
     ap = argparse.ArgumentParser("run_micro_sam (inference)")
     ap.add_argument("--run_json", type=str, required=True, help="Path to run_config.json from training")

@@ -11,6 +11,7 @@ import pandas as pd
 from csbdeep.utils import normalize
 from math import ceil
 from time import gmtime, strftime
+import time
 from random import sample
 from pathlib import Path
 from datetime import datetime 
@@ -28,6 +29,11 @@ src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_co
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+from zf_cht_cell_counter.utils.measure_compute import (
+  TrainingMetricsTracker,
+  count_trainable_parameters,
+  directory_size_bytes,
+)
 
 current_dir = os.path.dirname(__file__)
 experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
@@ -91,6 +97,8 @@ def stardist_epoch_loop(model_dir: str,
       model: returns stardist model so do not have to reload for validation images
       comb_df (pd array): instance segmentation dataframe
     '''    
+    preprocess_start = time.perf_counter()
+    
     ## need date 
     mdy = strftime("%m%d%Y", gmtime()) 
     ## actual intervals of our epochs                      
@@ -110,8 +118,18 @@ def stardist_epoch_loop(model_dir: str,
         val_save_dir = Path(val_save_dir).expanduser().resolve()
         val_save_dir.mkdir(parents=True, exist_ok=True)
 
+    preprocess_seconds = time.perf_counter() - preprocess_start
+    tracker = TrainingMetricsTracker(
+        output_dir=output_dir,
+        run_name=f"stardist_{local_name}_{mdy}",
+        patch_size=None,
+        upscale_factor=None,
+    )
+    
     ## iterate through each needed epoch
     for ep in epochs:
+        tracker.start_epoch(ep, epoch_span=epoch_interval)  
+        
         if ep == epoch_interval:
             if starting_model_name is None:
                 ## find appropiate # of rays
@@ -153,12 +171,14 @@ def stardist_epoch_loop(model_dir: str,
 
         else:
             model = StarDist2D(None, name=local_name, basedir=str(model_dir)) ## reload model
-            
+        
+        train_step_start = time.perf_counter()            
         model.train(tr_data,
                     tr_labels,
                     validation_data=(test_data,test_labels),
                     augmenter=augmenter,
                     epochs=epoch_interval)
+        tracker.record_step(step_start=train_step_start, samples_in_batch=max(len(tr_data), 1))
         
         ## due to massive compute strain  
         if len(tr_data) > 50:
@@ -201,6 +221,7 @@ def stardist_epoch_loop(model_dir: str,
         tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
         tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
         tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
+        tracker.end_epoch()        
         print(f"Epoch {ep}: Test Images - AP = {tot_prec:.3f}, Recall = {tot_recall:.3f}, F1 = {tot_f1:.3f}")
 
         # --- early stopping
@@ -209,7 +230,8 @@ def stardist_epoch_loop(model_dir: str,
             # reset  and update best score
             non_improve = 0
             max_f1 = tot_f1
-        
+            tracker.maybe_mark_best(monitored_metric_value=float(tot_f1), maximize=True)
+            
             # save "best" weights (copy the most recent weights file)
             latest_weights = model.logdir / "weights_now.h5"
             best_weights   = model.logdir / "weights_best_f1.h5"
@@ -258,7 +280,14 @@ def stardist_epoch_loop(model_dir: str,
                     save_dir=val_save_dir,
                     save_overlap=True,
                 )
-                
+                tracker.finalize(
+                    preprocess_seconds=preprocess_seconds,
+                    disk_bytes=directory_size_bytes(model_dir),
+                    batch_size=None,
+                    trainable_params=int(model.keras_model.count_params()),
+                    stop_reason="f1_early_stopping",
+                    )                
+                   
                 return model, test_df, med_cell_area, ninety_five_perc_area
 
     ## if runs to max epoch        
@@ -289,6 +318,14 @@ def stardist_epoch_loop(model_dir: str,
         og_hws=val_og_hws,
         save_dir=val_save_dir,
     )
+    
+    tracker.finalize(
+        preprocess_seconds=preprocess_seconds,
+        disk_bytes=directory_size_bytes(model_dir),
+        batch_size=None,
+        trainable_params=int(model.keras_model.count_params()),
+        stop_reason="max_epochs",
+    )             
     return model, test_df, med_cell_area, ninety_five_perc_area
 
 def build_parser() -> argparse.ArgumentParser:

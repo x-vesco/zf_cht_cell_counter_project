@@ -29,6 +29,10 @@ from zf_cht_cell_counter.postproc.mask_resize import gen_original_dimension_mask
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.deployed_loops.train import  calc_chosen_weight, dice_coefficient
 
+from zf_cht_cell_counter.utils.measure_compute import (
+    start_inference_record,
+    joint_measure_compute,
+)
 
 ##---------------------TEST UNET FUNCTION START -------------------------------
 def test_unet(model_path,
@@ -107,6 +111,18 @@ def test_unet(model_path,
     
     # expanding output path
     spec_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_met.csv")
+    record = start_inference_record(
+        model_name="run_unet",
+        input_dir=str(root_dir),
+        extra_config={
+            "mask_type": mask_type,
+            "batch_size": int(batch_size),
+            "implementation": implementation,
+            "cellprob_threshold": float(cellprob_threshold),
+        },
+    )
+    processed_images: list[str] = []
+    
     metric_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_ap_metrics.csv")
     per_img_save_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_per_img_dice_met.csv")
     metric_output_csv = os.path.join(output_path,metric_save_name)
@@ -512,6 +528,7 @@ def run_unet(model_path,
         ap_dfs = []
         for idx, (img, path, padding, wh_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
 
+            processed_images.extend([str(p) for p in path])
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
             B, C, H_before, W_before = img.shape ## getting old dimensions
             assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
@@ -562,7 +579,8 @@ def run_unet(model_path,
         
     elif mask_type == "tail":
         for idx, (img, paths, padding, wh_og_dim) in enumerate(tqdm(inf_loader, position=0, leave=True)):
-          
+            processed_images.extend([str(p) for p in paths])
+            
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
             
             B, C, H_before, W_before = img.shape ## getting old dimensions
@@ -601,7 +619,14 @@ def run_unet(model_path,
                                                         cellprob_threshold=cellprob_threshold)
     else:
         raise ValueError("mask_type needs to be hspc or tail: {mask_type}")
-      
+
+    joint_measure_compute(
+        rec=record,
+        n_images=len(processed_images),
+        outputs=processed_images,
+        out_path=os.path.join(output_path, "infer_record_run_unet.json"),
+    )
+    
 def run_split_cht_unet(root_dir,
                       small_model_path,
                       large_model_path,

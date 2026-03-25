@@ -2,6 +2,7 @@ import os
 import getpass
 from datetime import datetime
 from math import sqrt
+import time
 import json
 import numpy as np
 import torch
@@ -31,6 +32,12 @@ from zf_cht_cell_counter.eval.metrics import (
 
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95_from_loader
+
+from zf_cht_cell_counter.utils.measure_compute import (
+  TrainingMetricsTracker,
+  count_trainable_parameters,
+  directory_size_bytes,
+)
 
   ## function for dice coefficent 
 def dice_coefficient(prediction, target, epsilon=1e-07):
@@ -125,8 +132,9 @@ def train_unet(root_dir,
     df_metrics(df, polar): polar df saved as csv that has loss, dcs for train test at each epoch
     *** also outputs two plots 1. dice over epcohs, 2. loss over epochs
     """
+    preprocess_start = time.perf_counter()    
     # getting date to save in output names 
-    date_mm_dd_yyyy = datetime.now().strftime("%m%d%Y")
+    mdy = datetime.now().strftime("%m%d%Y")
     
     ## counter for no improvement
     n_stagnent = 0
@@ -146,7 +154,7 @@ def train_unet(root_dir,
         root_base = f"{root_base}_{os.path.basename(os.path.dirname(root_dir))}"
       
     # expanding output path
-    run_id = f"{implementation}_{mask_type}_{rgb_to_grey}_{aug_type}_{date_mm_dd_yyyy}"
+    run_id = f"{implementation}_{mask_type}_{rgb_to_grey}_{aug_type}_{mdy}"
     save_pth = f"{run_id}_ckpt.pth"
     best_save_pth = f"best_{run_id}_ckpt.pth"
     metric_csv = f"{run_id}_metrics.csv"
@@ -282,6 +290,15 @@ def train_unet(root_dir,
 
     # emptying cache 
     torch.cuda.empty_cache()
+    
+    ## gpu/cpu tracking!
+    preprocess_seconds = time.perf_counter() - preprocess_start
+    tracker = TrainingMetricsTracker(
+        output_dir=output_path,
+        run_name=run_id,
+        patch_size=f"{train_dim}x{train_dim}",
+        upscale_factor=(float(post_proc_rescale) / float(train_dim)) if post_proc_rescale else 1.0,
+    )    
 
     train_losses = []
     train_dcs = []
@@ -290,11 +307,17 @@ def train_unet(root_dir,
     ap_dfs = []
     epochs_list = []
 
+    ## default
+    stop_reason = "max_epochs"
     for epoch in tqdm(range(epochs)):
-        model.train()
+        
+        ## reset vars
+        tracker.start_epoch(epoch + 1)      
         train_running_loss = 0.0
         train_running_dc = 0.0
         n_cell_batches = 0      
+        
+        model.train()
         
         epochs_list.append(epoch+1)
         if mask_type == "tail":
@@ -305,6 +328,8 @@ def train_unet(root_dir,
             epoch_counts = {t: {"tp": 0, "fp": 0, "fn": 0} for t in poss_thresh}
 
         for idx, (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in enumerate(tqdm(train_loader, position=0, leave=True)):
+            ## start of step!
+            step_start = time.perf_counter()          
             img = img.float().to(device)
             
             if mask_type == "hspc":
@@ -383,7 +408,9 @@ def train_unet(root_dir,
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
-
+            ## end of tracking step!!
+            tracker.record_step(step_start=step_start, samples_in_batch=int(img.shape[0]))
+        
         train_loss = train_running_loss / (idx + 1)
         train_dc = train_running_dc / (idx + 1)
         
@@ -529,6 +556,7 @@ def train_unet(root_dir,
             torch.save(model.state_dict(), best_model_path)
             comp_score = best_score
             best_global_t = best_t
+            tracker.maybe_mark_best(monitored_metric_value=float(best_score), maximize=True)            
             
         if test_loss < min_test_loss:
             n_stagnent = 0
@@ -536,8 +564,11 @@ def train_unet(root_dir,
             n_stagnent += 1
         if n_stagnent >= number_non_improve:
             print(f"Epoch {epoch + 1} complete. Best loss: {min_test_loss:.4f}")
+            tracker.end_epoch()
+            stop_reason = "f1_early_stopping"
             break ## stop the training
-
+        tracker.end_epoch()
+        
     ## unique_model_path
     model_path = os.path.join(output_path,save_pth)
 
@@ -629,7 +660,7 @@ def train_unet(root_dir,
 
     save_dict = {
         # run info
-        "date":  date_mm_dd_yyyy, 
+        "date":  mdy, 
         "time": datetime.now().strftime("%H:%M:%S"),
         "mach_date_time": datetime.now().isoformat(timespec="seconds"),
         "user": getpass.getuser(),
@@ -680,6 +711,15 @@ def train_unet(root_dir,
         "metric_csv": metric_output_path,
         "ap_metrics_csv": ap_metrics_output_path
     }
+    training_summary = tracker.finalize(
+            preprocess_seconds=preprocess_seconds,
+            disk_bytes=directory_size_bytes(root_dir),
+            batch_size=batch_size,
+            trainable_params=count_trainable_parameters(model),
+            stop_reason=stop_reason,
+        )
+        save_dict["training_metrics_summary"] = training_summary   
+        
     if  mask_type == "hspc":
         save_dict.update({
              "med_cell_area": float(med_cell_area),

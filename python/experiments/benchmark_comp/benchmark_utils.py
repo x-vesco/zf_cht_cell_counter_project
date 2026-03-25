@@ -25,6 +25,12 @@ from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel
 from zf_cht_cell_counter.utils.viz import map_tp_fp_fn
 
+## loading for the other generalist inference runs
+from zf_cht_cell_counter.utils.measure_compute import (
+  start_inference_record, 
+  joint_measure_compute
+)
+
 def _ensure_writable(a: np.ndarray) -> np.ndarray:
     """Make sure numpy arrays passed into torch.from_numpy are writable + contiguous."""
     a = np.asarray(a)

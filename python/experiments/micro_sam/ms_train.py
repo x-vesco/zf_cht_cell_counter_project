@@ -8,8 +8,9 @@ import json
 import argparse
 from pathlib import Path
 from time import gmtime, strftime
+import time
 from math import ceil
-from typing import Iterable, Optional, Tuple, Union, List
+from typing import Any, Iterable, Optional, Tuple, Union, List
 import numpy as np
 import pandas as pd
 import torch
@@ -49,7 +50,12 @@ src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_co
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
-  
+from zf_cht_cell_counter.utils.measure_compute import (
+  TrainingMetricsTracker,
+  count_trainable_parameters,
+  directory_size_bytes,
+)
+
 ## ----------------------- cleaning cache --------------------------------------
 def clear_cuda_memory() -> None:
     """Release Python and CUDA cached memory for long-running sweeps."""
@@ -188,7 +194,7 @@ def microsam_epoch_loop(img_dir: str,
                         val_dir: Optional[str] = None,
                         checkpoint_name: str = "ckpt",
                         model_type: str = "vit_b_lm",
-                        n_objects_per_batch: int = 5,
+                        n_objects_per_batch: Optional[int] = 5,
                         max_epochs: int = 500,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
@@ -197,6 +203,7 @@ def microsam_epoch_loop(img_dir: str,
                         use_cht: bool = True,
                         prune_tb_events: bool = False,
                         val_save_dir: Optional[Union[str, Path]] = None,
+                        batch_size: Optional[int] = None,
                         ):
     '''
     args:
@@ -217,12 +224,14 @@ def microsam_epoch_loop(img_dir: str,
       model: returns stardist model so do not have to reload for validation images
       comb_df (pd array): instance segmentation dataframe
     '''    
+    preprocess_start = time.perf_counter()    
     ## need date 
     mdy = strftime("%m%d%Y", gmtime()) 
     ## actual intervals of our epochs                      
     epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
     model_dir = Path(model_dir).expanduser().resolve()
     output_dir = Path(output_dir).expanduser().resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)    
     test_path = output_dir / f"test_start_{model_type}_{mdy}_ap_metrics.csv"
     val_path = output_dir / f"val_start_{model_type}_{mdy}_ap_metrics.csv"
     max_f1 = float(0)
@@ -252,15 +261,36 @@ def microsam_epoch_loop(img_dir: str,
     ## flag default to using mask_data
     test_cht = test_cht_nps if use_cht else None
     val_cht  = val_cht_nps  if use_cht else None                                                    
-                                                                 
+
+    preprocess_seconds = time.perf_counter() - preprocess_start
+
+    tracker = TrainingMetricsTracker(
+        output_dir=output_dir,
+        run_name=f"micro_sam_{checkpoint_name}_{mdy}",
+        patch_size=str(patch_shape),
+        upscale_factor=scale_factor,
+    )
+    trainable_params = None
+    if hasattr(sam_training, "get_trainable_sam_model"):
+        try:
+            trainable_model = sam_training.get_trainable_sam_model(model_type=model_type, device=device)
+            trainable_params = count_trainable_parameters(trainable_model)
+            del trainable_model
+            clear_cuda_memory()
+        except Exception:
+            trainable_params = None
+
     ## iterate through each needed epoch
     for ep in epochs:
+        ## start compute tracking
+        tracker.start_epoch(ep, epoch_span=epoch_interval)
         if ep == epoch_interval:
             chpt_pth = None
         else:
             chpt_pth = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt")
 
         ## run training
+        train_step_start = time.perf_counter()        
         sam_training.train_sam(
             name=checkpoint_name,
             save_root=model_dir,
@@ -273,6 +303,8 @@ def microsam_epoch_loop(img_dir: str,
             with_segmentation_decoder=train_instance_segmentation,
             device=device
         )
+        samples_seen = int(len(train_loader) * int(batch_size))
+        tracker.record_step(step_start=train_step_start, samples_in_batch=max(samples_seen, 1))        
         
         inst_df = inst_seg_dir_wise(dir_path=test_dir, 
                                     chw_np_raws=test_chw_np_raws,
@@ -302,10 +334,12 @@ def microsam_epoch_loop(img_dir: str,
         tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0
         tot_recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) > 0 else 0
         tot_f1 = (2*tot_prec*tot_recall) / (tot_prec+tot_recall) if  (tot_prec+tot_recall) > 0 else 0
+        tracker.end_epoch()
         print(f"Epoch {ep}: Test Images - AP = {tot_prec:.3f}, Recall = {tot_recall:.3f}, F1 = {tot_f1:.3f}")
         if tot_f1 > (max_f1 + tolerance):
             non_improve = 0
             max_f1 = tot_f1
+            tracker.maybe_mark_best(monitored_metric_value=float(tot_f1), maximize=True)
             if latest_weights.exists():
                 copy2(latest_weights, best_weights)
                 print(f"New best checkpoint saved: {best_weights}")
@@ -332,9 +366,17 @@ def microsam_epoch_loop(img_dir: str,
                     val_df.to_csv(val_path)
 
                     del val_df
-                    clear_cuda_memory()
-                    if prune_tb_events:
-                        prune_tensorboard_events(ckpt_dir, keep_latest=1)
+                    
+                clear_cuda_memory()
+                if prune_tb_events:
+                    prune_tensorboard_events(ckpt_dir, keep_latest=1)
+                tracker.finalize(
+                    preprocess_seconds=preprocess_seconds,
+                    disk_bytes=directory_size_bytes(img_dir),
+                    batch_size=batch_size,
+                    trainable_params=trainable_params,
+                    stop_reason="f1_early_stopping",
+                )                        
                 return ## stop training    
               
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
@@ -359,7 +401,14 @@ def microsam_epoch_loop(img_dir: str,
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-              
+            
+    tracker.finalize(
+        preprocess_seconds=preprocess_seconds,
+        disk_bytes=directory_size_bytes(img_dir),
+        batch_size=batch_size,
+        trainable_params=trainable_params,
+        stop_reason="max_epochs",
+    )
     return ## stop training    
 
 def build_parser() -> argparse.ArgumentParser:
@@ -540,7 +589,7 @@ def cli(args: argparse.Namespace):
         min_size=2,
         is_multi_tensor=False,
     )
-
+    
     test_loader = sam_training.default_sam_loader(
         raw_paths=test_img_paths,
         raw_key=None,
@@ -589,7 +638,8 @@ def cli(args: argparse.Namespace):
                         tolerance = float(0.01),
                         use_cht=use_cht,
                         prune_tb_events=args.prune_tensorboard_events,
-                        val_save_dir=val_save_dir)
+                        val_save_dir=val_save_dir,
+                        batch_size=args.batch_size)
     derived = {
         "img_dir_resolved": str(img_dir),
         "model_dir_resolved": str(model_dir),

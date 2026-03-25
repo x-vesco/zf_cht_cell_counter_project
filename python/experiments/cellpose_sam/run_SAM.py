@@ -29,6 +29,11 @@ from benchmark_comp.benchmark_utils import (
 
 
 def run_SAM(*, run_json: Path, input_dir: Path):
+    record = start_inference_record(
+          model_name="cellpose_sam",
+          run_json=run_json,
+          input_dir=input_dir,
+      )
     bundle = load_run_bundle(run_json)
 
     args = bundle["args"]
@@ -47,7 +52,7 @@ def run_SAM(*, run_json: Path, input_dir: Path):
     model_dir_str = derived.get("model_dir_resolved", args.get("model_dir", "."))
     model_dir = Path(model_dir_str).expanduser().resolve()
 
-    pretrained_model = model_dir / sub_dir_name / "best.ph"
+    pretrained_model = model_dir / sub_dir_name / "models" /  "best.ph"
     assert pretrained_model.exists(), f"{pretrained_model} pretrained model file not found"
 
     model = models.CellposeModel(gpu=True, pretrained_model=str(pretrained_model))
@@ -85,7 +90,13 @@ def run_SAM(*, run_json: Path, input_dir: Path):
         out_paths.append(str(inst_path))
 
         print(f"[OK] {Path(path).name} -> {inst_path.name} (pred={pred.shape[0]}x{pred.shape[1]})")
-
+  
+    joint_measure_compute(
+            rec=record,
+            n_images=len(out_paths),
+            outputs=out_paths,
+            out_path=input_dir / "infer_record_cellpose_sam.json",
+    )
     return out_paths
 
 

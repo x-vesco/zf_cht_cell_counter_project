@@ -1,0 +1,21 @@
+{
+  "dataset": "keyence",
+  "mask_type": "tail",
+  "root_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches",
+  "cht_final_dim": 640,
+  "model_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_lab_sweep/hspc_aug_rgb_sweep",
+  "output_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/hspc_aug_rgb_sweep",
+  "starting_model": null,
+  "train_aug_multiply": 3,
+  "batch_size": 16,
+  "learning_rate": [0.00005, 0.0001],
+  "epochs": 60,
+  "number_non_improve": 20,
+  "implementation": "Unet",
+  "aug_type": ["normalize_original", "original"],
+  "rgb_to_grey": ["pick_red", "stdgreyconv"],
+  "loss_function": "weighted_bce",
+  "loss_cht_only": true,
+  "loss_weightmap_use": true,
+  "weighted_BCEWithLogitsLoss": true
+}

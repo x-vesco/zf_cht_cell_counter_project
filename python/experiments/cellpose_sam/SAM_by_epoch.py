@@ -16,6 +16,7 @@ from PIL import Image
 from pathlib import Path
 from tqdm import trange
 from time import gmtime, strftime
+import time
 import gc 
 
 import random
@@ -50,6 +51,11 @@ from benchmark_comp.benchmark_utils import (
 src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
+from zf_cht_cell_counter.utils.measure_compute import (
+  TrainingMetricsTracker,
+  count_trainable_parameters,
+  directory_size_bytes,
+)
 
 ## area code of Ohio State
 random.seed(43210)
@@ -106,6 +112,8 @@ def train_cellpose_SAM(
     return:
         CSV Path: to instance segmenation read-outs for each model
     """
+    ## calculate start time so can compare preproc time -- loading in data obj
+    preprocess_start = time.perf_counter()
     ## list of dfs for results
     results = []
     
@@ -178,6 +186,7 @@ def train_cellpose_SAM(
     ## flag default to using mask_data
     test_cht = test_mask_data if use_cht else None
     val_cht  = val_mask_data  if use_cht else None                                                    
+    preprocess_seconds = time.perf_counter() - preprocess_start    
         
     derived = {
         "img_dir_resolved": str(root_dir),
@@ -237,9 +246,21 @@ def train_cellpose_SAM(
                 ## model-wise directories
                 save_dir =  model_dir / sub_dir_name
                 save_dir.mkdir(parents=True, exist_ok=True)
-                best_model_path = save_dir / "best.ph"
+                output_save_dir = output_dir / sub_dir_name
+                output_save_dir.mkdir(parents=True, exist_ok=True)
+                best_model_path = save_dir / "models" / "best.ph"
+                
+                tracker = TrainingMetricsTracker(
+                    output_dir=output_save_dir,
+                    run_name=f"cellpose_{sub_dir_name}",
+                    patch_size=str(final_hw) if final_hw is not None else None,
+                    upscale_factor=scale_factor,
+                )
+                early_stopped = False ## to track if stop at F1 score convergence
                 
                 for epoch in epochs:
+                    ## for computation
+                    tracker.start_epoch(epoch, epoch_span=epoch_interval)
                     
                     # reload weights to be sure eval uses trained checkpoint
                     try:
@@ -251,7 +272,8 @@ def train_cellpose_SAM(
                             model.net.load_model(new_model_path)
                         except Exception:
                             pass
-              
+                          
+                    train_step_start = time.perf_counter()              
                     new_model_path, train_losses, test_losses = train.train_seg(
                         model.net,
                         train_data=tr_data,
@@ -267,7 +289,10 @@ def train_cellpose_SAM(
                         save_path=str(save_dir),
                         model_name="latest.ph"
                     )
-                   
+                    ## calculate time for this loop 
+                    tracker.record_step(step_start=train_step_start, samples_in_batch=max(len(tr_data), 1))    
+          
+                    ## reload in model to test
                     model = models.CellposeModel(gpu=True, pretrained_model=str(new_model_path))
                     
                     test_pred_masks = []
@@ -335,6 +360,8 @@ def train_cellpose_SAM(
                   
                     results.append(result_dict)
                     ap_5 = float(prec_results.get("ap_0.5", 0.0))
+                    tracker.end_epoch() ## last behavior for epoch 
+                    ## here including calculation of ap in epoch b/c part of training behavior
                     print(f"Epoch {epoch}: Test AP at IOU 0.5 = {ap_5}")
             
                     improved = (ap_5 - best_score) > min_delta
@@ -342,6 +369,7 @@ def train_cellpose_SAM(
                         best_score = ap_5
                         non_improve = 0
                         best_epoch = epoch
+                        tracker.maybe_mark_best(monitored_metric_value=float(ap_5), maximize=True)
                         src = Path(new_model_path)
                         if not src.exists():
                             # fallback to the known latest checkpoint name
@@ -377,20 +405,41 @@ def train_cellpose_SAM(
                                       save_prob_maps=False,
                                       save_fps_dir=None
                                       )
-                            val_df.to_csv(save_dir / f"validation_results_{mdy}.csv", index=False)
+                            val_df.to_csv(output_save_dir / f"validation_results_{mdy}.csv", index=False)
                             
+                            spec_save_dir = None
+                            if val_save_dir is not None:
+                                spec_save_dir = output_save_dir / "validation"
+                                spec_save_dir.mkdir(parents=True, exist_ok=True)
+
                             save_val_preds(
                                 preds=val_preds,
                                 img_paths=val_roots,
                                 og_hws=val_og_hws,
-                                save_dir=val_save_dir,
+                                save_dir=spec_save_dir,
                                 save_overlap=True,
                                 )
                             
                             del val_preds, val_df
-                            clear_cuda_memory()                            
+                            clear_cuda_memory()
+                            tracker.finalize(
+                                preprocess_seconds=preprocess_seconds,
+                                disk_bytes=directory_size_bytes(root_dir),
+                                batch_size=batch_size,
+                                trainable_params=count_trainable_parameters(model.net),
+                                stop_reason="f1_early_stopping",
+                            )
+                            early_stopped = True
                             break  # stop iterating epochs for this combo
 
+                if not early_stopped:
+                    tracker.finalize(
+                        preprocess_seconds=preprocess_seconds,
+                        disk_bytes=directory_size_bytes(root_dir),
+                        batch_size=batch_size,
+                        trainable_params=count_trainable_parameters(model.net),
+                        stop_reason="max_epochs",
+                    )
                 derived["learning_rate"] = float(learning_rate) if learning_rate is not None else None
                 derived["flow_threshold"] = float(flow_threshold) if flow_threshold is not None else None
                 derived["cellprob_threshold"] = float(cellprob_threshold) if cellprob_threshold is not None else None

@@ -54,5 +54,5 @@ Repository = "https://github.com/blaserlab/needtorename.git"
 run_count = "zf_cht_cell_counter.cli.run_count:main"
 train_count = "zf_cht_cell_counter.cli.train_count:main"
 gen_config = "zf_cht_cell_counter.gen_config:main"
-
+sweep_hspc_splits = "zf_cht_cell_counter.cli.sweep_hspc_splits:main"
 
