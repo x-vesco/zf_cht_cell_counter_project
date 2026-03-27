@@ -30,6 +30,7 @@ from zf_cht_cell_counter.utils.measure_compute import (
   start_inference_record, 
   joint_measure_compute
 )
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
 
 def _ensure_writable(a: np.ndarray) -> np.ndarray:
     """Make sure numpy arrays passed into torch.from_numpy are writable + contiguous."""
@@ -772,4 +773,47 @@ def save_val_preds(
         if mask_p.exists():
             copy2(mask_p, save_dir / mask_p.name)
             
-   
+def annot_agree_recreate(
+    patch_dir: Union[Path, str],
+    geom_config: Optional[Union[Path, str]] = None,
+    partition: str = "validation",
+):
+    import json
+    
+    if geom_config is None:
+        return None
+
+    patch_dir = Path(patch_dir).expanduser().resolve()
+    target_dir = patch_dir.parent / "stitched"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    geom_config = Path(geom_config).expanduser().resolve()
+
+    with open(geom_config, "r") as gcfg:
+        g = json.load(gcfg)
+
+    crop_and_rotated_dir = Path(g["crop_and_rotated_dir"]).expanduser().resolve() / partition
+    cht_final_dim = g["cht_final_dim"]
+    cutoff = g.get("cutoff", None)
+
+    ext_interest = "_inst.npy"
+    cp_thresh = [0.5]
+    mca = 9.0
+    p95 = 18.0
+    save_name = f"{partition}_metrics.csv"
+
+    out_csv = assemble_probs_per_dir(
+        image_dir=str(crop_and_rotated_dir),
+        patch_dir=str(patch_dir),
+        cht_final_dim=cht_final_dim,
+        target_dir=str(target_dir),
+        validation=True,
+        cellprob_thresholds=cp_thresh,
+        med_cell_area=mca,
+        ninety_five_perc_area=p95,
+        ext_interest=ext_interest,
+        cutoff=cutoff,
+    )
+
+    return out_csv
+

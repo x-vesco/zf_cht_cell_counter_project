@@ -23,6 +23,7 @@ PERC_VAL = 0.1
 # -----------------------------------------------------------------------------
 
 keyence_dict = {
+    "crop_and_rotated_dir": str(BASE_DIR / "shared_splits"/ "keyence"),
     "patch_height": 64,
     "cht_final_dim": 640,
     "aug_type": str(AUG_TYPE),
@@ -34,6 +35,7 @@ with open(keyence_json_path, "w", encoding="utf-8") as f:
     json.dump(keyence_dict, f, indent=2, ensure_ascii=False)
 
 chem_screen_dict = {
+    "crop_and_rotated_dir": str(BASE_DIR / "shared_splits"/ "chem_screen"),
     "patch_height": 128,
     "cht_final_dim": 1286,
     "aug_type": str(AUG_TYPE),

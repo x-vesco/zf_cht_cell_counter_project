@@ -321,14 +321,14 @@ def assemble_probs_per_dir(image_dir: str,
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         else:
             metric_save_name = (f"{metric_save_name}_cellcounts_{date_mm_dd_yyyy}.csv")
-        metric_output_csv = os.path.join(os.path.dirname(image_dir), metric_save_name)
+        metric_output_csv = os.path.join(os.path.dirname(target_dir), metric_save_name)
     else:
         if metric_save_name is None:
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
-        metric_output_csv = os.path.join(image_dir,metric_save_name)
+        metric_output_csv = os.path.join(target_dir, metric_save_name)
           
     ## get images
-    EXCLUDE_SUFFIXES = ("_mask.png", "_cellseg.png", "_croprot.png", "_full.png")
+    EXCLUDE_SUFFIXES = ("_mask.png", "_cellseg.png", "_croprot.png", "_full.png", "_overlap.png")
     
     images = [
         p.name

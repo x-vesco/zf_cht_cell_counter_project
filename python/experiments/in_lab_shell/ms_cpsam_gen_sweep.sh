@@ -77,7 +77,7 @@ MICROSAM_PRUNE_TB_EVENTS="${MICROSAM_PRUNE_TB_EVENTS:-1}"
 
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 read -r -a PERCENTS <<< "$PERCENTS_STR"
-MODELS=(cellpose_sam micro_sam)
+MODELS=(micro_sam cellpose_sam)
 
 bool_true() {
   [[ "$1" =~ ^(1|yes|true)$ ]]
@@ -257,8 +257,8 @@ run_and_record() {
 
 run_sequential() {
   local fail_count=0
-  for model in "${MODELS[@]}"; do
-    for pct in "${PERCENTS[@]}"; do
+  for pct in "${PERCENTS[@]}"; do
+    for model in "${MODELS[@]}"; do
       run_and_record "$model" "$pct" || fail_count=$((fail_count + 1))
     done
   done
@@ -284,8 +284,8 @@ run_parallel() {
 
   local jobs_file
   jobs_file="$(mktemp)"
-  for model in "${MODELS[@]}"; do
-    for pct in "${PERCENTS[@]}"; do
+  for pct in "${PERCENTS[@]}"; do
+    for model in "${MODELS[@]}"; do
       echo "$model $pct" >> "$jobs_file"
     done
   done

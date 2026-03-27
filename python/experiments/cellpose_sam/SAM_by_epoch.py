@@ -44,7 +44,8 @@ from benchmark_comp.benchmark_utils import (
   make_manifest, 
   save_run_bundle,
   find_diameter_aware_scale_factor,
-  save_val_preds
+  save_val_preds,
+  annot_agree_recreate
 )
 
 ## to get same validation calculations
@@ -89,6 +90,7 @@ def train_cellpose_SAM(
     args: Optional[argparse.Namespace] = None,
     use_cht: bool = True,
     val_save_dir: Optional[Union[str, Path]] = None,
+    geom_config: Optional[Union[str, Path]] = None,
 ) -> str:
     """
     Train Cellpose-SAM inference on a train dataset.
@@ -419,6 +421,13 @@ def train_cellpose_SAM(
                                 save_dir=spec_save_dir,
                                 save_overlap=True,
                                 )
+                                
+                            ## will only save if geom_config defined for validation set
+                            annot_agree_recreate(
+                                patch_dir=spec_save_dir,
+                                geom_config=geom_config,
+                                partition="validation"
+                            )
                             
                             del val_preds, val_df
                             clear_cuda_memory()
@@ -513,10 +522,11 @@ def cli_builder() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable use of CHT binary masks (default is to use CHT)."
     )                        
-    p.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
+    p.add_argument('--val_save_dir', metavar='val_dir', type=str, default=None,
                         help="""Validation Prediction Dir: All validation images in 
                               dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
-
+    p.add_argument('--geom_config', metavar='config', type=str, default=None,
+                        help="""Where CHT and patchwise dims to create full-size stitched""")
     return p
 
 def main(argv: List[str] | None = None) -> str:
@@ -545,6 +555,7 @@ def main(argv: List[str] | None = None) -> str:
         args=args,
         use_cht=use_cht,
         val_save_dir=args.val_save_dir,
+        geom_config=args.geom_config,
     )
     print(csv_path)
     return 0

@@ -43,7 +43,8 @@ from benchmark_comp.benchmark_utils import (
   make_manifest, 
   save_run_bundle,
   find_diameter_aware_scale_factor,
-  save_val_preds
+  save_val_preds,
+  annot_agree_recreate
 )
   
 src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_counter", "src"))
@@ -94,7 +95,9 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
                       model_type: str = "vit_b_lm",
                       device: str = "cuda",
                       thresholds: Optional[Iterable[float]] = None,
-                      val_save_dir: Optional[Union[str, Path]] = None):
+                      val_save_dir: Optional[Union[str, Path]] = None,
+                      geom_config: Optional[Union[str, Path]] = None,
+                      ):
 
     tile_shape, halo = tile_halo_from_patch(patch_shape)
 
@@ -169,12 +172,18 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
     
     ## will only save if val_save_dir defined will only define for validation set
     save_val_preds(
-      preds=preds,
-      img_paths=clean_img_paths,
-      og_hws=img_og_hws,
-      save_dir=val_save_dir,
-      save_overlap=True,
-      )
+        preds=preds,
+        img_paths=clean_img_paths,
+        og_hws=img_og_hws,
+        save_dir=val_save_dir,
+        save_overlap=True,
+        )
+    ## will only save if geom_config defined for validation set
+    annot_agree_recreate(
+        patch_dir=val_save_dir,
+        geom_config=geom_config,
+        partition="validation"
+    )
 
     return inst_df
 ## -----------------------------------------------------------------------------
@@ -319,6 +328,7 @@ def microsam_epoch_loop(img_dir: str,
                                     device = device,
                                     thresholds = [0.25, 0.50, 0.75],
                                     val_save_dir = None, ## not needed for non val images
+                                    geom_config = None, ## not needed for non val images
                                     )  
 
         clear_cuda_memory()
@@ -362,7 +372,8 @@ def microsam_epoch_loop(img_dir: str,
                                                model_type = model_type,
                                                device = device,
                                                thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
-                                               val_save_dir=val_save_dir)  
+                                               val_save_dir=val_save_dir,
+                                               geom_config=geom_config)  
                     val_df.to_csv(val_path)
 
                     del val_df
@@ -395,7 +406,8 @@ def microsam_epoch_loop(img_dir: str,
                                    model_type = model_type,
                                    device = device,
                                    thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
-                                   val_save_dir=val_save_dir)  
+                                   val_save_dir=val_save_dir,
+                                   geom_config=geom_config)  
         val_df.to_csv(val_path)
         del val_df
         gc.collect()
@@ -497,6 +509,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
                         help="""Validation Prediction Dir: All validation images in 
                               dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
+    parser.add_argument('--geom_config', metavar='config', type=str, default=None,
+                        help="""Where CHT and patchwise dims to create full-size stitched""")
     return parser
 
 ### ------------------------ command-line tool ------------------------------- 

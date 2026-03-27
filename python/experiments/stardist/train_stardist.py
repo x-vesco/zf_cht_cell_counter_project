@@ -46,7 +46,8 @@ from benchmark_comp.benchmark_utils import (
   make_manifest, 
   save_run_bundle, 
   find_diameter_aware_scale_factor,
-  save_val_preds
+  save_val_preds,
+  annot_agree_recreate
 )
 
 def stardist_epoch_loop(model_dir: str,
@@ -280,6 +281,13 @@ def stardist_epoch_loop(model_dir: str,
                     save_dir=val_save_dir,
                     save_overlap=True,
                 )
+                ## create stitched full-image dir
+                annot_agree_recreate(
+                    patch_dir=val_save_dir,
+                    geom_config=geom_config,
+                    partition="validation"
+                )
+                
                 tracker.finalize(
                     preprocess_seconds=preprocess_seconds,
                     disk_bytes=directory_size_bytes(model_dir),
@@ -317,6 +325,13 @@ def stardist_epoch_loop(model_dir: str,
         img_paths=val_roots,
         og_hws=val_og_hws,
         save_dir=val_save_dir,
+    )
+    
+    ## create stitched full-image dir
+    annot_agree_recreate(
+        patch_dir=val_save_dir,
+        geom_config=geom_config,
+        partition="validation"
     )
     
     tracker.finalize(
@@ -382,6 +397,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
                         help="""Validation Prediction Dir: All validation images in 
                               dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
+    parser.add_argument('--geom_config', metavar='config', type=str, default=None,
+                        help="""Where CHT and patchwise dims to create full-size stitched""")
     return parser
 
 def cli(args: argparse.Namespace):
