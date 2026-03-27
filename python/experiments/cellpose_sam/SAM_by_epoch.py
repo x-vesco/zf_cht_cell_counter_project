@@ -27,15 +27,13 @@ import sys
 from typing import Union, Sequence, Optional, List
 import argparse
 
-## torch for interpolation
-import torch.nn.functional as F
 import torch
 
-from cellpose_utils import calculate_overall_accuracy, flatten_average_precision
+## area code of Ohio State
+random.seed(43210)
 
+from cellpose_utils import calculate_overall_accuracy, flatten_average_precision
 current_dir = os.path.dirname(__file__)
-## to get correct patches
-from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
 sys.path.insert(0, experiments_dir)
 
@@ -51,6 +49,7 @@ from benchmark_comp.benchmark_utils import (
 ## to get same validation calculations
 src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
 sys.path.insert(0, src_path)
+from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.utils.measure_compute import (
   TrainingMetricsTracker,
@@ -58,8 +57,6 @@ from zf_cht_cell_counter.utils.measure_compute import (
   directory_size_bytes,
 )
 
-## area code of Ohio State
-random.seed(43210)
 
 def clear_cuda_memory() -> None:
     """Release Python and CUDA cached memory for long-running sweeps."""

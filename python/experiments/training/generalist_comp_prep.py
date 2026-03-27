@@ -78,68 +78,76 @@ PERC_VAL = 0.1
 # -----------------------------------------------------------------------------
 
 
-# for source_name, gt_dir in DIR_DICT.items():
-#     dest_dir = DEST_ROOT / source_name
-#     dest_dir.mkdir(parents=True, exist_ok=True)
-# 
-#     copy_new_dir(
-#         str(gt_dir),
-#         str(dest_dir),
-#         needed_exts=("_seg.npy", ".json"),
-#     )
-# 
-#     png_train_test_part(
-#         str(dest_dir),
-#         str(dest_dir / "full_img_split"),
-#         perc_test=PERC_TEST,
-#         perc_val=PERC_VAL,
-#         max_dim=CUTOFF,
-#     )
-# 
-#     large_dir = dest_dir / "full_img_split" / "large_imgs"
-#     has_large = large_dir.is_dir() and any(large_dir.glob("*.png"))
-# 
-#     if has_large:
-#         png_train_test_part(
-#             str(large_dir),
-#             str(dest_dir / "large_img_split"),
-#             perc_test=PERC_TEST,
-#             perc_val=PERC_VAL,
-#             max_dim=None,
-#         )
-# 
-#     all_img_dir = copy_to_all_img_split(dest_dir)
-# 
-#     # compute patch sizing from train first, then reuse for test/validation
-#     patch_height_local = None
-#     cht_final_dim_local = None
-# 
-#     for t in PARTITIONS:
-#         root_dir = all_img_dir / t
-#         if not root_dir.exists():
-#             continue
-# 
-#         patch_height_local, cht_final_dim_local, _ = dir_image_proc_cht(
-#             root_dir=root_dir,
-#             cht_train_dir=dest_dir / "crop_and_rotated" / t,
-#             patch_dir=dest_dir / "patches" / t,
-#             patch_height=patch_height_local,
-#             cht_final_dim=cht_final_dim_local,
-#             print_img=False,
-#             rotation_marigin=None,
-#             aug_type=AUG_TYPE,
-#             rgb_to_grey=RGB_TO_GREY,
-#         )
-#     config_dict = {
-#         "patch_height": patch_height_local,
-#         "cht_final_dim": cht_final_dim_local,
-#         "aug_type": str(AUG_TYPE),
-#         "rgb_to_grey": str(RGB_TO_GREY),
-#     }
-#     json_path = dest_dir / "geom_config.json"
-#     with open(json_path, "w", encoding="utf-8") as f:
-#         json.dump(config_dict, f, indent=2, ensure_ascii=False)
-#     print(f"Saved index to: {json_path}")
+for source_name, gt_dir in DIR_DICT.items():
+    dest_dir = DEST_ROOT / source_name
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    copy_new_dir(
+        str(gt_dir),
+        str(dest_dir),
+        needed_exts=("_seg.npy", ".json"),
+    )
+
+    png_train_test_part(
+        str(dest_dir),
+        str(dest_dir / "full_img_split"),
+        perc_test=PERC_TEST,
+        perc_val=PERC_VAL,
+        max_dim=CUTOFF,
+    )
+
+    large_dir = dest_dir / "full_img_split" / "large_imgs"
+    has_large = large_dir.is_dir() and any(large_dir.glob("*.png"))
+
+    if has_large:
+        png_train_test_part(
+            str(large_dir),
+            str(dest_dir / "large_img_split"),
+            perc_test=PERC_TEST,
+            perc_val=PERC_VAL,
+            max_dim=None,
+        )
+
+    all_img_dir = copy_to_all_img_split(dest_dir)
+
+    # compute patch sizing from train first, then reuse for test/validation
+    patch_height_local = None
+    cht_final_dim_local = None
+
+    for t in PARTITIONS:
+        root_dir = all_img_dir / t
+        if not root_dir.exists():
+            continue
+
+        patch_height_local, cht_final_dim_local, _ = dir_image_proc_cht(
+            root_dir=root_dir,
+            cht_train_dir=dest_dir / "crop_and_rotated" / t,
+            patch_dir=dest_dir / "patches" / t,
+            patch_height=patch_height_local,
+            cht_final_dim=cht_final_dim_local,
+            print_img=False,
+            rotation_marigin=None,
+            aug_type=AUG_TYPE,
+            rgb_to_grey=RGB_TO_GREY,
+        )
+
+    ## not needed for keyence
+    split_cutoff = CUTOFF if source_name == "chem_screen" else None
+
+    combined_dict = {
+        "crop_and_rotated_dir": str(BASE_DIR / "shared_splits"/ "chem_screen"),
+        "patch_height": patch_height_local,
+        "cht_final_dim": cht_final_dim_local,
+        "aug_type": str(AUG_TYPE),
+        "rgb_to_grey": str(RGB_TO_GREY),
+        "stitch_cutoff": COMBINED_CUTOFF,
+        "split_cutoff": split_cutoff,
+    }    
+    
+    json_path = dest_dir / "geom_config.json"
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(config_dict, f, indent=2, ensure_ascii=False)
+    print(f"Saved index to: {json_path}")
 
 ## after creating unique datasets -- merge under combined w/ same splits
 combined_dest = DEST_ROOT / "combined"
@@ -205,12 +213,14 @@ cht_final_dims = (keyence_cht_final_dim, chem_screen_cht_final_dim)
 ## now setting as two of them!
 cht_final_dims = (keyence_cht_final_dim, chem_screen_cht_final_dim)
 config_dict = {
-    "patch_height": patch_height_global,
-    "cht_final_dim": cht_final_dims,
+    "crop_and_rotated_dir": str(BASE_DIR / "shared_splits"/ "chem_screen"),
+    "patch_height": patch_height_local,
+    "cht_final_dim": cht_final_dim_local,
     "aug_type": str(AUG_TYPE),
     "rgb_to_grey": str(RGB_TO_GREY),
-    "cutoff": str(COMBINED_CUTOFF),
-}
+    "stitch_cutoff": COMBINED_CUTOFF,
+    "split_cutoff": None,  ## we are never going to train a CHT model on this split
+}    
 json_path = combined_dest / "geom_config.json"
 with open(json_path, "w", encoding="utf-8") as f:
     json.dump(config_dict, f, indent=2, ensure_ascii=False)

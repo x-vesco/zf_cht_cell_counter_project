@@ -212,6 +212,7 @@ def microsam_epoch_loop(img_dir: str,
                         use_cht: bool = True,
                         prune_tb_events: bool = False,
                         val_save_dir: Optional[Union[str, Path]] = None,
+                        geom_config: Optional[Union[str, Path]] = None,                        
                         batch_size: Optional[int] = None,
                         ):
     '''
@@ -653,6 +654,7 @@ def cli(args: argparse.Namespace):
                         use_cht=use_cht,
                         prune_tb_events=args.prune_tensorboard_events,
                         val_save_dir=val_save_dir,
+                        geom_config=args.geom_config,                        
                         batch_size=args.batch_size)
     derived = {
         "img_dir_resolved": str(img_dir),

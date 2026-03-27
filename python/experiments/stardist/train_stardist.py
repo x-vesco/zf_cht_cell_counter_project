@@ -72,6 +72,7 @@ def stardist_epoch_loop(model_dir: str,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
                         val_save_dir=None,
+                        geom_config: str | None = None,
                         tolerance: float = 0.01,
                         augmenter=None,
                         use_gpu: bool = True):
@@ -585,6 +586,7 @@ def cli(args: argparse.Namespace):
                                             epoch_interval = args.epoch_interval,
                                             f_one_nonimprove = args.f_one_nonimprove,
                                             val_save_dir=args.val_save_dir,
+                                            geom_config=args.geom_config,                                            
                                             tolerance = float(0.001), 
                                             augmenter = augmenter,
                                             use_gpu = use_gpu)

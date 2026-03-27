@@ -794,7 +794,7 @@ def annot_agree_recreate(
 
     crop_and_rotated_dir = Path(g["crop_and_rotated_dir"]).expanduser().resolve() / partition
     cht_final_dim = g["cht_final_dim"]
-    cutoff = g.get("cutoff", None)
+    cutoff = g.get("stitch_cutoff", None)
 
     ext_interest = "_inst.npy"
     cp_thresh = [0.5]
