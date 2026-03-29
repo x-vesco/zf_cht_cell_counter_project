@@ -64,7 +64,62 @@ def clear_cuda_memory() -> None:
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
-        
+
+
+def load_split(root_dir: Path,
+               split: str,
+               rgb_to_grey: str,
+               final_hw: Optional[int],
+               scale_factor: Optional[float]):
+    data, labels, mask_data, roots, og_hws = build_dir_lists(
+        test_dir=root_dir / split,
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+        axis="HWC",
+        squeeze_img=True
+    )
+    return data, labels, mask_data, roots, og_hws
+
+
+def load_best_model(pretrained_model_path: Union[str, Path]):
+    try:
+        return models.CellposeModel(gpu=True, pretrained_model=str(pretrained_model_path))
+    except TypeError:
+        model = models.CellposeModel(gpu=True)
+        try:
+            model.net.load_model(str(pretrained_model_path))
+        except Exception:
+            pass
+        return model
+
+
+def predict_cellpose_split(model,
+                           data,
+                           cht_masks,
+                           flow_threshold: float,
+                           cellprob_threshold: float,
+                           min_size: int,
+                           clear_every: int = 10):
+    preds = []
+    for idx, img in enumerate(data):
+        pred, _, _ = model.eval(
+            img,
+            min_size=min_size,
+            flow_threshold=flow_threshold,
+            cellprob_threshold=cellprob_threshold,
+        )
+        pred = pred.astype(np.int32, copy=False)
+        if cht_masks is not None:
+            mask_bin = (cht_masks[idx] > 0).astype(np.int32)
+            pred = pred * mask_bin
+        preds.append(pred)
+        del pred
+        if idx % clear_every == 0:
+            clear_cuda_memory()
+    return preds
+
+
 def train_cellpose_SAM(
     img_dir: Union[str, Path],
     model_dir: Union[str, Path],
@@ -91,35 +146,11 @@ def train_cellpose_SAM(
 ) -> str:
     """
     Train Cellpose-SAM inference on a train dataset.
-
-    args:
-        img_dir: Directory with training images.
-            includes:
-                path/name.png --actual image
-                path/name_seg.npy --instance segmenation
-                path/name_mask.png --CHT mask
-        model_dir: Directory to save model .pth
-        output_dir: Directory to save output .csv
-        rgb_to_grey: (str): Color handling found at src/utils
-        parent_sub_name: string for subdirectory that contains /train, /test, /validation
-        n_epochs: list for epochs trained to 
-        cellprob_thresholds: List for Cellpose's cell probablity threshold
-        flow_threshold: List for Cellpose's flow value threshold for bg/foreground
-        learning_rates: List for learning rate
-        weight_decay: Weight decay (default 0.01)
-        final_hw: Image scaling dimension for inference with Cellpose.
-    return:
-        CSV Path: to instance segmenation read-outs for each model
     """
-    ## calculate start time so can compare preproc time -- loading in data obj
     preprocess_start = time.perf_counter()
-    ## list of dfs for results
     results = []
-    
-    ## actual epochs range 
-    epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
 
-    ## getting date and time 
+    epochs = range(epoch_interval, (max_epochs+1), epoch_interval)
     full_stamp = datetime.now()
     mdy = full_stamp.strftime("%m%d%y")
 
@@ -143,50 +174,71 @@ def train_cellpose_SAM(
         val_save_dir.mkdir(parents=True, exist_ok=True)
 
     if final_hw is None and scale_factor is None and isinstance(goal_diameter, float):
-        scale_factor = find_diameter_aware_scale_factor(input_dir = root_dir / "train",
-                                                        goal_diameter = goal_diameter,
-                                                        )
-                                                        
-    tr_data, tr_labels, tr_mask_data, tr_roots, tr_og_hws = build_dir_lists(
-                                                    test_dir= root_dir / "train",
-                                                    rgb_to_grey=rgb_to_grey,
-                                                    final_hw=final_hw,
-                                                    scale_factor=scale_factor,
-                                                    axis="HWC",
-                                                    squeeze_img=True
-                                                    )
+        scale_factor = find_diameter_aware_scale_factor(
+            input_dir=root_dir / "train",
+            goal_diameter=goal_diameter,
+        )
+
+    tr_data, tr_labels, tr_mask_data, tr_roots, tr_og_hws = load_split(
+        root_dir=root_dir,
+        split="train",
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+    )
+    train_manifest = make_manifest(
+        "train",
+        raw_paths=tr_roots,
+        label_paths=[],
+        example_raw_shape=tr_data[0].shape if len(tr_data) else None,
+        example_label_shape=tr_labels[0].shape if len(tr_labels) else None,
+    )
+
+    ## lazy manifests for test/validation so they don't need to stay resident
+    test_data_m, test_labels_m, test_mask_data_m, test_roots_m, _ = load_split(
+        root_dir=root_dir,
+        split="test",
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+    )
+    test_manifest = make_manifest(
+        "test",
+        raw_paths=test_roots_m,
+        label_paths=[],
+        example_raw_shape=test_data_m[0].shape if len(test_data_m) else None,
+        example_label_shape=test_labels_m[0].shape if len(test_labels_m) else None,
+    )
+    del test_data_m, test_labels_m, test_mask_data_m, test_roots_m
+    clear_cuda_memory()
+
+    val_data_m, val_labels_m, val_mask_data_m, val_roots_m, _ = load_split(
+        root_dir=root_dir,
+        split="validation",
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+    )
+    val_manifest = make_manifest(
+        "validation",
+        raw_paths=val_roots_m,
+        label_paths=[],
+        example_raw_shape=val_data_m[0].shape if len(val_data_m) else None,
+        example_label_shape=val_labels_m[0].shape if len(val_labels_m) else None,
+    )
+    del val_data_m, val_labels_m, val_mask_data_m, val_roots_m
+    clear_cuda_memory()
+
     ## chosen hyperparam 
     MINSIZE_FRAC_AREA = 0.4
-    ## scalable approach for min_size for valid cells 
-    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=tr_labels,
-                                                     med_cell_area=None,
-                                                     ninety_five_perc_area=None)
-    
-                                                 
+    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
+        mask=tr_labels,
+        med_cell_area=None,
+        ninety_five_perc_area=None
+    )
     min_size = max(4, int(round(MINSIZE_FRAC_AREA * float(med_cell_area))))
-                                                     
-    test_data, test_labels, test_mask_data, test_roots, test_og_hws = build_dir_lists(
-                                                        test_dir= root_dir / "test",
-                                                        rgb_to_grey=rgb_to_grey,
-                                                        final_hw=final_hw,
-                                                        scale_factor=scale_factor,
-                                                        axis="HWC",
-                                                        squeeze_img=True
-                                                    )
-    val_data, val_labels, val_mask_data, val_roots, val_og_hws = build_dir_lists(
-                                                        test_dir= root_dir / "validation",
-                                                        rgb_to_grey=rgb_to_grey,
-                                                        final_hw=final_hw,
-                                                        scale_factor=scale_factor,
-                                                        axis="HWC",
-                                                        squeeze_img=True
-                                                    )
-    
-    ## flag default to using mask_data
-    test_cht = test_mask_data if use_cht else None
-    val_cht  = val_mask_data  if use_cht else None                                                    
-    preprocess_seconds = time.perf_counter() - preprocess_start    
-        
+    preprocess_seconds = time.perf_counter()    
+
     derived = {
         "img_dir_resolved": str(root_dir),
         "model_dir_resolved": str(model_dir),
@@ -199,88 +251,47 @@ def train_cellpose_SAM(
         "med_cell_area": med_cell_area,
         "min_size": min_size, 
     }
-    
-    manifests = {
-        "train": make_manifest(
-            "train",
-            raw_paths=tr_roots,
-            label_paths=[],
-            example_raw_shape=tr_data[0].shape if len(tr_data) else None,
-            example_label_shape=tr_labels[0].shape if len(tr_labels) else None,
-        ),
-        "test": make_manifest(
-            "test",
-            raw_paths=test_roots,
-            label_paths=[],
-            example_raw_shape=test_data[0].shape if len(test_data) else None,
-            example_label_shape=test_labels[0].shape if len(test_labels) else None,
-        ),
-        "validation": make_manifest(
-            "validation",
-            raw_paths=val_roots,
-            label_paths=[],
-            example_raw_shape=val_data[0].shape if len(val_data) else None,
-            example_label_shape=val_labels[0].shape if len(val_labels) else None,
-        ),
-    }
-                                                
+
     for learning_rate in learning_rates:
         for flow_threshold in flow_thresholds:
             for cellprob_threshold in cellprob_thresholds:
-                         
-                ## early stopping 
+
                 min_delta = 0.001
                 best_score = 0.0
                 non_improve = 0
                 best_epoch = 0
-                ## number of intervals for stopping
                 temperance = ceil(f_one_nonimprove / epoch_interval)
 
-                ## how to load initally 
                 new_model_path = starting_model
-              
+
                 print(f"Training with LR = {learning_rate}, Flow Th={flow_threshold}, Cellprob Th={cellprob_threshold}")
-                
+
                 sub_dir_name = f"{starting_model}_{mdy}_lr{learning_rate}_ft{flow_threshold}_ct{cellprob_threshold}"
-                ## model-wise directories
                 save_dir =  model_dir / sub_dir_name
                 save_dir.mkdir(parents=True, exist_ok=True)
                 output_save_dir = output_dir / sub_dir_name
                 output_save_dir.mkdir(parents=True, exist_ok=True)
                 best_model_path = save_dir / "models" / "best.ph"
-                
+
                 tracker = TrainingMetricsTracker(
                     output_dir=output_save_dir,
                     run_name=f"cellpose_{sub_dir_name}",
                     patch_size=str(final_hw) if final_hw is not None else None,
                     upscale_factor=scale_factor,
                 )
-                early_stopped = False ## to track if stop at F1 score convergence
-                
+                early_stopped = False
+
                 for epoch in epochs:
-                    ## for computation
                     tracker.start_epoch(epoch, epoch_span=epoch_interval)
-                    
-                    # reload weights to be sure eval uses trained checkpoint
-                    try:
-                        model = models.CellposeModel(gpu=True, pretrained_model=new_model_path)
-                    except TypeError:
-                        # older fallback: create model and try to load net weights directly
-                        model = models.CellposeModel(gpu=True)
-                        try:
-                            model.net.load_model(new_model_path)
-                        except Exception:
-                            pass
-                          
+
+                    model = load_best_model(new_model_path)
+
                     train_step_start = time.perf_counter()              
                     new_model_path, train_losses, test_losses = train.train_seg(
                         model.net,
                         train_data=tr_data,
                         train_labels=tr_labels,
                         train_files=tr_roots,
-                        # test_data=val_data,
-                        # test_labels=val_labels,
-                        # test_files=val_roots,
                         batch_size=batch_size,
                         n_epochs=epoch_interval,
                         learning_rate=learning_rate,
@@ -288,56 +299,39 @@ def train_cellpose_SAM(
                         save_path=str(save_dir),
                         model_name="latest.ph"
                     )
-                    ## calculate time for this loop 
                     tracker.record_step(step_start=train_step_start, samples_in_batch=max(len(tr_data), 1))    
-          
-                    ## reload in model to test
-                    model = models.CellposeModel(gpu=True, pretrained_model=str(new_model_path))
-                    
-                    test_pred_masks = []
-                    for idx, img in enumerate(test_data):
 
-                        pred, _, _ = model.eval(
-                            img,
-                            min_size=3,
-                            flow_threshold=flow_threshold,
-                            cellprob_threshold=cellprob_threshold,
-                        )
-                        pred = pred.astype(np.int32, copy=False)
-                    
-                        if test_cht is not None:
-                            cht_mask = test_cht[idx]
-                            mask_bin = (cht_mask > 0).astype(np.int32)
-                        else:
-                            mask_bin = None
-                    
-                        if mask_bin is not None:
-                            pred = pred * mask_bin
-                        test_pred_masks.append(pred)
-                        del pred
-                        if idx % 10 == 0:
-                            clear_cuda_memory()
-                            
-                    ## needs to be global variable for subsequent for loop
-                    thresholds = [0.25, 0.5, 0.75]
-                  
-                    ## take out any predictions outside of CHT masks
-                    if test_cht is not None:
-                        test_pred_masks = [
-                            pred * (mask > 0)
-                            for pred, mask in zip(test_pred_masks, test_cht)
-                        ]
-
-                    prec_results = flatten_average_precision(test_labels, test_pred_masks, thresholds = thresholds)
-            
-                    del test_pred_masks
+                    del model
                     clear_cuda_memory()
-                    
+                    model = load_best_model(new_model_path)
+
+                    ## lazy-load test only when needed
+                    test_data, test_labels, test_mask_data, test_roots, test_og_hws = load_split(
+                        root_dir=root_dir,
+                        split="test",
+                        rgb_to_grey=rgb_to_grey,
+                        final_hw=final_hw,
+                        scale_factor=scale_factor,
+                    )
+                    test_cht = test_mask_data if use_cht else None
+
+                    test_pred_masks = predict_cellpose_split(
+                        model=model,
+                        data=test_data,
+                        cht_masks=test_cht,
+                        flow_threshold=flow_threshold,
+                        cellprob_threshold=cellprob_threshold,
+                        min_size=3,
+                    )
+
+                    thresholds = [0.25, 0.5, 0.75]
+                    prec_results = flatten_average_precision(test_labels, test_pred_masks, thresholds=thresholds)
+
                     result_dict = {
-                        'training_directory': os.path.basename(img_dir),
+                        'training_directory': os.path.basename(str(img_dir)),
                         'n_train': len(tr_roots),
                         'n_test': len(test_roots),
-                        'n_val': len(val_roots),
+                        'n_val': len(val_manifest["raw_paths"]) if isinstance(val_manifest, dict) and "raw_paths" in val_manifest else None,
                         'starting_model': starting_model,
                         'train_loss': train_losses[-1],
                         'learning_rate': learning_rate,
@@ -347,8 +341,7 @@ def train_cellpose_SAM(
                         'final_hw': final_hw, 
                         'scale_factor': scale_factor
                     }
-                  
-                    # metrics per threshold
+
                     for th in thresholds:
                         result_dict[f'ap_{th}'] = prec_results.get(f"ap_{th}", None)
                         result_dict[f'tp_{th}'] = prec_results.get(f"tp_{th}", None)
@@ -356,56 +349,72 @@ def train_cellpose_SAM(
                         result_dict[f'fn_{th}'] = prec_results.get(f"fn_{th}", None)
                         result_dict[f'recall_{th}'] = prec_results.get(f"recall_{th}", None)
                         result_dict[f'f1_score_{th}'] = prec_results.get(f"f1_score_{th}", None)
-                  
+
                     results.append(result_dict)
-                    ap_5 = float(prec_results.get("ap_0.5", 0.0))
-                    tracker.end_epoch() ## last behavior for epoch 
-                    ## here including calculation of ap in epoch b/c part of training behavior
-                    print(f"Epoch {epoch}: Test AP at IOU 0.5 = {ap_5}")
-            
-                    improved = (ap_5 - best_score) > min_delta
+                    f1_score_05 = float(prec_results.get("f1_score_0.5", 0.0))
+                    tracker.end_epoch()
+                    print(f"Epoch {epoch}: Test F1 at IOU 0.5 = {f1_score_05}")
+
+                    del test_pred_masks, test_data, test_labels, test_mask_data, test_roots, test_og_hws
+                    clear_cuda_memory()
+
+                    improved = (f1_score_05 - best_score) > min_delta
                     if improved:
-                        best_score = ap_5
+                        best_score = f1_score_05
                         non_improve = 0
                         best_epoch = epoch
-                        tracker.maybe_mark_best(monitored_metric_value=float(ap_5), maximize=True)
+                        tracker.maybe_mark_best(monitored_metric_value=float(f1_score_05), maximize=True)
                         src = Path(new_model_path)
                         if not src.exists():
-                            # fallback to the known latest checkpoint name
                             src = save_dir / "latest.ph"
                         if src.exists():
+                            best_model_path.parent.mkdir(parents=True, exist_ok=True)
                             shutil.copy2(src, best_model_path)
                         else:
                             print(f"WARNING: could not find checkpoint to copy as best model (expected {new_model_path} or {save_dir/'latest.ph'})")
                     else:
                         non_improve += 1
                         if non_improve >= temperance:
-                            print(f"Early stop at epoch chunk={epoch}; best AP@0.5={best_score:.4f} at epoch={best_epoch}")
-                            
-                            val_preds, _, _ = model.eval( 
-                                    val_data,
-                                    min_size = min_size,
-                                    flow_threshold=flow_threshold,
-                                    cellprob_threshold=cellprob_threshold
-                                    )
-    
+                            print(f"Early stop at epoch chunk={epoch}; best F1@0.5={best_score:.4f} at epoch={best_epoch}")
+
+                            ## evaluate validation using best checkpoint if available
+                            model_for_val = load_best_model(best_model_path if best_model_path.exists() else new_model_path)
+
+                            val_data, val_labels, val_mask_data, val_roots, val_og_hws = load_split(
+                                root_dir=root_dir,
+                                split="validation",
+                                rgb_to_grey=rgb_to_grey,
+                                final_hw=final_hw,
+                                scale_factor=scale_factor,
+                            )
+                            val_cht = val_mask_data if use_cht else None
+
+                            val_preds = predict_cellpose_split(
+                                model=model_for_val,
+                                data=val_data,
+                                cht_masks=val_cht,
+                                flow_threshold=flow_threshold,
+                                cellprob_threshold=cellprob_threshold,
+                                min_size=min_size,
+                            )
+
                             val_df, _, _ = compare_instance_seg(
-                                      y_pred=val_preds,
-                                      img=val_data,
-                                      mask=val_labels,
-                                      image_path=val_roots,
-                                      cht_binary=val_cht,
-                                      thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
-                                      epoch=epoch,
-                                      train_test="test",
-                                      cellprob_thresholds=None,
-                                      med_cell_area=med_cell_area,
-                                      ninety_five_perc_area=ninety_five_perc_area,
-                                      save_prob_maps=False,
-                                      save_fps_dir=None
-                                      )
+                                y_pred=val_preds,
+                                img=val_data,
+                                mask=val_labels,
+                                image_path=val_roots,
+                                cht_binary=val_cht,
+                                thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
+                                epoch=epoch,
+                                train_test="test",
+                                cellprob_thresholds=None,
+                                med_cell_area=med_cell_area,
+                                ninety_five_perc_area=ninety_five_perc_area,
+                                save_prob_maps=False,
+                                save_fps_dir=None
+                            )
                             val_df.to_csv(output_save_dir / f"validation_results_{mdy}.csv", index=False)
-                            
+
                             spec_save_dir = None
                             if val_save_dir is not None:
                                 spec_save_dir = output_save_dir / "validation"
@@ -417,16 +426,15 @@ def train_cellpose_SAM(
                                 og_hws=val_og_hws,
                                 save_dir=spec_save_dir,
                                 save_overlap=True,
-                                )
-                                
-                            ## will only save if geom_config defined for validation set
+                            )
+
                             annot_agree_recreate(
                                 patch_dir=spec_save_dir,
                                 geom_config=geom_config,
                                 partition="validation"
                             )
-                            
-                            del val_preds, val_df
+
+                            del model_for_val, val_preds, val_df, val_data, val_labels, val_mask_data, val_roots, val_og_hws
                             clear_cuda_memory()
                             tracker.finalize(
                                 preprocess_seconds=preprocess_seconds,
@@ -436,7 +444,7 @@ def train_cellpose_SAM(
                                 stop_reason="f1_early_stopping",
                             )
                             early_stopped = True
-                            break  # stop iterating epochs for this combo
+                            break
 
                 if not early_stopped:
                     tracker.finalize(
@@ -451,22 +459,28 @@ def train_cellpose_SAM(
                 derived["cellprob_threshold"] = float(cellprob_threshold) if cellprob_threshold is not None else None
                 derived["sub_dir_name"] = str(sub_dir_name) if sub_dir_name is not None else None
 
-                save_run_bundle(out_dir=save_dir, 
-                                args=args, 
-                                derived=derived, 
-                                manifests=manifests, 
-                                )
-                                
+                manifests = {
+                    "train": train_manifest,
+                    "test": test_manifest,
+                    "validation": val_manifest,
+                }
+
+                save_run_bundle(
+                    out_dir=save_dir, 
+                    args=args, 
+                    derived=derived, 
+                    manifests=manifests, 
+                )
+
                 del model
                 clear_cuda_memory()
-    # convert results to a DataFrame
+
     results_df = pd.DataFrame(results)
-            
-    # Save results to a CSV file
     results_df.to_csv(output_csv, index=False)
 
     clear_cuda_memory()
     return output_csv
+
 
 def cli_builder() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -526,11 +540,12 @@ def cli_builder() -> argparse.ArgumentParser:
                         help="""Where CHT and patchwise dims to create full-size stitched""")
     return p
 
+
 def main(argv: List[str] | None = None) -> str:
     args = cli_builder().parse_args(argv)
 
     use_cht = not args.no_cht
-    
+
     csv_path = train_cellpose_SAM(
         img_dir=args.img_dir,
         model_dir=args.model_dir,

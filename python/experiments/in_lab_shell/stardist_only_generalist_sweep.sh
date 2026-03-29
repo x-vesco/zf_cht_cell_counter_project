@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-set -u
+set -euo pipefail
 
-if [[ $# -lt 1 ]]; then
+unset LD_LIBRARY_PATH
+
+if [[ $# -ge 1 ]]; then
+  IMG_DIR_INPUT="$1"
+elif [[ -n "${IMG_DIR:-}" ]]; then
+  IMG_DIR_INPUT="$IMG_DIR"
+else
   echo "Usage: $0 <img_dir_with_train_test_validation>"
+  echo "   or: IMG_DIR=<img_dir_with_train_test_validation> sbatch $0"
   exit 1
 fi
 
-IMG_DIR="$(realpath "$1")"
+IMG_DIR="$(realpath "$IMG_DIR_INPUT")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 MODEL_DIR="/workspace/ai_imaging_models/models"

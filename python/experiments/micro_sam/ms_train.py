@@ -65,7 +65,6 @@ def clear_cuda_memory() -> None:
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
 
-
 def prune_tensorboard_events(root_dir: Path, keep_latest: int = 1) -> None:
     """Keep only the latest TensorBoard event files per run directory.
 
@@ -83,21 +82,45 @@ def prune_tensorboard_events(root_dir: Path, keep_latest: int = 1) -> None:
             stale_file.unlink(missing_ok=True)        
 ## -----------------------instance segmentation function------------------------
 
-def inst_seg_dir_wise(dir_path: Union[str, Path],
-                      chw_np_raws: List[np.ndarray],
-                      label_nps: List[np.ndarray],
-                      cht_nps: List[np.ndarray],
-                      img_paths: List[str],
-                      img_og_hws : List[tuple],
+def inst_seg_dir_wise(img_dir: Union[str, Path],
+                      model_dir: Union[str, Path],
+                      output_dir: Union[str, Path],
+                      rgb_to_grey: str,
+                      final_hw: Optional[int],
+                      scale_factor: Optional[float],
                       patch_shape: tuple,
-                      epoch: int = 0,
-                      checkpoint_path: str = "latest.pt",
-                      model_type: str = "vit_b_lm",
-                      device: str = "cuda",
-                      thresholds: Optional[Iterable[float]] = None,
+                      checkpoint_name: str,
+                      med_cell_area: float,
+                      ninety_five_perc_area: float,
+                      partition: str = "test",
+                      use_cht: bool = True, 
                       val_save_dir: Optional[Union[str, Path]] = None,
                       geom_config: Optional[Union[str, Path]] = None,
+                      epoch: int = 0,
+                      model_type: str = "vit_b_lm",
+                      device: str = "cuda",
                       ):
+
+    if partition == "test":
+        thresholds = [0.25, 0.50, 0.75]
+        checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt") 
+    elif partition == "validation":
+        thresholds = np.arange(0.2, 0.95, 0.05).tolist()
+        checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "best.pt") 
+    else:
+        raise ValueError(f"partition: {partition} must be train or test")
+
+    inst_path = output_dir / f"microsam_validation_{mdy}_inst_metrics.csv"
+                        
+    sample_iter = build_dir_lists(
+        test_dir=img_dir / partition,
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+        axis="HWC",
+        squeeze_img=True, 
+        lazy=True,
+    )
 
     tile_shape, halo = tile_halo_from_patch(patch_shape)
 
@@ -108,85 +131,58 @@ def inst_seg_dir_wise(dir_path: Union[str, Path],
         is_tiled=(tile_shape is not None),
         )
   
-    preds, imgs, seg_masks, cht_masks, clean_img_paths = [], [], [], [], []
+    for img, seg, cht, path, og_hw in sample_iter:
 
-    if cht_nps is None:
-        iterator = zip(chw_np_raws, label_nps, img_paths)
-        for img, seg, img_path in iterator:
-            cht = None
-            pred = automatic_instance_segmentation(
-                predictor=predictor,
-                segmenter=segmenter,
-                input_path=to_ais_format(img),
-                ndim=2,
-                tile_shape=tile_shape,
-                halo=halo
-            )
-            pred = pred.astype(np.int32, copy=False)
-            pred, _, _ = relabel_sequential(pred)
-            seg = seg.astype(np.int32, copy=False)
-            seg, _, _ = relabel_sequential(seg)
-            preds.append(pred)
-            imgs.append(img)
-            seg_masks.append(seg)
-            clean_img_paths.append(str(img_path))
-    else:
-        iterator = zip(chw_np_raws, label_nps, cht_nps, img_paths)
-        for img, seg, cht, img_path in iterator:
-            pred = automatic_instance_segmentation(
-                predictor=predictor,
-                segmenter=segmenter,
-                input_path=to_ais_format(img),
-                ndim=2,
-                tile_shape=tile_shape,
-                halo=halo
-            )
-            pred = pred.astype(np.int32, copy=False)
-            pred, _, _ = relabel_sequential(pred)
-            seg = seg.astype(np.int32, copy=False)
-            seg, _, _ = relabel_sequential(seg)
-            preds.append(pred)
-            imgs.append(img)
-            seg_masks.append(seg)
-            cht_masks.append(cht.astype(np.uint8, copy=False))
-            clean_img_paths.append(str(img_path))
+        ## if False, then do not use -- turned to None
+        cht_now  = cht if use_cht else None    
         
-
-    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=seg_masks)
-
-    inst_df, _, _ = compare_instance_seg(
-        y_pred=preds,
-        img=imgs,
-        mask=seg_masks,
-        image_path=clean_img_paths,
-        cht_binary=(cht_masks if cht_nps is not None else None),
-        thresholds=thresholds,
-        epoch=epoch,
-        train_test="test",
-        cellprob_thresholds=None,
-        med_cell_area=med_cell_area,
-        ninety_five_perc_area=ninety_five_perc_area,
-        save_prob_maps=False,
-        save_fps_dir=None
-    )
-    
-    ## will only save if val_save_dir defined will only define for validation set
-    save_val_preds(
-        preds=preds,
-        img_paths=clean_img_paths,
-        og_hws=img_og_hws,
-        save_dir=val_save_dir,
-        save_overlap=True,
+        pred = automatic_instance_segmentation(
+            predictor=predictor,
+            segmenter=segmenter,
+            input_path=to_ais_format(img),
+            ndim=2,
+            tile_shape=tile_shape,
+            halo=halo
         )
-    ## will only save if geom_config defined for validation set
-    annot_agree_recreate(
-        patch_dir=val_save_dir,
-        geom_config=geom_config,
-        partition="validation"
-    )
+        inst_df_single, _, _ = compare_instance_seg(
+            y_pred=pred,
+            img=img,
+            mask=seg,
+            image_path=path,
+            cht_binary=cht_now,
+            thresholds=thresholds,
+            epoch=epoch,
+            train_test="test",
+            cellprob_thresholds=None,
+            med_cell_area=med_cell_area,
+            ninety_five_perc_area=ninety_five_perc_area,
+            save_prob_maps=False,
+            save_fps_dir=None
+        )
+        inst_dfs.append(inst_df_single)
+        del pred, inst_df_single
+        gc_collect()
+        if partition == "validation":
+            save_val_preds(
+                preds=[pred],
+                img_paths=[path],
+                og_hws=[og_hw],
+                save_dir=val_save_dir,
+                save_overlap=True,
+                )
 
+    inst_df = pd.concat(chunk_dfs, axis=0)
+    if partition == "validation":
+        inst_df.save_csv(inst_path)
+        annot_agree_recreate(
+            patch_dir=val_save_dir,
+            geom_config=geom_config,
+            partition="validation",
+        )
+ 
+    del inst_dfs
+    gc_collect()
     return inst_df
-## -----------------------------------------------------------------------------
 
 ##---------------------------micro-sam epoch loop ------------------------------
 def microsam_epoch_loop(img_dir: str,
@@ -199,8 +195,6 @@ def microsam_epoch_loop(img_dir: str,
                         final_hw: Optional[int] = None,
                         scale_factor: Optional[float] = None,
                         goal_diameter: Optional[float] = None,
-                        test_dir: Optional[str] = None,
-                        val_dir: Optional[str] = None,
                         checkpoint_name: str = "ckpt",
                         model_type: str = "vit_b_lm",
                         n_objects_per_batch: Optional[int] = 5,
@@ -221,8 +215,6 @@ def microsam_epoch_loop(img_dir: str,
       output_dir: directory for saving CSV metric outputs
       train_loader: training dataset loader
       test_loader: test dataset loader
-      test_dir: folder containing test images to evaluate on after each interval
-      val_dir: folder containing validation images for final evaluation (optional)
       checkpoint_name: name for checkpoint subfolder
       model_type: SAM backbone variant
       n_objects_per_batch: number of masks sampled per training batch
@@ -255,22 +247,7 @@ def microsam_epoch_loop(img_dir: str,
 
     ## declaring device 
     device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
-
-    test_chw_np_raws, test_label_nps, test_cht_nps, test_img_paths, test_og_hws = build_dir_lists(test_dir= img_dir / "test",
-                                                                         rgb_to_grey=rgb_to_grey,
-                                                                         final_hw=final_hw,
-                                                                         scale_factor=scale_factor,
-                                                                       )
-
-    val_chw_np_raws, val_label_nps, val_cht_nps, val_img_paths, val_og_hws = build_dir_lists(test_dir= img_dir / "validation",
-                                                                                       rgb_to_grey=rgb_to_grey,
-                                                                                       final_hw=final_hw,
-                                                                                       scale_factor=scale_factor,
-                                                                                 )
-                                                                                 
-    ## flag default to using mask_data
-    test_cht = test_cht_nps if use_cht else None
-    val_cht  = val_cht_nps  if use_cht else None                                                    
+                                                
 
     preprocess_seconds = time.perf_counter() - preprocess_start
 
@@ -316,22 +293,22 @@ def microsam_epoch_loop(img_dir: str,
         samples_seen = int(len(train_loader) * int(batch_size))
         tracker.record_step(step_start=train_step_start, samples_in_batch=max(samples_seen, 1))        
         
-        inst_df = inst_seg_dir_wise(dir_path=test_dir, 
-                                    chw_np_raws=test_chw_np_raws,
-                                    label_nps=test_label_nps,
-                                    cht_nps=test_cht,
-                                    img_paths=test_img_paths,
-                                    img_og_hws=test_og_hws,
+        inst_df = inst_seg_dir_wise(img_dir=img_dir,
+                                    model_dir=model_dir,
+                                    output_dir=output_dir,
+                                    rgb_to_grey=rgb_to_grey,
+                                    final_hw=final_hw,
+                                    scale_factor=scale_factor,
                                     patch_shape=patch_shape,
-                                    epoch = ep, 
-                                    checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
-                                    model_type = model_type,
-                                    device = device,
-                                    thresholds = [0.25, 0.50, 0.75],
-                                    val_save_dir = None, ## not needed for non val images
-                                    geom_config = None, ## not needed for non val images
-                                    )  
-
+                                    checkpoint_name=checkpoint_name,
+                                    med_cell_area=med_cell_area,
+                                    ninety_five_perc_area=ninety_five_perc_area,
+                                    partition="test",
+                                    use_cht=use_cht, 
+                                    val_save_dir=val_save_dir,
+                                    geom_config=geom_config,
+                                    epoch=ep,
+                                    )
         clear_cuda_memory()
         if prune_tb_events:
             prune_tensorboard_events(model_dir / "logs", keep_latest=1)
@@ -361,22 +338,22 @@ def microsam_epoch_loop(img_dir: str,
                     print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
                     test_df = pd.concat(inst_dfs, axis = 0)
                     test_df.to_csv(test_path)
-                    val_df = inst_seg_dir_wise(dir_path=val_dir, 
-                                               chw_np_raws=val_chw_np_raws,
-                                               label_nps=val_label_nps,
-                                               cht_nps=val_cht,
-                                               img_paths=val_img_paths,
-                                               img_og_hws=val_og_hws,
-                                               patch_shape=patch_shape,
-                                               epoch = ep, 
-                                               checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
-                                               model_type = model_type,
-                                               device = device,
-                                               thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
-                                               val_save_dir=val_save_dir,
-                                               geom_config=geom_config)  
-                    val_df.to_csv(val_path)
-
+                    val_df  = inst_seg_dir_wise(img_dir=img_dir,
+                                                model_dir=model_dir,
+                                                output_dir=output_dir,
+                                                rgb_to_grey=rgb_to_grey,
+                                                final_hw=final_hw,
+                                                scale_factor=scale_factor,
+                                                patch_shape=patch_shape,
+                                                checkpoint_name=checkpoint_name,
+                                                med_cell_area=med_cell_area,
+                                                ninety_five_perc_area=ninety_five_perc_area,
+                                                partition="validation",
+                                                use_cht=use_cht, 
+                                                val_save_dir=val_save_dir,
+                                                geom_config=geom_config,
+                                                epoch=ep,
+                                                )
                     del val_df
                     
                 clear_cuda_memory()
@@ -395,21 +372,22 @@ def microsam_epoch_loop(img_dir: str,
     test_df = pd.concat(inst_dfs, axis=0) ## if runs to max epoch
     test_df.to_csv(test_path, index=False)
     if val_dir is not None:
-        val_df = inst_seg_dir_wise(dir_path=val_dir, 
-                                   chw_np_raws=val_chw_np_raws,
-                                   label_nps=val_label_nps,
-                                   cht_nps=val_cht,
-                                   img_paths=val_img_paths,
-                                   img_og_hws=val_og_hws,
-                                   patch_shape=patch_shape,
-                                   epoch = ep, 
-                                   checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt"), 
-                                   model_type = model_type,
-                                   device = device,
-                                   thresholds = np.arange(0.2, 0.95, 0.05).tolist(),
-                                   val_save_dir=val_save_dir,
-                                   geom_config=geom_config)  
-        val_df.to_csv(val_path)
+        val_df  = inst_seg_dir_wise(img_dir=img_dir,
+                                    model_dir=model_dir,
+                                    output_dir=output_dir,
+                                    rgb_to_grey=rgb_to_grey,
+                                    final_hw=final_hw,
+                                    scale_factor=scale_factor,
+                                    patch_shape=patch_shape,
+                                    checkpoint_name=checkpoint_name,
+                                    med_cell_area=med_cell_area,
+                                    ninety_five_perc_area=ninety_five_perc_area,
+                                    partition="validation",
+                                    use_cht=use_cht, 
+                                    val_save_dir=val_save_dir,
+                                    geom_config=geom_config,
+                                    epoch=ep,
+                                    )
         del val_df
         gc.collect()
         if torch.cuda.is_available():
@@ -637,8 +615,6 @@ def cli(args: argparse.Namespace):
                         output_dir = output_dir,
                         train_loader = train_loader,
                         test_loader = test_loader,
-                        test_dir = str(img_dir / "test"),
-                        val_dir = str(img_dir / "validation"),
                         rgb_to_grey=args.rgb_to_grey,
                         final_hw=args.final_hw, 
                         scale_factor=scale_factor,

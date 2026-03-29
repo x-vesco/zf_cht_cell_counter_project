@@ -1,7 +1,7 @@
 import numpy as np
 import tifffile as tiff
 from pathlib import Path
-from typing import Optional, Union, Tuple, List
+from typing import Optional, Union, Tuple, List, Iterator
 import torch
 import torch.nn.functional as F
 from torchvision.io import decode_image, ImageReadMode
@@ -12,6 +12,7 @@ import socket
 import json 
 from math import sqrt, pi
 from shutil import copy2
+import re
 
 from skimage.segmentation import relabel_sequential
 import imageio.v3 as iio
@@ -31,6 +32,28 @@ from zf_cht_cell_counter.utils.measure_compute import (
   joint_measure_compute
 )
 from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
+
+_PATCH_STEM_RE = re.compile(r"^(?P<root>.+)_p(?P<idx>\d+)$")
+LoadedSample = Tuple[
+    torch.Tensor,
+    np.ndarray,
+    Optional[np.ndarray],
+    Optional[str],
+    Optional[str],
+    Optional[Tuple[int, int]],
+]
+
+def _patch_sort_key(seg_path: Path, seg_suffix: str) -> Tuple[str, int, int, str]:
+    """
+    Ensure patches from the same image root (e.g. foo_p01, foo_p02) are adjacent.
+    Non-patch files keep deterministic ordering under their own stem.
+    """
+    stem = seg_path.name[:-len(seg_suffix)] if seg_path.name.endswith(seg_suffix) else seg_path.stem
+    m = _PATCH_STEM_RE.match(stem)
+    if m is None:
+        return stem, 1, -1, stem
+    return m.group("root"), 0, int(m.group("idx")), stem
+
 
 def _ensure_writable(a: np.ndarray) -> np.ndarray:
     """Make sure numpy arrays passed into torch.from_numpy are writable + contiguous."""
@@ -195,6 +218,7 @@ def save_tensor_lists(
     return_img_paths: bool = False,
     return_cached_label_paths: bool = False,   
     return_og_hw: bool = False,
+    lazy: bool = False,
 ) -> Union[
     Tuple[List[torch.Tensor], List[np.ndarray]],
     Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray]],
@@ -217,6 +241,9 @@ def save_tensor_lists(
       (optional) img_paths: list of raw image file paths
       (optional) label_img_paths: list of cached label tif paths
       (optional) return_og_hw: list of original image HWs
+      Segmentation files are ordered so patch stems like `root_p01`, `root_p02`, ...
+      stay adjacent. This keeps same-root patch predictions together during iteration.
+      If `lazy=True`, returns an iterator of sample tuples instead of materialized lists.
     """
     search_dir = Path(search_dir).expanduser().resolve()
 
@@ -225,103 +252,98 @@ def save_tensor_lists(
     if return_cached_label_paths:
         cache_dir.mkdir(parents=True, exist_ok=True)
 
+    seg_paths = sorted(search_dir.glob(f"*{seg_suffix}"), key=lambda p: _patch_sort_key(p, seg_suffix))
+
+    def _iter_samples() -> Iterator[LoadedSample]:
+        for seg_p in seg_paths:
+            stem = seg_p.name[:-len(seg_suffix)]  # remove "_seg.npy"
+            
+            ## find image
+            raw_p: Optional[Path] = None
+            for ext in raw_exts:
+                cand = search_dir / f"{stem}{ext}"
+                if not cand.exists():
+                    continue
+                  
+                if cand.suffix.lower() == ".png":
+                    lname = cand.name.lower()
+                    if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
+                        continue
+                raw_p = cand
+                break
+
+            if raw_p is None:
+                continue
+              
+            label_hw_np = _load_seg_npy(seg_p)
+            
+
+            if remove_empty and np.count_nonzero(label_hw_np) == 0:
+                continue
+
+            cht: Optional[np.ndarray] = None
+            if return_cht_seg:
+                cht_path = search_dir / f"{stem}_mask.png"
+                if not cht_path.exists():
+                    continue
+                cht = read_mask_png_binary(cht_path)  # (H,W) uint8 0/1
+                if cht.shape != label_hw_np.shape:
+                    raise ValueError(
+                        f"CHT shape mismatch for {stem}: cht {cht.shape} vs label {label_hw_np.shape}"
+                    )
+
+            ## raw tensor from path
+            chw_t = img_rgb_to_tensor(raw_p, device=device, normalize01=normalize01)                    
+
+            if label_hw_np.shape != (chw_t.shape[1], chw_t.shape[2]):
+                raise ValueError(              
+                    f"Shape mismatch for {stem}: raw {tuple(chw_t.shape)} vs mask {label_hw_np.shape}"
+                )
+
+            cached_label_path: Optional[str] = None
+            # ---- cache label to tif (for default_sam_loader) ----
+            if return_cached_label_paths:
+                out_lab = cache_dir / f"{stem}_seg.tif"
+                # choose dtype that won't clip instance IDs
+                mx = int(label_hw_np.max()) if label_hw_np.size else 0
+                if mx <= 65535:
+                    lab_to_write = label_hw_np.astype(np.uint16, copy=False)
+                else:
+                    lab_to_write = label_hw_np.astype(np.uint32, copy=False)
+                iio.imwrite(str(out_lab), lab_to_write)
+                cached_label_path = str(out_lab)
+
+            img_path = str(raw_p) if return_img_paths else None
+            og_hw = (int(chw_t.shape[1]), int(chw_t.shape[2])) if return_og_hw else None
+            yield chw_t, label_hw_np, cht, img_path, cached_label_path, og_hw
+
+    if lazy:
+        return _iter_samples()
+
     chw_t_raws: List[torch.Tensor] = []
     label_nps: List[np.ndarray] = []
     cht_nps: List[np.ndarray] = []
     img_paths: List[str] = []
-    label_img_paths: List[str] = []   # <--- NEW
-    og_hws: List[Tuple[int, int]] = [] 
+    label_img_paths: List[str] = []
+    og_hws: List[Tuple[int, int]] = []
 
-    seg_paths = sorted(search_dir.glob(f"*{seg_suffix}"))
-
-    missing_raw = 0
-    missing_cht = 0
-    removed_empty = 0
-
-    for seg_p in seg_paths:
-        stem = seg_p.name[:-len(seg_suffix)]  # remove "_seg.npy"
-
-        # ---- find raw ----
-        raw_p: Optional[Path] = None
-        for ext in raw_exts:
-            cand = search_dir / f"{stem}{ext}"
-            if not cand.exists():
-                continue
-
-            if cand.suffix.lower() == ".png":
-                lname = cand.name.lower()
-                if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
-                    continue
-
-            raw_p = cand
-            break
-
-        if raw_p is None:
-            missing_raw += 1
-            continue
-
-        label_hw_np = _load_seg_npy(seg_p)
-
-        if remove_empty and np.count_nonzero(label_hw_np) == 0:
-            removed_empty += 1
-            continue
-
-        # ---- optional cht ----
-        if return_cht_seg:
-            cht_path = search_dir / f"{stem}_mask.png"
-            if not cht_path.exists():
-                missing_cht += 1
-                continue
-            cht = read_mask_png_binary(cht_path)  # (H,W) uint8 0/1
-            if cht.shape != label_hw_np.shape:
-                raise ValueError(
-                    f"CHT shape mismatch for {stem}: cht {cht.shape} vs label {label_hw_np.shape}"
-                )
-
-        # ---- raw tensor from real file path ----
-        chw_t = img_rgb_to_tensor(raw_p, device=device, normalize01=normalize01)
-
-        if label_hw_np.shape != (chw_t.shape[1], chw_t.shape[2]):
-            raise ValueError(
-                f"Shape mismatch for {stem}: raw {tuple(chw_t.shape)} vs mask {label_hw_np.shape}"
-            )
-
-        # ---- cache label to tif (for default_sam_loader) ----
-        if return_cached_label_paths:
-            out_lab = cache_dir / f"{stem}_seg.tif"
-            # choose dtype that won't clip instance IDs
-            mx = int(label_hw_np.max()) if label_hw_np.size else 0
-            if mx <= 65535:
-                lab_to_write = label_hw_np.astype(np.uint16, copy=False)
-            else:
-                lab_to_write = label_hw_np.astype(np.uint32, copy=False)
-            iio.imwrite(str(out_lab), lab_to_write)
-            label_img_paths.append(str(out_lab))
-
-        # collect
+    for chw_t, label_hw_np, cht, img_path, cached_label_path, og_hw in _iter_samples():    
         chw_t_raws.append(chw_t)
         label_nps.append(label_hw_np)
-        if return_cht_seg:
+        if return_cht_seg and cht is not None:
             cht_nps.append(cht)
-        if return_img_paths:
-            img_paths.append(str(raw_p))
-        if return_og_hw:
-            og_hws.append((int(chw_t.shape[1]), int(chw_t.shape[2])))   # NEW
+        if return_img_paths and img_path is not None:
+            img_paths.append(img_path)
+        if return_cached_label_paths and cached_label_path is not None:
+            label_img_paths.append(cached_label_path)
+        if return_og_hw and og_hw is not None:
+            og_hws.append(og_hw)
 
     if len(label_nps) == 0:
-        raise RuntimeError(
-            f"No pairs loaded from {search_dir}. Found {len(seg_paths)} seg files; "
-            f"missing_raw={missing_raw}, missing_cht={missing_cht}, removed_empty={removed_empty}"
-        )
-
-    msg = (
-        f"Loaded Dataset: {len(label_nps)} pairs "
-        f"(missing_raw={missing_raw}, removed_empty={removed_empty})"
-    )
-    if return_cht_seg:
-        msg += f", missing_cht={missing_cht}"
-    msg += f". Example raw={tuple(chw_t_raws[0].shape)} mask={label_nps[0].shape}"
-    print(msg)
+        raise RuntimeError(f"No pairs loaded from {search_dir}. Found {len(seg_paths)} seg files")          
+        label_hw_np = _load_seg_npy(seg_p)
+    
+    print(f"Loaded Dataset: {len(label_nps)} pairs. Example raw={tuple(chw_t_raws[0].shape)} mask={label_nps[0].shape}")
 
     # ---- returns many diff combos
     if return_og_hw:
@@ -452,16 +474,11 @@ def build_dir_lists(
         scale_factor: Optional[float],
         axis: str = "CHW",
         squeeze_img: bool = False,
+        lazy: bool = False,
     ):
       
     test_dir = Path(test_dir).expanduser().resolve()
     assert test_dir.exists(), f"Directory: {test_dir} does not exist"
-    
-    img_np_raws: List[np.ndarray] = []
-    label_nps: List[np.ndarray] = []
-    cht_nps: List[np.ndarray] = []  
-    img_paths: List[str] = []  
-    og_hws: List[Tuple[int, int]] = [] 
 
     ## same normalization and resizing as training + test loaders
     raw_transform = RawResizeTransform(
@@ -473,31 +490,42 @@ def build_dir_lists(
         final_hw=final_hw,
         scale_factor=scale_factor,
     )
-    
-    opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths, opt_img_og_hw = save_tensor_lists(
-                                                                                search_dir=test_dir,
-                                                                                normalize01=False,
-                                                                                remove_empty=True,
-                                                                                return_cht_seg=True,
-                                                                                return_img_paths=True,
-                                                                                return_og_hw=True,
-                                                                    )
-                                     
-    for img, seg, cht, img_path, og_hw in zip(opt_chw_t_raws, opt_label_nps, opt_cht_nps, opt_img_paths, opt_img_og_hw):
 
-        img = raw_transform(img)
-        if axis == "HWC":
-            img = np.transpose(img, (1,2,0))
-    
-        if squeeze_img and img.ndim == 3:
-            if axis == "CHW" and img.shape[0] == 1:
-                img = img[0]            # (1,H,W) -> (H,W)
-            elif axis == "HWC" and img.shape[-1] == 1:
-                img = img[..., 0]       # (H,W,1) -> (H,W)
-                
-        seg = label_transform(seg)
-        cht = label_transform(cht)
+    def _iter_prepped() -> Iterator[Tuple[np.ndarray, np.ndarray, np.ndarray, str, Tuple[int, int]]]:
+        lazy_samples = save_tensor_lists(
+            search_dir=test_dir,
+            normalize01=False,
+            remove_empty=True,
+            return_cht_seg=True,
+            return_img_paths=True,
+            return_og_hw=True,
+            lazy=True,
+        )
+        for img, seg, cht, img_path, _, og_hw in lazy_samples:
+            img = raw_transform(img)
+            if axis == "HWC":
+                img = np.transpose(img, (1, 2, 0))
 
+            if squeeze_img and img.ndim == 3:
+                if axis == "CHW" and img.shape[0] == 1:
+                    img = img[0]  # (1,H,W) -> (H,W)
+                elif axis == "HWC" and img.shape[-1] == 1:
+                    img = img[..., 0]  # (H,W,1) -> (H,W)
+
+            seg = label_transform(seg)
+            cht = label_transform(cht)
+            yield img, seg, cht, img_path, og_hw
+
+    if lazy:
+        return _iter_prepped()
+
+    img_np_raws: List[np.ndarray] = []
+    label_nps: List[np.ndarray] = []
+    cht_nps: List[np.ndarray] = []
+    img_paths: List[str] = []
+    og_hws: List[Tuple[int, int]] = []
+
+    for img, seg, cht, img_path, og_hw in _iter_prepped():
         img_np_raws.append(img)
         label_nps.append(seg)
         cht_nps.append(cht)

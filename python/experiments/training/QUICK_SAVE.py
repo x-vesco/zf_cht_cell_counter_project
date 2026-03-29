@@ -44,11 +44,27 @@ chem_screen_dict = {
     "split_cutoff": 2048, 
 }
 
+
+
 chem_screen_json_path = BASE_DIR / "shared_splits"/ "chem_screen" / "geom_config.json"
 with open(chem_screen_json_path, "w", encoding="utf-8") as f:
     json.dump(chem_screen_dict, f, indent=2, ensure_ascii=False)
 
 
+combined_dict = {
+    "crop_and_rotated_dir": str(BASE_DIR / "shared_splits"/ "chem_screen"),
+    "patch_height": 128,
+    "cht_final_dim": (640, 1286),
+    "aug_type": str(AUG_TYPE),
+    "rgb_to_grey": str(RGB_TO_GREY),
+    "stitch_cutoff": 641,
+    "split_cutoff": None, ## not needed  -- will not train on
+}
+
+combined_json_path = BASE_DIR / "shared_splits"/ "combined" / "geom_config.json"
+with open(combined_json_path, "w", encoding="utf-8") as f:
+    json.dump(combined_dict, f, indent=2, ensure_ascii=False)
+    
 ## for a test case to see if annot_agree_create works
 TEST_DIRR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/fullimg_keyence").expanduser()
 

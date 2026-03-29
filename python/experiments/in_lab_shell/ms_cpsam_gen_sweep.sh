@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+#SBATCH --job-name=ms_cpsam_sweep
+#SBATCH --output=logs/%x_%j.out
+#SBATCH --error=logs/%x_%j.err
+#SBATCH --time=24:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=32G
+
 # Local runner (no SLURM) for:
 #   2 models x N percents (default percents: 50 75 100)
 #
 # Usage:
 #   bash ms_cpsam_gen_sweep.sh /path/to/dataset_root
-#
+#   IMG_DIR=/path/to/dataset_root sbatch ms_cpsam_gen_sweep.sh
 # Required dataset layout under IMG_DIR:
 #   train/  test/  validation/
 #
@@ -38,12 +45,19 @@ set -euo pipefail
 #   MICROSAM_DISABLE_TB_IMAGES=1
 #   MICROSAM_PRUNE_TB_EVENTS=1
 
-if [[ $# -lt 1 ]]; then
+unset LD_LIBRARY_PATH
+
+if [[ $# -ge 1 ]]; then
+  IMG_DIR_INPUT="$1"
+elif [[ -n "${IMG_DIR:-}" ]]; then
+  IMG_DIR_INPUT="$IMG_DIR"
+else
   echo "Usage: $0 <img_dir_with_train_test_validation>"
+  echo "   or: IMG_DIR=<img_dir_with_train_test_validation> sbatch $0"
   exit 1
 fi
 
-IMG_DIR="$(realpath "$1")"
+IMG_DIR="$(realpath "$IMG_DIR_INPUT")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 MODEL_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models"

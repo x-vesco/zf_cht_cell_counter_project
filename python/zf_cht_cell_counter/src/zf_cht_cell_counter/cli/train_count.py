@@ -195,9 +195,10 @@ def build_parser():
             "Default: 'GR' means ND2 ch0->Green, ch1->Red. "
         ),
     )                        
-    return parser                
+    return parser
+  
 ## may just have people install the app for labelme https://labelme.io/docs/install-labelme-app
-
+## NEED TO REVISIT BEFORE SUBMISSION
 labelme_instructions = dedent("""
     Steps for labelme
     1) If the program is not already opened to --img_dir, open this directory 

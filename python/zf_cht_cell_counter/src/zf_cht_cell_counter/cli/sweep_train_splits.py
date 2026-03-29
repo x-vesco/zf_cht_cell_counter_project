@@ -20,8 +20,8 @@ NON_SWEEP_KEYS = {
     "cht_final_dim",
     "model_dir",
     "all_img_split_dir",
+    "full_img_split_dir",
     "geom_config",
-}
 }
 
 TRAIN_DEFAULTS = {
@@ -150,7 +150,7 @@ def _run_validation_workspace(
     from zf_cht_cell_counter.deployed_loops.run import run_unet
     from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
     
-    if train_kwargs["mask_type"] != "hspc":
+    if train_kwargs["mask_type"] == "hspc":
         return {"validation_ap_metrics_csv": None}
 
     do_validation = bool(exp.get("run_validation", False))
@@ -200,6 +200,7 @@ def _run_validation_workspace(
         mask_type="hspc",
         implementation=train_kwargs["implementation"],
         save_prob_maps=True,
+        cellprob_threshold=hspc_threshold,
         post_proc_rescale=train_kwargs["post_proc_rescale"],
     )
 
@@ -229,13 +230,15 @@ def _run_tail_combo(
     merged.update(combo)
     geom_config = merged.get("geom_config")
     split_cutoff = None
+    original_split_cutoff = None
+    
     if geom_config is not None:
         gpath = Path(geom_config).expanduser().resolve()
         if gpath.exists():
             with open(gpath, "r") as gcfg:
                 gdict = json.load(gcfg)
             original_split_cutoff = gdict.get("split_cutoff")
-            for k in ("patch_height", "cht_final_dim" "aug_type", "rgb_to_grey", "stitch_cutoff"):
+            for k in ("patch_height", "cht_final_dim", "aug_type", "rgb_to_grey", "stitch_cutoff"):
                 if k not in merged and k in gdict:
                     merged[k] = gdict[k]
         elif not dry_run:
@@ -255,8 +258,12 @@ def _run_tail_combo(
     ft_non_improve = int(merged.get("ft_number_non_improve", max(1, non_improve // 2)))
     ft_batch_size = int(merged.get("ft_batch_size", max(1, batch_size // 2)))
     run_large_finetune = _to_bool(merged.get("run_large_finetune", True))
-    src_split_root = Path(merged.get("all_img_split_dir", root_dir / "all_img_split")).expanduser().resolve()
-
+    all_split_root = Path(merged.get("all_img_split_dir", root_dir / "all_img_split")).expanduser().resolve()
+    full_split_root = Path(merged.get("full_img_split_dir", root_dir / "full_img_split")).expanduser().resolve()
+    existing_split_roots = [p for p in (full_split_root, all_split_root) if p.is_dir()]
+    src_split_root = existing_split_roots[0] if existing_split_roots else all_split_root
+    split_cutoff = chosen_split_cutoff
+    
     if dry_run:
         return {
             "best_model_path": None,
@@ -269,9 +276,6 @@ def _run_tail_combo(
             "tail_finetune_learning_rate": finetune_lr,
         }
 
-    import gc
-    import numpy as np
-    import torch
     from zf_cht_cell_counter.deployed_loops.run import test_unet
     from zf_cht_cell_counter.deployed_loops.train import train_unet
     def _stem(fp: Path) -> str:
@@ -296,9 +300,11 @@ def _run_tail_combo(
                 out.append(p)
         return out
 
-    if not src_split_root.is_dir():
-        raise FileNotFoundError(f"Missing all_img_split directory: {src_split_root}")
-
+    if not existing_split_roots:
+        raise FileNotFoundError(
+            f"Missing split directories. Checked full_img_split={full_split_root} and all_img_split={all_split_root}"
+        )
+        
     use_temp_split = not (
         chosen_split_cutoff is None
         or (original_split_cutoff is not None and original_split_cutoff == chosen_split_cutoff)
@@ -311,8 +317,8 @@ def _run_tail_combo(
             full_split_dir = tmp_root / "full_img_split"
             large_split_dir = tmp_root / "large_img_split"
             has_large = False
-            cutoff_int = int(split_cutoff_float)
-
+            cutoff_int = int(chosen_split_cutoff)
+            
             for split_name in ("train", "test", "validation"):
                 src = src_split_root / split_name
                 if not src.is_dir():
@@ -321,20 +327,30 @@ def _run_tail_combo(
                 large_dest = large_split_dir / split_name
                 full_dest.mkdir(parents=True, exist_ok=True)
                 large_dest.mkdir(parents=True, exist_ok=True)
-
-                stems = sorted({_stem(p) for p in src.iterdir() if p.is_file()})
-                for stem in stems:
-                    img_p = _find_image(stem, src)
-                    if img_p is None:
+                seen_stems: set[str] = set()
+                
+                for split_root in existing_split_roots:
+                    src = split_root / split_name
+                    if not src.is_dir():
                         continue
-                    with Image.open(img_p) as im:
-                        w, h = im.size
-                    is_large = w > cutoff_int or h > cutoff_int
-                    dst = large_dest if is_large else full_dest
-                    if is_large:
-                        has_large = True
-                    for fp in _collect_files(stem, src):
-                        shutil.copy2(fp, dst / fp.name)
+                    stems = sorted({_stem(p) for p in src.iterdir() if p.is_file()})
+                    for stem in stems:
+                        if stem in seen_stems:
+                            continue
+                        img_p = _find_image(stem, src)
+                        if img_p is None:
+                            continue
+                        with Image.open(img_p) as im:
+                            w, h = im.size
+                        is_large = w > cutoff_int or h > cutoff_int
+                        dst = large_dest if is_large else full_dest
+                        if is_large:
+                            has_large = True
+                        for fp in _collect_files(stem, src):
+                            shutil.copy2(fp, dst / fp.name)
+                        seen_stems.add(stem)
+                        
+
             has_large = bool(has_large and run_large_finetune)
         else:
             full_split_dir = src_split_root
@@ -491,7 +507,7 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
         if kwargs["mask_type"] == "hspc":
             val_meta = _run_validation_workspace(
                 exp=exp,
-                run_tag=run_exp,
+                run_tag=run_tag,
                 best_model=best_model,
                 run_meta=run_meta,
                 train_kwargs=kwargs,
