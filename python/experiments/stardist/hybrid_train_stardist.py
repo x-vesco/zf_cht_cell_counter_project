@@ -21,6 +21,7 @@ from stardist.matching import matching_dataset
 from stardist.models import Config2D, StarDist2D
 from tqdm import tqdm
 
+os.environ.setdefault("MPLBACKEND", "Agg")
 try:
     import tensorflow as tf
 except ImportError:
@@ -66,16 +67,16 @@ def build_tfdata_from_cached_records(cached_records):
 
     def _load_numpy(img_p, seg_p, cht_p, src_p, h, w):
         def _np_loader(ip, sp, cp, sr, hh, ww):
-            img = np.load(ip.decode("utf-8"), mmap_mode="r")
-            seg = np.load(sp.decode("utf-8"), mmap_mode="r")
-            cht = np.load(cp.decode("utf-8"), mmap_mode="r")
+            img = np.load(ip.decode("utf-8"), mmap_mode="r").astype(np.float16, copy=True)
+            seg = np.load(sp.decode("utf-8"), mmap_mode="r").astype(np.uint8, copy=True)
+            cht = np.load(cp.decode("utf-8"), mmap_mode="r").astype(np.uint8, copy=True)
             src = sr.decode("utf-8")
             return img, seg, cht, src, np.int32(hh), np.int32(ww)
 
         img, seg, cht, src, hh, ww = tf.numpy_function(
             _np_loader,
             [img_p, seg_p, cht_p, src_p, h, w],
-            Tout=[tf.float32, tf.int32, tf.uint8, tf.string, tf.int32, tf.int32],
+            Tout=[tf.float16, tf.uint8, tf.uint8, tf.string, tf.int32, tf.int32],
         )
         src.set_shape([])
         hh.set_shape([])
@@ -197,9 +198,9 @@ def eval_split(
         else:
             sample_iter = (
                 (
-                    np.load(rec["img_cache"], mmap_mode="r"),
-                    np.load(rec["seg_cache"], mmap_mode="r"),
-                    np.load(rec["cht_cache"], mmap_mode="r"),
+                    np.load(rec["img_cache"]),
+                    np.load(rec["seg_cache"]),
+                    np.load(rec["cht_cache"]),
                     rec["path"],
                     tuple(rec["og_hw"]),
                 )
@@ -316,7 +317,6 @@ def stardist_epoch_loop(
         return_img_paths=False,
         return_og_hw=False,
     )
-    tr_labels = relabel_seg(tr_labels, dtype=np.uint8)
 
     med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
         mask=tr_labels,
@@ -338,8 +338,8 @@ def stardist_epoch_loop(
     )
 
     if len(test_cache_records) > 0:
-        val_fit_data = [np.load(rec["img_cache"], mmap_mode="r") for rec in test_cache_records]
-        val_fit_labels = [np.load(rec["seg_cache"], mmap_mode="r") for rec in test_cache_records]
+        val_fit_data = [np.load(rec["img_cache"]) for rec in test_cache_records]
+        val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
         val_fit_tuple = (val_fit_data, val_fit_labels)
     else:
         val_fit_tuple = None

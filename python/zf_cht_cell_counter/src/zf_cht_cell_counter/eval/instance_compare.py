@@ -93,7 +93,11 @@ def compare_instance_seg(y_pred,
             img_np = ig.squeeze()
         else:
             raise TypeError("image type is {type(ig)} not np.ndarray or .Tensor")   
-        
+
+        img_np = np.array(img_np, copy=False, order="C")
+        if not img_np.flags.writeable:
+            img_np = img_np.copy(order="C")
+            
         if mk is not None:
             if isinstance(mk, torch.Tensor):
                 mask_np = mk.cpu().numpy().squeeze()
@@ -103,9 +107,10 @@ def compare_instance_seg(y_pred,
                 raise TypeError("mask_np type is {type(mk)} not np.ndarray or .Tensor")   
                   ## since cropping -- need to relabel the crops
             if not np.issubdtype(mask_np.dtype, np.integer):
-                mask_np = mask_np.astype(np.int32)
+                mask_np = mask_np.astype(np.int32, copy=False)
+                
+            mask_np = np.array(mask_np, copy=True, order="C")
             mask_np, _, _ = relabel_sequential(mask_np)
-
         if cht_bin is not None:
             if isinstance(cht_bin, torch.Tensor):
                 cht_binary_np = cht_bin.cpu().numpy().squeeze()
@@ -125,7 +130,11 @@ def compare_instance_seg(y_pred,
                 raise ValueError(f"Expected 2D mask after squeezing, got shape {cht_binary_np.shape}")
             if np.issubdtype(cht_binary_np.dtype, np.floating):
                 cht_binary_np = np.rint(cht_binary_np).astype(np.int32, copy=False)
-            
+
+            cht_binary_np = np.array(cht_binary_np, copy=False, order="C")
+            if not cht_binary_np.flags.writeable:
+                cht_binary_np = cht_binary_np.copy(order="C")
+                
             cht_binary_np = (cht_binary_np > 0).astype(np.uint8)
         else:
             cht_binary_np = None

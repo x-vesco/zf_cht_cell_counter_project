@@ -22,7 +22,10 @@ export MAX_EPOCHS=5
 export EPOCH_INTERVAL=2
 export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/TEST_DEL2_chem_screen_cht_loop/full_img_split'
 # export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/all_img_split'
+
 unset LD_LIBRARY_PATH
+export MPLBACKEND=Agg
+unset DISPLAY
 
 bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/stardist_only_generalist_sweep.sh
 
