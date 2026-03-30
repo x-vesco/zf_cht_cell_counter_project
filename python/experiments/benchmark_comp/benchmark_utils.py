@@ -107,7 +107,7 @@ def _to_8bit(raw: np.ndarray) -> np.ndarray:
         raise ValueError(f"Unexpected channel count {c} for raw shape {x.shape}")
 
     # --- normalize -> uint8 ---
-    x = normalize(x).astype(np.float32, copy=False)
+    x = normalize(x).astype(np.float16, copy=False)
     x = (x * 255.0).astype(np.uint8, copy=False)
 
     # torch.from_numpy safety
@@ -136,7 +136,7 @@ def _cellpose_raw_trafo(x: np.ndarray) -> np.ndarray:
 
 
 def img_rgb_to_tensor(path: Union[str, Path], device=None, normalize01: bool = False) -> torch.Tensor:
-    """Loads TIFF or PNG/JPG/etc. into (CHW) float32 tensor."""
+    """Loads TIFF or PNG/JPG/etc. into (CHW) float16 tensor."""
     path = Path(path)
     suf = path.suffix.lower()
 
@@ -161,8 +161,8 @@ def img_rgb_to_tensor(path: Union[str, Path], device=None, normalize01: bool = F
     x = np.ascontiguousarray(x)
     t = torch.from_numpy(x).permute(2, 0, 1).contiguous()  # (C,H,W)
 
-    # Convert to float32 (micro-sam pipelines typically work with float tensors)
-    t = t.to(torch.float32)
+    # Convert to float16 
+    t = t.to(torch.float16)
 
     # Optional normalize
     if normalize01:
@@ -235,7 +235,7 @@ def save_tensor_lists(
     ]:
     """
     Returns:
-      raws:  list of torch tensors (C,H,W) float32 (optionally normalized)
+      raws:  list of torch tensors (C,H,W) float16 (optionally normalized)
       labels: list of numpy arrays (H,W) int32
       (optional) cht: list of numpy arrays (H,W) uint8 binary (0/1)
       (optional) img_paths: list of raw image file paths
@@ -425,7 +425,7 @@ class RawResizeTransform:
             scale_factor=self.scale_factor,
         )
         if target_hw is not None:
-            x = x.to(torch.float32)
+            x = x.to(torch.float16)
             x = F.interpolate(
                 x.unsqueeze(0), size=target_hw, mode="bilinear", align_corners=False
             ).squeeze(0)
@@ -460,30 +460,35 @@ class LabelResizeTransform:
         if target_hw is None:
             out, _, _ = relabel_sequential(y)
         else:
-            yt = torch.from_numpy(np.ascontiguousarray(y)).unsqueeze(0).unsqueeze(0).to(torch.float32)
+            yt = torch.from_numpy(np.ascontiguousarray(y)).unsqueeze(0).unsqueeze(0).to(torch.float16)
             yt = F.interpolate(yt, size=target_hw, mode="nearest")
             out = yt.squeeze(0).squeeze(0).to(torch.int32).cpu().numpy()
             out, _, _ = relabel_sequential(out)
 
-        return out.astype(np.int32, copy=False)
+        return out.astype(np.uint8, copy=False)
       
+from pathlib import Path
+from typing import Iterator, Tuple, Union, Optional, List
+import numpy as np
+
 def build_dir_lists(
-        test_dir: Union[str, Path], 
-        rgb_to_grey: str,
-        final_hw: Optional[int], 
-        scale_factor: Optional[float],
-        axis: str = "CHW",
-        squeeze_img: bool = False,
-        lazy: bool = False,
-    ):
-      
+    test_dir: Union[str, Path],
+    rgb_to_grey: str,
+    final_hw: Optional[int],
+    scale_factor: Optional[float],
+    axis: str = "CHW",
+    squeeze_img: bool = False,
+    lazy: bool = False,
+    return_cht_seg: bool = True,
+    return_img_paths: bool = True,
+    return_og_hw: bool = True,
+):
     test_dir = Path(test_dir).expanduser().resolve()
     assert test_dir.exists(), f"Directory: {test_dir} does not exist"
 
-    ## same normalization and resizing as training + test loaders
     raw_transform = RawResizeTransform(
         rgb_to_grey=rgb_to_grey,
-        final_hw=final_hw,    
+        final_hw=final_hw,
         scale_factor=scale_factor,
     )
     label_transform = LabelResizeTransform(
@@ -491,30 +496,54 @@ def build_dir_lists(
         scale_factor=scale_factor,
     )
 
-    def _iter_prepped() -> Iterator[Tuple[np.ndarray, np.ndarray, np.ndarray, str, Tuple[int, int]]]:
+    def _iter_prepped() -> Iterator:
         lazy_samples = save_tensor_lists(
             search_dir=test_dir,
             normalize01=False,
             remove_empty=True,
-            return_cht_seg=True,
-            return_img_paths=True,
-            return_og_hw=True,
+            return_cht_seg=return_cht_seg,
+            return_img_paths=return_img_paths,
+            return_og_hw=return_og_hw,
             lazy=True,
         )
-        for img, seg, cht, img_path, _, og_hw in lazy_samples:
+
+        for sample in lazy_samples:
+            #  img, seg what is needed -- this is hspc training 
+            img = sample[0]
+            seg = sample[1]
+
+            idx = 2
+            cht = sample[idx] if return_cht_seg else None
+            idx += 1 if return_cht_seg else 0
+
+            img_path = sample[idx] if return_img_paths else None
+            idx += 1 if return_img_paths else 0
+
+            og_hw = sample[idx] if return_og_hw else None
+
             img = raw_transform(img)
             if axis == "HWC":
                 img = np.transpose(img, (1, 2, 0))
 
             if squeeze_img and img.ndim == 3:
                 if axis == "CHW" and img.shape[0] == 1:
-                    img = img[0]  # (1,H,W) -> (H,W)
+                    img = img[0]
                 elif axis == "HWC" and img.shape[-1] == 1:
-                    img = img[..., 0]  # (H,W,1) -> (H,W)
+                    img = img[..., 0]
 
             seg = label_transform(seg)
-            cht = label_transform(cht)
-            yield img, seg, cht, img_path, og_hw
+            if return_cht_seg and cht is not None:
+                cht = label_transform(cht)
+
+            out = [img, seg]
+            if return_cht_seg:
+                out.append(cht)
+            if return_img_paths:
+                out.append(img_path)
+            if return_og_hw:
+                out.append(og_hw)
+
+            yield tuple(out)
 
     if lazy:
         return _iter_prepped()
@@ -525,15 +554,30 @@ def build_dir_lists(
     img_paths: List[str] = []
     og_hws: List[Tuple[int, int]] = []
 
-    for img, seg, cht, img_path, og_hw in _iter_prepped():
-        img_np_raws.append(img)
-        label_nps.append(seg)
-        cht_nps.append(cht)
-        img_paths.append(img_path)
-        og_hws.append(og_hw)
-        
-    return img_np_raws, label_nps, cht_nps, img_paths, og_hws
+    for sample in _iter_prepped():
+        img_np_raws.append(sample[0])
+        label_nps.append(sample[1])
 
+        idx = 2
+        if return_cht_seg:
+            cht_nps.append(sample[idx])
+            idx += 1
+        if return_img_paths:
+            img_paths.append(sample[idx])
+            idx += 1
+        if return_og_hw:
+            og_hws.append(sample[idx])
+
+    out = [img_np_raws, label_nps]
+    if return_cht_seg:
+        out.append(cht_nps)
+    if return_img_paths:
+        out.append(img_paths)
+    if return_og_hw:
+        out.append(og_hws)
+
+    return tuple(out)
+  
 def list_images(
     input_dir: Path,
     *,

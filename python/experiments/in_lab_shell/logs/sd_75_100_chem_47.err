@@ -1,0 +1,166 @@
+bioimageio_utils.py (2): pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1774877734.142151 3420198 cpu_feature_guard.cc:227] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX512F FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+I0000 00:00:1774877768.413907 3420198 gpu_device.cc:2043] Created device /job:localhost/replica:0/task:0/device:GPU:0 with 46614 MB memory:  -> device: 0, name: NVIDIA RTX A6000, pci bus id: 0000:2d:00.0, compute capability: 8.6
+base_model.py (203): output path for model already exists, files may be overwritten: /workspace/ai_imaging_models/models/gen_swp/full_img/chem_screen/stardist_75pct/stardist_vers_fluo_finetune
+I0000 00:00:1774877779.609988 3420198 generator_dataset_op.cc:213] Memory patch applied: M_TRIM_THRESHOLD=128 kb was set.
+I0000 00:00:1774877785.550624 3420596 service.cc:153] XLA service 0x773598042d90 initialized for platform CUDA (this does not guarantee that XLA will be used). Devices:
+I0000 00:00:1774877785.550702 3420596 service.cc:161]   StreamExecutor [0]: NVIDIA RTX A6000, Compute Capability 8.6 (Driver: 13.0.0; Runtime: 12.8.0; Toolkit: 12.5.0; DNN: 9.10.2)
+I0000 00:00:1774877785.716121 3420596 dump_mlir_util.cc:269] disabling MLIR crash reproducer, set env var `MLIR_CRASH_REPRODUCER_DIRECTORY` to enable.
+I0000 00:00:1774877790.234840 3420596 cuda_dnn.cc:461] Loaded cuDNN version 91002
+I0000 00:00:1774877822.410413 3420596 device_compiler.h:208] Compiled cluster using XLA!  This line is logged at most once for the lifetime of the process.
+E0000 00:00:1774878646.546107 3420594 cuda_timer.cc:87] Delay kernel timed out: measured time has sub-optimal accuracy. There may be a missing warmup execution, please investigate in Nsight Systems.
+E0000 00:00:1774878647.065744 3420594 cuda_timer.cc:87] Delay kernel timed out: measured time has sub-optimal accuracy. There may be a missing warmup execution, please investigate in Nsight Systems.
+E0000 00:00:1774878649.399044 3420594 cuda_timer.cc:87] Delay kernel timed out: measured time has sub-optimal accuracy. There may be a missing warmup execution, please investigate in Nsight Systems.
+
+NMS threshold = 0.3:   0%|          | 0/20 [00:00<?, ?it/s]
+NMS threshold = 0.3:   5%|▌         | 1/20 [00:11<03:33, 11.25s/it]
+NMS threshold = 0.3:   5%|▌         | 1/20 [00:11<03:33, 11.25s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:   5%|▌         | 1/20 [00:11<03:33, 11.25s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  10%|█         | 2/20 [00:14<01:59,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  10%|█         | 2/20 [00:14<01:59,  6.65s/it, 0.950 -> 0.000]
+NMS threshold = 0.3:  10%|█         | 2/20 [00:14<01:59,  6.65s/it, 0.950 -> 0.000]
+NMS threshold = 0.3:  15%|█▌        | 3/20 [00:14<01:52,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  15%|█▌        | 3/20 [00:14<01:52,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  20%|██        | 4/20 [00:14<01:46,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  20%|██        | 4/20 [00:14<01:46,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  25%|██▌       | 5/20 [00:14<01:39,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  25%|██▌       | 5/20 [00:14<01:39,  6.65s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  30%|███       | 6/20 [00:22<00:42,  3.05s/it, 0.475 -> 0.281]
+NMS threshold = 0.3:  30%|███       | 6/20 [00:22<00:42,  3.05s/it, 0.657 -> 0.320]
+NMS threshold = 0.3:  30%|███       | 6/20 [00:22<00:42,  3.05s/it, 0.657 -> 0.320]
+NMS threshold = 0.3:  35%|███▌      | 7/20 [00:30<00:51,  3.99s/it, 0.657 -> 0.320]
+NMS threshold = 0.3:  35%|███▌      | 7/20 [00:30<00:51,  3.99s/it, 0.769 -> 0.309]
+NMS threshold = 0.3:  35%|███▌      | 7/20 [00:30<00:51,  3.99s/it, 0.769 -> 0.309]
+NMS threshold = 0.3:  40%|████      | 8/20 [00:36<00:55,  4.63s/it, 0.769 -> 0.309]
+NMS threshold = 0.3:  40%|████      | 8/20 [00:36<00:55,  4.63s/it, 0.587 -> 0.297]
+NMS threshold = 0.3:  40%|████      | 8/20 [00:36<00:55,  4.63s/it, 0.587 -> 0.297]
+NMS threshold = 0.3:  45%|████▌     | 9/20 [00:43<00:57,  5.18s/it, 0.587 -> 0.297]
+NMS threshold = 0.3:  45%|████▌     | 9/20 [00:43<00:57,  5.18s/it, 0.700 -> 0.318]
+NMS threshold = 0.3:  45%|████▌     | 9/20 [00:43<00:57,  5.18s/it, 0.700 -> 0.318]
+NMS threshold = 0.3:  50%|█████     | 10/20 [00:50<00:55,  5.57s/it, 0.700 -> 0.318]
+NMS threshold = 0.3:  50%|█████     | 10/20 [00:50<00:55,  5.57s/it, 0.630 -> 0.316]
+NMS threshold = 0.3:  50%|█████     | 10/20 [00:50<00:55,  5.57s/it, 0.630 -> 0.316]
+NMS threshold = 0.3:  55%|█████▌    | 11/20 [00:57<00:53,  5.93s/it, 0.630 -> 0.316]
+NMS threshold = 0.3:  55%|█████▌    | 11/20 [00:57<00:53,  5.93s/it, 0.673 -> 0.324]
+NMS threshold = 0.3:  55%|█████▌    | 11/20 [00:57<00:53,  5.93s/it, 0.673 -> 0.324]
+NMS threshold = 0.3:  60%|██████    | 12/20 [01:04<00:51,  6.47s/it, 0.673 -> 0.324]
+NMS threshold = 0.3:  60%|██████    | 12/20 [01:04<00:51,  6.47s/it, 0.683 -> 0.316]
+NMS threshold = 0.3:  60%|██████    | 12/20 [01:04<00:51,  6.47s/it, 0.683 -> 0.316]
+NMS threshold = 0.3:  65%|██████▌   | 13/20 [01:12<00:47,  6.81s/it, 0.683 -> 0.316]
+NMS threshold = 0.3:  65%|██████▌   | 13/20 [01:12<00:47,  6.81s/it, 0.667 -> 0.322]
+NMS threshold = 0.3:  65%|██████▌   | 13/20 [01:12<00:47,  6.81s/it, 0.667 -> 0.322]
+NMS threshold = 0.3:  70%|███████   | 14/20 [01:20<00:42,  7.13s/it, 0.667 -> 0.322]
+NMS threshold = 0.3:  70%|███████   | 14/20 [01:20<00:42,  7.13s/it, 0.677 -> 0.314]
+NMS threshold = 0.3:  70%|███████   | 14/20 [01:20<00:42,  7.13s/it, 0.677 -> 0.314]
+NMS threshold = 0.3:  75%|███████▌  | 15/20 [01:27<00:35,  7.08s/it, 0.677 -> 0.314]
+NMS threshold = 0.3:  75%|███████▌  | 15/20 [01:27<00:35,  7.08s/it, 0.671 -> 0.324]
+NMS threshold = 0.3:  75%|███████▌  | 15/20 [01:27<00:35,  7.08s/it, 0.671 -> 0.324]
+NMS threshold = 0.3:  75%|███████▌  | 15/20 [01:27<00:29,  5.83s/it, 0.671 -> 0.324]
+
+NMS threshold = 0.4:   0%|          | 0/20 [00:00<?, ?it/s]
+NMS threshold = 0.4:   5%|▌         | 1/20 [00:07<02:26,  7.71s/it]
+NMS threshold = 0.4:   5%|▌         | 1/20 [00:07<02:26,  7.71s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:   5%|▌         | 1/20 [00:07<02:26,  7.71s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  10%|█         | 2/20 [00:11<01:32,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  10%|█         | 2/20 [00:11<01:32,  5.15s/it, 0.950 -> 0.000]
+NMS threshold = 0.4:  10%|█         | 2/20 [00:11<01:32,  5.15s/it, 0.950 -> 0.000]
+NMS threshold = 0.4:  15%|█▌        | 3/20 [00:11<01:27,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  15%|█▌        | 3/20 [00:11<01:27,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  20%|██        | 4/20 [00:11<01:22,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  20%|██        | 4/20 [00:11<01:22,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  25%|██▌       | 5/20 [00:11<01:17,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  25%|██▌       | 5/20 [00:11<01:17,  5.15s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  30%|███       | 6/20 [00:17<00:34,  2.49s/it, 0.475 -> 0.281]
+NMS threshold = 0.4:  30%|███       | 6/20 [00:17<00:34,  2.49s/it, 0.657 -> 0.320]
+NMS threshold = 0.4:  30%|███       | 6/20 [00:17<00:34,  2.49s/it, 0.657 -> 0.320]
+NMS threshold = 0.4:  35%|███▌      | 7/20 [00:24<00:44,  3.41s/it, 0.657 -> 0.320]
+NMS threshold = 0.4:  35%|███▌      | 7/20 [00:24<00:44,  3.41s/it, 0.769 -> 0.309]
+NMS threshold = 0.4:  35%|███▌      | 7/20 [00:24<00:44,  3.41s/it, 0.769 -> 0.309]
+NMS threshold = 0.4:  40%|████      | 8/20 [00:31<00:50,  4.22s/it, 0.769 -> 0.309]
+NMS threshold = 0.4:  40%|████      | 8/20 [00:31<00:50,  4.22s/it, 0.587 -> 0.297]
+NMS threshold = 0.4:  40%|████      | 8/20 [00:31<00:50,  4.22s/it, 0.587 -> 0.297]
+NMS threshold = 0.4:  45%|████▌     | 9/20 [00:39<00:56,  5.11s/it, 0.587 -> 0.297]
+NMS threshold = 0.4:  45%|████▌     | 9/20 [00:39<00:56,  5.11s/it, 0.700 -> 0.318]
+NMS threshold = 0.4:  45%|████▌     | 9/20 [00:39<00:56,  5.11s/it, 0.700 -> 0.318]
+NMS threshold = 0.4:  50%|█████     | 10/20 [00:47<00:58,  5.85s/it, 0.700 -> 0.318]
+NMS threshold = 0.4:  50%|█████     | 10/20 [00:47<00:58,  5.85s/it, 0.630 -> 0.316]
+NMS threshold = 0.4:  50%|█████     | 10/20 [00:47<00:58,  5.85s/it, 0.630 -> 0.316]
+NMS threshold = 0.4:  55%|█████▌    | 11/20 [00:55<00:57,  6.41s/it, 0.630 -> 0.316]
+NMS threshold = 0.4:  55%|█████▌    | 11/20 [00:55<00:57,  6.41s/it, 0.673 -> 0.324]
+NMS threshold = 0.4:  55%|█████▌    | 11/20 [00:55<00:57,  6.41s/it, 0.673 -> 0.324]
+NMS threshold = 0.4:  60%|██████    | 12/20 [01:02<00:53,  6.66s/it, 0.673 -> 0.324]
+NMS threshold = 0.4:  60%|██████    | 12/20 [01:02<00:53,  6.66s/it, 0.683 -> 0.316]
+NMS threshold = 0.4:  60%|██████    | 12/20 [01:02<00:53,  6.66s/it, 0.683 -> 0.316]
+NMS threshold = 0.4:  65%|██████▌   | 13/20 [01:09<00:47,  6.72s/it, 0.683 -> 0.316]
+NMS threshold = 0.4:  65%|██████▌   | 13/20 [01:09<00:47,  6.72s/it, 0.667 -> 0.322]
+NMS threshold = 0.4:  65%|██████▌   | 13/20 [01:09<00:47,  6.72s/it, 0.667 -> 0.322]
+NMS threshold = 0.4:  70%|███████   | 14/20 [01:16<00:40,  6.75s/it, 0.667 -> 0.322]
+NMS threshold = 0.4:  70%|███████   | 14/20 [01:16<00:40,  6.75s/it, 0.677 -> 0.314]
+NMS threshold = 0.4:  70%|███████   | 14/20 [01:16<00:40,  6.75s/it, 0.677 -> 0.314]
+NMS threshold = 0.4:  75%|███████▌  | 15/20 [01:22<00:33,  6.79s/it, 0.677 -> 0.314]
+NMS threshold = 0.4:  75%|███████▌  | 15/20 [01:22<00:33,  6.79s/it, 0.671 -> 0.324]
+NMS threshold = 0.4:  75%|███████▌  | 15/20 [01:22<00:33,  6.79s/it, 0.671 -> 0.324]
+NMS threshold = 0.4:  75%|███████▌  | 15/20 [01:22<00:27,  5.53s/it, 0.671 -> 0.324]
+
+NMS threshold = 0.5:   0%|          | 0/20 [00:00<?, ?it/s]
+NMS threshold = 0.5:   5%|▌         | 1/20 [00:06<02:11,  6.90s/it]
+NMS threshold = 0.5:   5%|▌         | 1/20 [00:06<02:11,  6.90s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:   5%|▌         | 1/20 [00:06<02:11,  6.90s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  10%|█         | 2/20 [00:10<01:27,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  10%|█         | 2/20 [00:10<01:27,  4.86s/it, 0.950 -> 0.000]
+NMS threshold = 0.5:  10%|█         | 2/20 [00:10<01:27,  4.86s/it, 0.950 -> 0.000]
+NMS threshold = 0.5:  15%|█▌        | 3/20 [00:10<01:22,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  15%|█▌        | 3/20 [00:10<01:22,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  20%|██        | 4/20 [00:10<01:17,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  20%|██        | 4/20 [00:10<01:17,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  25%|██▌       | 5/20 [00:10<01:12,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  25%|██▌       | 5/20 [00:10<01:12,  4.86s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  30%|███       | 6/20 [00:17<00:34,  2.46s/it, 0.475 -> 0.281]
+NMS threshold = 0.5:  30%|███       | 6/20 [00:17<00:34,  2.46s/it, 0.657 -> 0.320]
+NMS threshold = 0.5:  30%|███       | 6/20 [00:17<00:34,  2.46s/it, 0.657 -> 0.320]
+NMS threshold = 0.5:  35%|███▌      | 7/20 [00:24<00:46,  3.56s/it, 0.657 -> 0.320]
+NMS threshold = 0.5:  35%|███▌      | 7/20 [00:24<00:46,  3.56s/it, 0.769 -> 0.309]
+NMS threshold = 0.5:  35%|███▌      | 7/20 [00:24<00:46,  3.56s/it, 0.769 -> 0.309]
+NMS threshold = 0.5:  40%|████      | 8/20 [00:32<00:53,  4.43s/it, 0.769 -> 0.309]
+NMS threshold = 0.5:  40%|████      | 8/20 [00:32<00:53,  4.43s/it, 0.587 -> 0.297]
+NMS threshold = 0.5:  40%|████      | 8/20 [00:32<00:53,  4.43s/it, 0.587 -> 0.297]
+NMS threshold = 0.5:  45%|████▌     | 9/20 [00:39<00:55,  5.09s/it, 0.587 -> 0.297]
+NMS threshold = 0.5:  45%|████▌     | 9/20 [00:39<00:55,  5.09s/it, 0.700 -> 0.318]
+NMS threshold = 0.5:  45%|████▌     | 9/20 [00:39<00:55,  5.09s/it, 0.700 -> 0.318]
+NMS threshold = 0.5:  50%|█████     | 10/20 [00:45<00:55,  5.53s/it, 0.700 -> 0.318]
+NMS threshold = 0.5:  50%|█████     | 10/20 [00:45<00:55,  5.53s/it, 0.630 -> 0.316]
+NMS threshold = 0.5:  50%|█████     | 10/20 [00:45<00:55,  5.53s/it, 0.630 -> 0.316]
+NMS threshold = 0.5:  55%|█████▌    | 11/20 [00:52<00:53,  5.90s/it, 0.630 -> 0.316]
+NMS threshold = 0.5:  55%|█████▌    | 11/20 [00:52<00:53,  5.90s/it, 0.673 -> 0.324]
+NMS threshold = 0.5:  55%|█████▌    | 11/20 [00:52<00:53,  5.90s/it, 0.673 -> 0.324]
+NMS threshold = 0.5:  60%|██████    | 12/20 [01:00<00:51,  6.44s/it, 0.673 -> 0.324]
+NMS threshold = 0.5:  60%|██████    | 12/20 [01:00<00:51,  6.44s/it, 0.683 -> 0.316]
+NMS threshold = 0.5:  60%|██████    | 12/20 [01:00<00:51,  6.44s/it, 0.683 -> 0.316]
+NMS threshold = 0.5:  65%|██████▌   | 13/20 [01:08<00:47,  6.84s/it, 0.683 -> 0.316]
+NMS threshold = 0.5:  65%|██████▌   | 13/20 [01:08<00:47,  6.84s/it, 0.667 -> 0.322]
+NMS threshold = 0.5:  65%|██████▌   | 13/20 [01:08<00:47,  6.84s/it, 0.667 -> 0.322]
+NMS threshold = 0.5:  70%|███████   | 14/20 [01:16<00:42,  7.10s/it, 0.667 -> 0.322]
+NMS threshold = 0.5:  70%|███████   | 14/20 [01:16<00:42,  7.10s/it, 0.677 -> 0.314]
+NMS threshold = 0.5:  70%|███████   | 14/20 [01:16<00:42,  7.10s/it, 0.677 -> 0.314]
+NMS threshold = 0.5:  75%|███████▌  | 15/20 [01:23<00:36,  7.31s/it, 0.677 -> 0.314]
+NMS threshold = 0.5:  75%|███████▌  | 15/20 [01:23<00:36,  7.31s/it, 0.671 -> 0.324]
+NMS threshold = 0.5:  75%|███████▌  | 15/20 [01:23<00:36,  7.31s/it, 0.671 -> 0.324]
+NMS threshold = 0.5:  75%|███████▌  | 15/20 [01:24<00:28,  5.60s/it, 0.671 -> 0.324]
+Traceback (most recent call last):
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py", line 830, in <module>
+    raise SystemExit(main())
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py", line 826, in main
+    return cli(args)
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py", line 796, in cli
+    model, comb_df, mca, p95 = stardist_epoch_loop(
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py", line 518, in stardist_epoch_loop
+    inst_df = eval_split(model=model,
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py", line 280, in eval_split
+    ds = build_tfdata_from_cached_records(cached_records)
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py", line 62, in build_tfdata_from_cached_records
+    if tf is None:
+NameError: name 'tf' is not defined
+
+ERROR conda.cli.main_run:execute(125): `conda run python /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/lazy_train_stardist.py --img_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/TEST_DEL2_chem_screen_cht_loop/full_img_split --model_dir /workspace/ai_imaging_models/models/gen_swp/full_img/chem_screen/stardist_75pct --output_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/full_img/chem_screen/stardist_75pct --max_epochs 500 --epoch_interval 10 --f_one_nonimprove 50 --rgb_to_grey pick_red --goal_diameter 16.5000 --no_cht --val_save_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/full_img/chem_screen/stardist_75pct/validation --starting_stardist_model 2D_versatile_fluo --local_name stardist_vers_fluo_finetune` failed. (See above for error)

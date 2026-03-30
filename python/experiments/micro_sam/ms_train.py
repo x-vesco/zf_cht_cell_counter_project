@@ -101,6 +101,9 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
                       device: str = "cuda",
                       ):
 
+    mdy = strftime("%m%d%Y", gmtime())
+    inst_dfs = []
+
     if partition == "test":
         thresholds = [0.25, 0.50, 0.75]
         checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "latest.pt") 
@@ -160,7 +163,6 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
             save_fps_dir=None
         )
         inst_dfs.append(inst_df_single)
-        del pred, inst_df_single
         gc_collect()
         if partition == "validation":
             save_val_preds(
@@ -170,10 +172,12 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
                 save_dir=val_save_dir,
                 save_overlap=True,
                 )
-
-    inst_df = pd.concat(chunk_dfs, axis=0)
+        del pred, inst_df_single
+        clear_cuda_memory()
+        
+    inst_df = pd.concat(inst_dfs, axis=0)
     if partition == "validation":
-        inst_df.save_csv(inst_path)
+        inst_df.to_csv(inst_path, index=False)
         annot_agree_recreate(
             patch_dir=val_save_dir,
             geom_config=geom_config,
@@ -181,7 +185,7 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
         )
  
     del inst_dfs
-    gc_collect()
+    clear_cuda_memory()
     return inst_df
 
 ##---------------------------micro-sam epoch loop ------------------------------
@@ -334,27 +338,26 @@ def microsam_epoch_loop(img_dir: str,
         else:
             non_improve += 1
             if non_improve >= temperance:
-                if val_dir is not None:
-                    print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
-                    test_df = pd.concat(inst_dfs, axis = 0)
-                    test_df.to_csv(test_path)
-                    val_df  = inst_seg_dir_wise(img_dir=img_dir,
-                                                model_dir=model_dir,
-                                                output_dir=output_dir,
-                                                rgb_to_grey=rgb_to_grey,
-                                                final_hw=final_hw,
-                                                scale_factor=scale_factor,
-                                                patch_shape=patch_shape,
-                                                checkpoint_name=checkpoint_name,
-                                                med_cell_area=med_cell_area,
-                                                ninety_five_perc_area=ninety_five_perc_area,
-                                                partition="validation",
-                                                use_cht=use_cht, 
-                                                val_save_dir=val_save_dir,
-                                                geom_config=geom_config,
-                                                epoch=ep,
-                                                )
-                    del val_df
+                print(f"Early stopping at epoch {ep} (F1 = {tot_f1}) (no F1 improvement for {temperance} checks).")
+                test_df = pd.concat(inst_dfs, axis = 0)
+                test_df.to_csv(test_path)
+                val_df  = inst_seg_dir_wise(img_dir=img_dir,
+                                            model_dir=model_dir,
+                                            output_dir=output_dir,
+                                            rgb_to_grey=rgb_to_grey,
+                                            final_hw=final_hw,
+                                            scale_factor=scale_factor,
+                                            patch_shape=patch_shape,
+                                            checkpoint_name=checkpoint_name,
+                                            med_cell_area=med_cell_area,
+                                            ninety_five_perc_area=ninety_five_perc_area,
+                                            partition="validation",
+                                            use_cht=use_cht, 
+                                            val_save_dir=val_save_dir,
+                                            geom_config=geom_config,
+                                            epoch=ep,
+                                            )
+                del val_df
                     
                 clear_cuda_memory()
                 if prune_tb_events:
@@ -371,7 +374,6 @@ def microsam_epoch_loop(img_dir: str,
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
     test_df = pd.concat(inst_dfs, axis=0) ## if runs to max epoch
     test_df.to_csv(test_path, index=False)
-    if val_dir is not None:
         val_df  = inst_seg_dir_wise(img_dir=img_dir,
                                     model_dir=model_dir,
                                     output_dir=output_dir,

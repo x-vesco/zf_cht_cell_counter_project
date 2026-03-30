@@ -43,13 +43,14 @@ sys.path.insert(0, experiments_dir)
 from benchmark_comp.benchmark_utils import (
   RawResizeTransform,
   LabelResizeTransform,
+  img_rgb_to_tensor,
   build_dir_lists,
   relabel_seg,
   make_manifest,
   save_run_bundle,
   find_diameter_aware_scale_factor,
   save_val_preds,
-  annot_agree_recreate
+  annot_agree_recreate,
 )
 
 
@@ -65,20 +66,22 @@ def load_best_weights_if_available(model):
     else:
         print("Best F1 checkpoint not found; using current model weights for validation.")
 
-def eval_split(img_dir: Union[str, Path],
+def eval_split(nodel,
+               img_dir: Union[str, Path],
                output_dir: Union[str, Path],
                rgb_to_grey: str,
                final_hw: Optional[int],
                scale_factor: Optional[float],
-               partition: str = "test",
-               use_cht: bool = True, 
                med_cell_area: float,
                ninety_five_perc_area: float,
                epoch,
+               partition: str = "test",
+               use_cht: bool = True,               
                val_save_dir: Optional[Union[str, Path]] = None,
                geom_config: Optional[Union[str, Path]] = None,
                ):
-    axis_norm = (0, 1) ## from stardist
+                 
+    mdy = strftime("%m%d%Y", gmtime())                 
     inst_dfs = []
     inst_path = output_dir / f"stardist_validation_{mdy}_inst_metrics.csv"
 
@@ -91,9 +94,7 @@ def eval_split(img_dir: Union[str, Path],
         squeeze_img=True, 
         lazy=True,
     )
-    labels = relabel_seg(labels)
-    data = [normalize(x, 1, 99.8, axis=axis_norm) for x in data]
-    
+
     if partition == "test":
         thresholds = [0.25, 0.50, 0.75]
     elif partition == "validation":
@@ -105,7 +106,7 @@ def eval_split(img_dir: Union[str, Path],
     for img, seg, cht, path, og_hw in sample_iter:
         
         img = normalize(img, 1, 99.8, axis=(0,1))
-        pred = model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
+        pred = model.predict_instances(img, n_tiles=model._guess_n_tiles(img), show_tile_progress=False)[0]
 
         ## if False, then do not use -- turned to None
         cht_now  = cht if use_cht else None    
@@ -126,8 +127,6 @@ def eval_split(img_dir: Union[str, Path],
             save_fps_dir=None
         )
         inst_dfs.append(inst_df_single)
-        del pred, inst_df_single
-        gc_collect()
         if partition == "validation":
             save_val_preds(
                 preds=[pred],
@@ -136,10 +135,12 @@ def eval_split(img_dir: Union[str, Path],
                 save_dir=val_save_dir,
                 save_overlap=True,
                 )
+        del pred, inst_df_single
+        gc_collect()
 
-    inst_df = pd.concat(chunk_dfs, axis=0)
+    inst_df = pd.concat(inst_dfs, axis=0)
     if partition == "validation":
-        inst_df.save_csv(inst_path)
+        inst_df.to_csv(inst_path, index=False)
         annot_agree_recreate(
             patch_dir=val_save_dir,
             geom_config=geom_config,
@@ -149,13 +150,6 @@ def eval_split(img_dir: Union[str, Path],
     del inst_dfs
     gc_collect()
     return inst_df
-
-def predict_split(model, data):
-    preds = [
-        model.predict_instances(arr, n_tiles=model._guess_n_tiles(arr), show_tile_progress=False)[0]
-        for arr in tqdm(data)
-    ]
-    return preds
 
 def stardist_epoch_loop(img_dir: Union[str, Path],
                         model_dir: Union[str, Path],
@@ -218,28 +212,34 @@ def stardist_epoch_loop(img_dir: Union[str, Path],
         upscale_factor=scale_factor,
     )
 
-    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
-        mask=tr_labels,
-        med_cell_area=None,
-        ninety_five_perc_area=None
-    )
-
     ## loading in training data
-    tr_data, tr_labels, tr_mask_data, tr_roots, tr_og_hws = build_dir_lists(
+    tr_data, tr_labels = build_dir_lists(
         test_dir=img_dir / "train",
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
         axis="HWC",
-        squeeze_img=True
+        squeeze_img=True,
+        lazy = False,
+        return_cht_seg = False,
+        return_img_paths= False,
+        return_og_hw = False,
+        )
+    
+    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
+        mask=tr_labels,
+        med_cell_area=None,
+        ninety_five_perc_area=None
     )
-
+    
     print(f"Train: imgs={len(tr_data)} labels={len(tr_labels)} cht_masks={len(tr_mask_data)} paths={len(tr_roots)}")
     print(f"use_cht={use_cht}")
 
-    tr_labels = relabel_seg(tr_labels)
+    ## no instances greater than 255 -- works for us
+    tr_labels = relabel_seg(tr_labels, dtype=np.uint8)
     axis_norm = (0, 1)
-    tr_data = [normalize(t, 1, 99.8, axis=axis_norm) for t in tqdm(tr_data)]
+    tr_data = [normalize(t, 1, 99.8, axis=axis_norm).astype(np.float16, copy=False)
+               for t in tqdm(tr_data)]
     gc_collect()
     preprocess_seconds = time.perf_counter() - preprocess_start
 
@@ -302,20 +302,22 @@ def stardist_epoch_loop(img_dir: Union[str, Path],
         else:
             model.optimize_thresholds(tr_data, tr_labels)
 
-      inst_df = eval_split(img_dir=img_dir,
-                           output_dir=output_dir,
-                           rgb_to_grey=rgb_to_grey,
-                           final_hw=final_hw,
-                           scale_factor=scale_factor,
-                           partition="test",
-                           use_cht=use_cht,
-                           med_cell_area=med_cell_area,
-                           ninety_five_perc_area=ninety_five_perc_area,
-                           epoch=ep,
-                           val_save_dir=None,
-                           geom_config=None,
-                           )
+        inst_df = eval_split(model=model,
+                             img_dir=img_dir,
+                             output_dir=output_dir,
+                             rgb_to_grey=rgb_to_grey,
+                             final_hw=final_hw,
+                             scale_factor=scale_factor,
+                             partition="test",
+                             use_cht=use_cht,
+                             med_cell_area=med_cell_area,
+                             ninety_five_perc_area=ninety_five_perc_area,
+                             epoch=ep,
+                             val_save_dir=None,
+                             geom_config=None,
+                             )
         gc_collect()
+        inst_dfs.append(inst_df)
 
         tot_tp = inst_df["tp"].sum()
         tot_fp = inst_df["fp"].sum()
@@ -348,19 +350,20 @@ def stardist_epoch_loop(img_dir: Union[str, Path],
                       f"(best F1={max_f1:.3f}; last F1={tot_f1:.3f}) "
                       f"(no improvement for {temperance} checks).")
 
-                val_df = eval_split( img_dir=img_dir,
-                                     output_dir=output_dir,
-                                     rgb_to_grey=rgb_to_grey,
-                                     final_hw=final_hw,
-                                     scale_factor=scale_factor,
-                                     partition="test",
-                                     use_cht=use_cht,
-                                     med_cell_area=med_cell_area,
-                                     ninety_five_perc_area=ninety_five_perc_area,
-                                     epoch=ep,
-                                     val_save_dir=val_save_dir,
-                                     geom_config=geom_config,
-                                     )
+                val_df =eval_split(model=model,
+                                   img_dir=img_dir,
+                                   output_dir=output_dir,
+                                   rgb_to_grey=rgb_to_grey,
+                                   final_hw=final_hw,
+                                   scale_factor=scale_factor,
+                                   partition="validation",
+                                   use_cht=use_cht,
+                                   med_cell_area=med_cell_area,
+                                   ninety_five_perc_area=ninety_five_perc_area,
+                                   epoch=ep,
+                                   val_save_dir=val_save_dir,
+                                   geom_config=geom_config,
+                                   )
                 test_df.to_csv(test_path)
                 del val_df
                 
@@ -389,17 +392,20 @@ def stardist_epoch_loop(img_dir: Union[str, Path],
     else:
         model.optimize_thresholds(tr_data, tr_labels)
 
-    val_df = eval_split( img_dir=img_dir,
-                         output_dir=output_dir,
-                         rgb_to_grey=rgb_to_grey,
-                         final_hw=final_hw,
-                         scale_factor=scale_factor,
-                         partition="test",
-                         use_cht=use_cht,
-                         med_cell_area=med_cell_area,
-                         ninety_five_perc_area=ninety_five_perc_area,
-                         epoch=ep
-                         )
+    val_df =eval_split(model=model,
+                       img_dir=img_dir,
+                       output_dir=output_dir,
+                       rgb_to_grey=rgb_to_grey,
+                       final_hw=final_hw,
+                       scale_factor=scale_factor,
+                       partition="validation",
+                       use_cht=use_cht,
+                       med_cell_area=med_cell_area,
+                       ninety_five_perc_area=ninety_five_perc_area,
+                       epoch=ep,
+                       val_save_dir=val_save_dir,
+                       geom_config=geom_config,
+                       )
     test_df.to_csv(test_path)
     del val_df
     gc_collect()

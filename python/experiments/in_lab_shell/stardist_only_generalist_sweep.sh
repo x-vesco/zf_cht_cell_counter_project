@@ -74,7 +74,7 @@ run_one() {
 
   local cmd=(
     conda run -n "$STARDIST_CONDA_ENV" python
-    "$REPO_ROOT/python/experiments/stardist/train_stardist.py"
+    "$REPO_ROOT/python/experiments/stardist/lazy_train_stardist.py"
     "${common_args[@]}"
     --starting_stardist_model "${STARDIST_STARTING_MODEL:-2D_versatile_fluo}"
     --local_name "${STARDIST_LOCAL_NAME:-stardist_vers_fluo_finetune}"
