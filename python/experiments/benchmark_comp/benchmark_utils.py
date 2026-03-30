@@ -508,33 +508,36 @@ def build_dir_lists(
         )
 
         for sample in lazy_samples:
-            #  img, seg what is needed -- this is hspc training 
             img = sample[0]
             seg = sample[1]
-
+    
             idx = 2
             cht = sample[idx] if return_cht_seg else None
             idx += 1 if return_cht_seg else 0
-
+    
             img_path = sample[idx] if return_img_paths else None
             idx += 1 if return_img_paths else 0
-
+    
+            # skip cached_label_path slot from save_tensor_lists
+            cached_label_path = sample[idx]
+            idx += 1
+    
             og_hw = sample[idx] if return_og_hw else None
-
+    
             img = raw_transform(img)
             if axis == "HWC":
                 img = np.transpose(img, (1, 2, 0))
-
+    
             if squeeze_img and img.ndim == 3:
                 if axis == "CHW" and img.shape[0] == 1:
                     img = img[0]
                 elif axis == "HWC" and img.shape[-1] == 1:
                     img = img[..., 0]
-
+    
             seg = label_transform(seg)
             if return_cht_seg and cht is not None:
                 cht = label_transform(cht)
-
+    
             out = [img, seg]
             if return_cht_seg:
                 out.append(cht)
@@ -542,9 +545,9 @@ def build_dir_lists(
                 out.append(img_path)
             if return_og_hw:
                 out.append(og_hw)
-
+    
             yield tuple(out)
-
+            
     if lazy:
         return _iter_prepped()
 
