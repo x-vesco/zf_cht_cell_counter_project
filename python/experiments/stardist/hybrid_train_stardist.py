@@ -4,6 +4,7 @@ from __future__ import print_function, unicode_literals, absolute_import, divisi
 import argparse
 import gc
 import os
+import re
 import sys
 import time
 from math import ceil
@@ -66,15 +67,38 @@ def build_tfdata_from_cached_records(cached_records):
     ds = tf.data.Dataset.from_tensor_slices((img_paths, seg_paths, cht_paths, src_paths, og_h, og_w))
 
     def _load_numpy(img_p, seg_p, cht_p, src_p, h, w):
+        def _decode_path(value):
+            if isinstance(value, (bytes, np.bytes_)):
+                return value.decode("utf-8")
+            if isinstance(value, str):
+                return value
+            if isinstance(value, np.ndarray):
+                value = value.item()
+                if isinstance(value, (bytes, np.bytes_)):
+                    return value.decode("utf-8")
+                return str(value)
+            if hasattr(value, "numpy"):
+                value = value.numpy()
+                if isinstance(value, (bytes, np.bytes_)):
+                    return value.decode("utf-8")
+                if isinstance(value, np.ndarray):
+                    value = value.item()
+                return str(value)
+            return str(value)
+          
         def _np_loader(ip, sp, cp, sr, hh, ww):
-            img = np.load(ip.decode("utf-8"), mmap_mode="r").astype(np.float16, copy=True)
-            seg = np.load(sp.decode("utf-8"), mmap_mode="r").astype(np.uint8, copy=True)
-            cht = np.load(cp.decode("utf-8"), mmap_mode="r").astype(np.uint8, copy=True)
-            src = sr.decode("utf-8")
+            if hasattr(hh, "numpy"):
+                hh = hh.numpy()
+            if hasattr(ww, "numpy"):
+                ww = ww.numpy()
+            img = np.load(_decode_path(ip), mmap_mode="r").astype(np.float16, copy=True)
+            seg = np.load(_decode_path(sp), mmap_mode="r").astype(np.uint8, copy=True)
+            cht = np.load(_decode_path(cp), mmap_mode="r").astype(np.uint8, copy=True)
+            src = _decode_path(sr)
             return img, seg, cht, src, np.int32(hh), np.int32(ww)
 
-        img, seg, cht, src, hh, ww = tf.numpy_function(
-            _np_loader,
+        img, seg, cht, src, hh, ww = tf.py_function(
+          _np_loader,
             [img_p, seg_p, cht_p, src_p, h, w],
             Tout=[tf.float16, tf.uint8, tf.uint8, tf.string, tf.int32, tf.int32],
         )
@@ -117,9 +141,21 @@ def build_split_cache(
         if idx % 25 == 0:
             print(f"[CACHE] {split}: processed {idx} samples", flush=True)
 
-        img_cache = cache_dir / f"{idx:06d}_img.npy"
-        seg_cache = cache_dir / f"{idx:06d}_seg.npy"
-        cht_cache = cache_dir / f"{idx:06d}_cht.npy"
+        src_path = Path(img_path)
+        try:
+            rel_src = src_path.resolve().relative_to(split_dir)
+            rel_no_suffix = rel_src.with_suffix("")
+            cache_stem = "__".join(rel_no_suffix.parts)
+        except Exception:
+            cache_stem = src_path.stem
+        cache_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", cache_stem).strip("._")
+        if not cache_stem:
+            cache_stem = f"sample_{idx:06d}"
+
+        base_name = f"{idx:06d}_{cache_stem}"
+        img_cache = cache_dir / f"{base_name}_img.npy"
+        seg_cache = cache_dir / f"{base_name}_seg.npy"
+        cht_cache = cache_dir / f"{base_name}_cht.npy"
 
         if not img_cache.exists():
             np.save(img_cache, normalize(img, 1, 99.8, axis=(0, 1)).astype(np.float32, copy=False))

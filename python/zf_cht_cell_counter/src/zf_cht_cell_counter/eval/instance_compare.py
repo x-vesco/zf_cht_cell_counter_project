@@ -54,19 +54,21 @@ def compare_instance_seg(y_pred,
     '''
     all_metrics = [] ## where all dictionaries will be appended to
     cell_areas = [] ## all cell areas
-    if mask is not None and med_cell_area is None and ninety_five_perc_area is None:
-        med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=mask,
-                                                                 med_cell_area=med_cell_area,
-                                                                 ninety_five_perc_area=ninety_five_perc_area)
 
-    if mask is not None and cht_binary is not None:
-        iterator = zip(y_pred, img, mask, image_path, cht_binary)
-    elif mask is not None and cht_binary is None:
-        iterator = zip(y_pred, img, mask, image_path)
-    elif mask is None and cht_binary is not None:
-        iterator = zip(y_pred, img, image_path, cht_binary)
+    ## for generalist comparision!! 
+    is_single_item = isinstance(image_path, (str, Path))
+    if is_single_item:
+        iterator = [(y_pred, img, mask, str(image_path), cht_binary)]
     else:
-        iterator = zip(y_pred, img, image_path)
+        if mask is not None and cht_binary is not None:
+            iterator = zip(y_pred, img, mask, image_path, cht_binary)
+        elif mask is not None and cht_binary is None:
+            iterator = zip(y_pred, img, mask, image_path)
+        elif mask is None and cht_binary is not None:
+            iterator = zip(y_pred, img, image_path, cht_binary)
+        else:
+            iterator = zip(y_pred, img, image_path)
+            
 
     for items in iterator:
         if len(items) == 5:
@@ -153,6 +155,15 @@ def compare_instance_seg(y_pred,
             np.save(probs_path, y_probs)
             assert os.path.exists(probs_path), f"probs_path {probs_path} did not save"
 
+        if mk is not None:
+            print(
+                f"[compare_instance_seg] file={img_name} "
+                f"pred_shape={y_probs.shape} gt_shape={mask_np.shape} "
+                f"pred_is_instance={is_instance_label(y_probs)} "
+                f"gt_ids={max(len(np.unique(mask_np)) - 1, 0)}"
+            )
+            
+
         if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
         
@@ -190,6 +201,16 @@ def compare_instance_seg(y_pred,
             else:    
                 for thresh in thresholds:
                     ap, tp, fp, fn = map(float, average_precision(mask_np, inst_seg, threshold=thresh))
+                    if tp == 0 and fp == 0 and fn == 0:
+                        pred_ids = max(len(np.unique(inst_seg)) - 1, 0)
+                        gt_ids = max(len(np.unique(mask_np)) - 1, 0)
+                        print(
+                            f"[compare_instance_seg][DEBUG zero-counts] file={img_name} "
+                            f"thresh={thresh} pred_ids={pred_ids} gt_ids={gt_ids} "
+                            f"pred_minmax=({np.min(inst_seg)}, {np.max(inst_seg)}) "
+                            f"gt_minmax=({np.min(mask_np)}, {np.max(mask_np)})"
+                        )
+                        
                     metric_dict = {
                         "file": img_name,
                         "threshold": thresh,
