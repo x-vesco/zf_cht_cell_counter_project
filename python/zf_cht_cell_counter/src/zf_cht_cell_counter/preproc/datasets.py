@@ -1,6 +1,7 @@
 import os
 import math
 import random
+from pathlib import Path
 from typing import Optional, Literal
 import numpy as np
 import torch
@@ -74,7 +75,7 @@ class InferenceDataset(Dataset):
         self.aug_type = aug_type ## adding in augmentation type 
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
-        
+
         if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = _require_nd2() ## fail fast if needed
             
@@ -217,8 +218,9 @@ class InferenceDataset(Dataset):
   
       img_path = str(self.image_paths[idx])
   
-      img_t, ref_ext=load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
-
+      img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+      img_base = str(Path(img_path).with_suffix(""))
+        
       img, padding, wh_og_dim = self.segmentation_transform(img_t)
       padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
       wh_og_dim = torch.tensor(wh_og_dim, dtype=torch.int64)  # shape (2,)
@@ -276,6 +278,9 @@ class TailDataset(Dataset):
         self.rgb_to_grey = rgb_to_grey
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
+        self.debug_weightmap = os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
+        self._debug_weightmap_seen = 0
+        self._debug_weightmap_max = int(os.getenv("ZF_DEBUG_WEIGHTMAP_MAX", "8"))
         
         if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = _require_nd2() ## fail fast if needed
@@ -634,7 +639,8 @@ class TailDataset(Dataset):
         img_path, mask_path = self.file_pairs[original_idx]
         mask_type = self.mask_type ## getting mask_type from class
         
-        img_t, ref_ext=load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+        img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+        img_base = str(Path(img_path).with_suffix(""))
 
         if mask_type == "tail":
             mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
@@ -644,13 +650,14 @@ class TailDataset(Dataset):
             mask_np = _load_seg_mask(mask_path)
             mask_np = np.ascontiguousarray(mask_np, dtype=np.int32)
             mask = torch.from_numpy(mask_np.copy())
-            cht_mask_path = str(img_path).replace(ref_ext, "_mask.png")
+            cht_mask_path = f"{img_base}_mask.png"
             cht_tensor = decode_image(cht_mask_path, mode=ImageReadMode.GRAY)
             cht_binary = (cht_tensor > 0).to(torch.float32)
         else:
             raise NameError(f'mask_files variable must either be "tail" or "hspc" but is {mask_type}')
         
-        wgt_npy_path = str(img_path).replace(ref_ext, "_weight.npy")
+        wgt_npy_path = f"{img_base}_weight.npy"
+        loaded_weightmap = os.path.exists(wgt_npy_path)
         if os.path.exists(wgt_npy_path):
             wgt_np = np.load(wgt_npy_path, allow_pickle=True).astype(np.float32)
             wgt_np = np.ascontiguousarray(wgt_np, dtype=np.float32)
@@ -662,11 +669,22 @@ class TailDataset(Dataset):
                 wgt_t = torch.ones_like(mask, dtype=torch.float32)
 
         # Apply transformations
-        
         if self.dataset_type == "train":
             image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_train_segmentation_transforms(img_t, mask, cht_binary, wgt_t)
         elif self.dataset_type in ("test", "validation"):
             image, mask, padding_values, wh_og_dim, cht_binary, wgt_patch = self.my_test_segmentation_transforms(img_t, mask, cht_binary, wgt_t)
         else:
             raise ValueError(f'self.dataset_type must be "train","test", or "validation": {self.dataset_type}')
+
+        if self.debug_weightmap and self._debug_weightmap_seen < self._debug_weightmap_max:
+            wmin = float(wgt_patch.min().item())
+            wmax = float(wgt_patch.max().item())
+            wmean = float(wgt_patch.mean().item())
+            print(
+                f"[WMAP][{self.dataset_type}] img={Path(img_path).name} "
+                f"loaded_file={loaded_weightmap} path={Path(wgt_npy_path).name} "
+                f"shape={tuple(wgt_patch.shape)} min={wmin:.4f} max={wmax:.4f} mean={wmean:.4f}"
+            )
+            self._debug_weightmap_seen += 1
+          
         return image, mask, img_path, padding_values, wh_og_dim, cht_binary, wgt_patch

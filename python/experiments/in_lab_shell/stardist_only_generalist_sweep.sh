@@ -25,26 +25,46 @@ F_ONE_NONIMPROVE="${F_ONE_NONIMPROVE:-50}"
 RGB_TO_GREY="${RGB_TO_GREY:-pick_red}"
 FINAL_HW="${FINAL_HW:-}"
 SCALE_FACTOR="${SCALE_FACTOR:-}"
+USE_GOAL_DIAMETER="${USE_GOAL_DIAMETER:-1}"
 NO_CHT="${NO_CHT:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
 SAVE_VAL_PREDS="${SAVE_VAL_PREDS:-1}"
 VAL_SAVE_SUBDIR="${VAL_SAVE_SUBDIR:-validation}"
+STARDIST_EAGER_TEST_LOAD="${STARDIST_EAGER_TEST_LOAD:-0}"
+NO_RESCALING="${NO_RESCALING:-0}"
+
+if [[ "$NO_RESCALING" =~ ^(1|yes|true)$ ]]; then
+  USE_GOAL_DIAMETER=0
+  FINAL_HW=""
+  SCALE_FACTOR=""
+fi
+
+echo "[CONFIG] NO_RESCALING=${NO_RESCALING} USE_GOAL_DIAMETER=${USE_GOAL_DIAMETER} FINAL_HW=${FINAL_HW:-none} SCALE_FACTOR=${SCALE_FACTOR:-none}"
 
 STARDIST_GENERALIST_DIAMETER="${STARDIST_GENERALIST_DIAMETER:-22.0}"
 STARDIST_CONDA_ENV="${STARDIST_CONDA_ENV:-sdst_env}"
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 read -r -a PERCENTS <<< "$PERCENTS_STR"
+if [[ ! "$USE_GOAL_DIAMETER" =~ ^(1|yes|true)$ ]]; then
+  PERCENTS=("noscale")
+fi
 
 run_one() {
   local pct="$1"
 
-  local goal_diameter
-  goal_diameter="$(awk -v b="$STARDIST_GENERALIST_DIAMETER" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
+  local goal_diameter=""
+  local run_tag="${pct}pct"
+  if [[ "$USE_GOAL_DIAMETER" =~ ^(1|yes|true)$ ]]; then
+    goal_diameter="$(awk -v b="$STARDIST_GENERALIST_DIAMETER" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
+  else
+    run_tag="noscale"
+  fi
 
-  local model_dir="$MODEL_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${pct}pct"
-  local output_dir="$OUTPUT_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${pct}pct"
+
+  local model_dir="$MODEL_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${run_tag}"
+  local output_dir="$OUTPUT_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${run_tag}"
   local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 
@@ -56,8 +76,11 @@ run_one() {
     --epoch_interval "$EPOCH_INTERVAL"
     --f_one_nonimprove "$F_ONE_NONIMPROVE"
     --rgb_to_grey "$RGB_TO_GREY"
-    --goal_diameter "$goal_diameter"
   )
+
+  if [[ -n "$goal_diameter" ]]; then
+    common_args+=(--goal_diameter "$goal_diameter")
+  fi
 
   if [[ -n "$FINAL_HW" ]]; then
     common_args+=(--final_hw "$FINAL_HW")
@@ -71,6 +94,9 @@ run_one() {
   if [[ "$SAVE_VAL_PREDS" =~ ^(1|yes|true)$ ]]; then
     common_args+=(--val_save_dir "$val_save_dir")
   fi
+  if [[ "$STARDIST_EAGER_TEST_LOAD" =~ ^(1|yes|true)$ ]]; then
+    common_args+=(--eager_test_load)
+  fi
 
   local cmd=(
     conda run -n "$STARDIST_CONDA_ENV" python
@@ -80,7 +106,7 @@ run_one() {
     --local_name "${STARDIST_LOCAL_NAME:-stardist_vers_fluo_finetune}"
   )
 
-  echo "[RUN] model=stardist pct=$pct goal_diameter=$goal_diameter"
+  echo "[RUN] model=stardist pct=$pct goal_diameter=${goal_diameter:-none}"
   if [[ "$DRY_RUN" == "1" ]]; then
     printf '[DRY_RUN] '
     printf '%q ' "${cmd[@]}"

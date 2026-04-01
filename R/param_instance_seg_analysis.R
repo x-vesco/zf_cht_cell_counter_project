@@ -1,11 +1,4 @@
 ## purpose: comparing the different forms of instance segmenation on ground truth data + in training loop
-library(tidyverse)
-library(patchwork)
-library(cowplot)
-library(ggpubr)
-library(ggpattern)
-
-source("~/xavier_workspace/cellpose_r_modeling/R/plot_helpers/hash.R")
 
 #  1) Load + reshape + score
 make_inst_stats <- function(
@@ -273,15 +266,10 @@ method_levels <- c("cc", "recop", "fps")
 sum_df <- sum_df |>
   mutate(inst_type = factor(inst_type, levels = method_levels))
 
-ggplot(sum_df, aes(x = inst_type, y = mean_f1_img,
-                   fill = img_type, pattern = inst_type)) +
-  geom_col_pattern(
+ggplot(sum_df, aes(x = inst_type, y = mean_f1_img, fill = img_type)) +
+  geom_col(
     width = 0.7,
-    colour = "black", linewidth = 0.2,
-    pattern_fill = "black",
-    pattern_colour = "white",
-    pattern_density = 0.2,
-    pattern_spacing = 0.03
+    colour = "black", linewidth = 0.2
   ) +
   geom_errorbar(
     aes(ymin = mean_f1_img - se_f1, ymax = mean_f1_img + se_f1),
@@ -298,47 +286,10 @@ ggplot(sum_df, aes(x = inst_type, y = mean_f1_img,
     size = 5,
     inherit.aes = FALSE
   ) +
-  labs(x = NULL, y = "Mean F1 per image (±SE)", pattern = "Method") +
-  theme_cowplot() +
-  scale_pattern_manual(
-    values = inst_pattern_map,
-    breaks = c("cc","recop","fps"),
-    labels = inst_label_map
-  ) +
+  labs(x = "Method", y = "Mean F1 per image (±SE)") +
+  scale_x_discrete(labels = inst_label_map) +
   theme(
-    axis.text.x  = element_blank(),
-    axis.ticks.x = element_blank(),
-    legend.position = "right",
-    legend.text = element_text(size=10),
-    legend.title = element_text(size=12),
-    legend.key.size = unit(10, "mm")   # try 8–14 mm
+    legend.position = "none",
+    axis.text.x = element_text(size = 10)
   ) +
-  scale_fill_manual(values = color_map, guide = "none")
-
-library(ggplot2)
-
-ggplot(per_img_best, aes(x = inst_type, y = f1_img)) +
-  geom_boxplot(width = 0.4, outlier.shape = NA, alpha = 0.6) +
-  geom_point(aes(color = img_type),
-             position = position_jitter(width = 0.15, height = 0),
-             size = 1.3, alpha = 0.5) +
-  facet_wrap(~ img_type, labeller = as_labeller(short_dataset_map)) +
-  labs(x = NULL, y = "Per Image F1") +
-  theme_cowplot() +
-  scale_fill_manual(values = color_map, guide = "none") +
-  scale_color_manual(values = color_map, guide = "none") +
-  ggpubr::stat_pvalue_manual(
-    p_annot,
-    label = "label",
-    xmin = "group1",
-    xmax = "group2",
-    y.position = "y.position",
-    tip.length = 0.01,
-    size = 5,
-    inherit.aes = FALSE
-  ) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
-  scale_x_discrete(
-    limits = c("cc","recop","fps"),
-    labels = inst_label_map
-  )
+  scale_fill_manual(values = method_color_map, guide = "none")

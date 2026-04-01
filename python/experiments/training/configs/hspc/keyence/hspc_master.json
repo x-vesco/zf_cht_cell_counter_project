@@ -1,0 +1,16 @@
+{
+  "dataset": "keyence",
+  "mask_type": "hspc",
+  "root_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches",
+  "run_validation": true,
+  "validation_patch_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches/validation",
+  "validation_image_dir":  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/crop_and_rotated/validation",
+  "cht_final_dim": 640,
+  "model_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_lab_sweep/hspc",
+  "output_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/hspc",
+  "starting_model": null,
+  "batch_size": 16,
+  "learning_rate": [0.00005, 0.0001],
+  "epochs": 100,
+  "number_non_improve": 20,
+}

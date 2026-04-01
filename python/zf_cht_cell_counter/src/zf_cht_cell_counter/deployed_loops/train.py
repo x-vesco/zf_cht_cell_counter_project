@@ -228,6 +228,10 @@ def train_unet(root_dir,
                                   )
     loss_function, loss_cht_only, loss_weightmap_use = loss_resolve_output
     
+    ## DELETE LATER NEED THIS BUGGING
+    debug_weightmap = os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
+    debug_weightmap_max = int(os.getenv("ZF_DEBUG_WEIGHTMAP_MAX", "8"))
+
     criterion = custom_criterion_loader(
                     mask_type=mask_type,
                     loss_function=loss_function,
@@ -372,7 +376,14 @@ def train_unet(root_dir,
             if mask_type == "hspc":
                 cht_binary = cht_binary.float().to(device)
                 wgt_map = wgt_map.float().to(device)
-            
+                if debug_weightmap and idx < debug_weightmap_max:
+                    print(
+                        f"[WMAP][train-loop] batch={idx} mask_type={mask_type} "
+                        f"use_weightmap={loss_weightmap_use} "
+                        f"shape={tuple(wgt_map.shape)} min={float(wgt_map.min().item()):.4f} "
+                        f"max={float(wgt_map.max().item()):.4f} mean={float(wgt_map.mean().item()):.4f}"
+                    )
+                    
                 loss = criterion(
                     y_pred,
                     mask,
@@ -718,7 +729,7 @@ def train_unet(root_dir,
             trainable_params=count_trainable_parameters(model),
             stop_reason=stop_reason,
         )
-        save_dict["training_metrics_summary"] = training_summary   
+    save_dict["training_metrics_summary"] = training_summary   
         
     if  mask_type == "hspc":
         save_dict.update({

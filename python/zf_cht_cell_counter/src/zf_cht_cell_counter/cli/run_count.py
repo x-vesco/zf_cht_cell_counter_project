@@ -1,6 +1,18 @@
 import argparse
 from pathlib import Path
 from typing import Optional
+from dataclasses import replace
+
+RGB_TO_GREY_CHOICES = [
+    "rgb",
+    "none",
+    "stdgreyconv",
+    "learn_grey",
+    "auto",
+    "pick_red",
+    "pick_green",
+    "pick_blue",
+]
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
@@ -56,6 +68,45 @@ def build_parser() -> argparse.ArgumentParser:
                         ))
     parser.add_argument('--auto_rescale_cell_area', type=float, default=None,
                         help='Auto-rescale of patches and CHT region to reflect this provided median cell area')
+    parser.add_argument(
+        '--threshold_discount',
+        type=float,
+        default=0.0,
+        help='Global fallback discount for CHT/HSPC cellprob thresholds (clipped to [0, 1]).',
+    )
+    parser.add_argument(
+        '--cht_threshold_discount',
+        type=float,
+        default=None,
+        help='Subtract this value from loaded CHT cellprob threshold(s) at inference time (clipped to [0, 1]).',
+    )
+    parser.add_argument(
+        '--hspc_threshold_discount',
+        type=float,
+        default=None,
+        help='Subtract this value from loaded HSPC cellprob threshold(s) at inference time (clipped to [0, 1]).',
+    )
+    parser.add_argument(
+        '--rgb_to_grey_override',
+        type=str,
+        choices=RGB_TO_GREY_CHOICES,
+        default=None,
+        help='Override rgb_to_grey for both CHT and HSPC models at inference time.',
+    )
+    parser.add_argument(
+        '--cht_rgb_to_grey_override',
+        type=str,
+        choices=RGB_TO_GREY_CHOICES,
+        default=None,
+        help='Override rgb_to_grey only for CHT inference models.',
+    )
+    parser.add_argument(
+        '--hspc_rgb_to_grey_override',
+        type=str,
+        choices=RGB_TO_GREY_CHOICES,
+        default=None,
+        help='Override rgb_to_grey only for HSPC inference models.',
+    )                        
     return parser
 
   ## the actual compiled commands
@@ -87,6 +138,72 @@ def cli(args: argparse.Namespace) -> int:
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
 
     cfg = load_pipeline_cfg(args)
+    
+    shared_rgb_override = args.rgb_to_grey_override
+    cht_rgb_override = args.cht_rgb_to_grey_override or shared_rgb_override
+    hspc_rgb_override = args.hspc_rgb_to_grey_override or shared_rgb_override
+
+    if cht_rgb_override is not None or hspc_rgb_override is not None:
+        cfg = replace(
+            cfg,
+            cht=replace(cfg.cht, rgb_to_grey=cht_rgb_override or cfg.cht.rgb_to_grey),
+            hspc=replace(cfg.hspc, rgb_to_grey=hspc_rgb_override or cfg.hspc.rgb_to_grey),
+            cht_between=(
+                replace(cfg.cht_between, rgb_to_grey=cht_rgb_override or cfg.cht_between.rgb_to_grey)
+                if cfg.cht_between is not None else None
+            ),
+            cht_large=(
+                replace(cfg.cht_large, rgb_to_grey=cht_rgb_override or cfg.cht_large.rgb_to_grey)
+                if cfg.cht_large is not None else None
+            ),
+        )
+
+    threshold_discount = float(args.threshold_discount or 0.0)
+    cht_threshold_discount = (
+        float(args.cht_threshold_discount)
+        if args.cht_threshold_discount is not None else threshold_discount
+    )
+    hspc_threshold_discount = (
+        float(args.hspc_threshold_discount)
+        if args.hspc_threshold_discount is not None else threshold_discount
+    )
+    if cht_threshold_discount != 0.0 or hspc_threshold_discount != 0.0:
+        def _discount_threshold(thr: float | None, discount: float) -> float | None:
+            if thr is None:
+                return None
+            return max(0.0, min(1.0, float(thr) - discount))
+
+        cfg = replace(
+            cfg,
+            cht=replace(
+                cfg.cht,
+                cellprob_threshold=_discount_threshold(cfg.cht.cellprob_threshold, cht_threshold_discount),
+            ),
+            hspc=replace(
+                cfg.hspc,
+                cellprob_threshold=_discount_threshold(cfg.hspc.cellprob_threshold, hspc_threshold_discount),
+            ),
+            cht_between=(
+                replace(
+                    cfg.cht_between,
+                    cellprob_threshold=_discount_threshold(
+                        cfg.cht_between.cellprob_threshold,
+                        cht_threshold_discount,
+                    ),
+                )
+                if cfg.cht_between is not None else None
+            ),
+            cht_large=(
+                replace(
+                    cfg.cht_large,
+                    cellprob_threshold=_discount_threshold(
+                        cfg.cht_large.cellprob_threshold,
+                        cht_threshold_discount,
+                    ),
+                )
+                if cfg.cht_large is not None else None
+            ),
+        )
     
     tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(args, img_dir, inf_dir)
     

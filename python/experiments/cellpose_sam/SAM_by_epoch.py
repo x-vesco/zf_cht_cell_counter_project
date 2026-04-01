@@ -1,6 +1,10 @@
 ## Purpose: To find which parameters described in cellpose are most suitable to create cellpose model of **high-res** data
 ## these images are much larger -- dim = 5076Wx2467H (pixels)
 ## importing necessary packages 
+
+## chosen hyperparam 
+MINSIZE_FRAC_AREA = 0.40
+
 import os 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -77,7 +81,7 @@ def load_split(root_dir: Path,
         final_hw=final_hw,
         scale_factor=scale_factor,
         axis="HWC",
-        squeeze_img=True
+        squeeze_img=True,
     )
     return data, labels, mask_data, roots, og_hws
 
@@ -133,7 +137,7 @@ def train_cellpose_SAM(
     batch_size: int = 4,
     flow_thresholds: Sequence[float] = (0.4, 0.7),
     cellprob_thresholds: Sequence[float] = (-0.5, 0.0),
-    learning_rates: Sequence[float] = (5e-5,),
+    learning_rates: Sequence[float] = (1e-5,),
     weight_decay: float = 0.01,
     final_hw: Optional[int] = None,
     scale_factor: Optional[float] = None,
@@ -143,6 +147,7 @@ def train_cellpose_SAM(
     use_cht: bool = True,
     val_save_dir: Optional[Union[str, Path]] = None,
     geom_config: Optional[Union[str, Path]] = None,
+    eager_test_load: bool = False,
 ) -> str:
     """
     Train Cellpose-SAM inference on a train dataset.
@@ -174,10 +179,13 @@ def train_cellpose_SAM(
         val_save_dir.mkdir(parents=True, exist_ok=True)
 
     if final_hw is None and scale_factor is None and isinstance(goal_diameter, float):
-        scale_factor = find_diameter_aware_scale_factor(
+        scale_factor, med_cell_area, ninety_five_perc_area = find_diameter_aware_scale_factor(
             input_dir=root_dir / "train",
             goal_diameter=goal_diameter,
         )
+    else:
+        med_cell_area = 9
+        ninety_five_perc_area = 18
 
     tr_data, tr_labels, tr_mask_data, tr_roots, tr_og_hws = load_split(
         root_dir=root_dir,
@@ -186,6 +194,10 @@ def train_cellpose_SAM(
         final_hw=final_hw,
         scale_factor=scale_factor,
     )
+    ## unused
+    del tr_mask_data, tr_og_hws
+    gc.collect()
+    
     train_manifest = make_manifest(
         "train",
         raw_paths=tr_roots,
@@ -195,7 +207,7 @@ def train_cellpose_SAM(
     )
 
     ## lazy manifests for test/validation so they don't need to stay resident
-    test_data_m, test_labels_m, test_mask_data_m, test_roots_m, _ = load_split(
+    test_data_m, test_labels_m, test_mask_data_m, test_roots_m, test_og_hws_m = load_split(
         root_dir=root_dir,
         split="test",
         rgb_to_grey=rgb_to_grey,
@@ -209,8 +221,19 @@ def train_cellpose_SAM(
         example_raw_shape=test_data_m[0].shape if len(test_data_m) else None,
         example_label_shape=test_labels_m[0].shape if len(test_labels_m) else None,
     )
-    del test_data_m, test_labels_m, test_mask_data_m, test_roots_m
-    clear_cuda_memory()
+    
+    if eager_test_load:
+        preloaded_test = {
+            "data": test_data_m,
+            "labels": test_labels_m,
+            "mask_data": test_mask_data_m,
+            "roots": test_roots_m,
+            "og_hws": test_og_hws_m,
+        }
+    else:
+        preloaded_test = None
+        del test_data_m, test_labels_m, test_mask_data_m, test_roots_m, test_og_hws_m
+        clear_cuda_memory()
 
     val_data_m, val_labels_m, val_mask_data_m, val_roots_m, _ = load_split(
         root_dir=root_dir,
@@ -229,13 +252,6 @@ def train_cellpose_SAM(
     del val_data_m, val_labels_m, val_mask_data_m, val_roots_m
     clear_cuda_memory()
 
-    ## chosen hyperparam 
-    MINSIZE_FRAC_AREA = 0.4
-    med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
-        mask=tr_labels,
-        med_cell_area=None,
-        ninety_five_perc_area=None
-    )
     min_size = max(4, int(round(MINSIZE_FRAC_AREA * float(med_cell_area))))
     preprocess_seconds = time.perf_counter()    
 
@@ -305,14 +321,21 @@ def train_cellpose_SAM(
                     clear_cuda_memory()
                     model = load_best_model(new_model_path)
 
-                    ## lazy-load test only when needed
-                    test_data, test_labels, test_mask_data, test_roots, test_og_hws = load_split(
-                        root_dir=root_dir,
-                        split="test",
-                        rgb_to_grey=rgb_to_grey,
-                        final_hw=final_hw,
-                        scale_factor=scale_factor,
-                    )
+                    if preloaded_test is not None:
+                        test_data = preloaded_test["data"]
+                        test_labels = preloaded_test["labels"]
+                        test_mask_data = preloaded_test["mask_data"]
+                        test_roots = preloaded_test["roots"]
+                        test_og_hws = preloaded_test["og_hws"]
+                    else:  ## lazy-load test only when needed
+                        test_data, test_labels, test_mask_data, test_roots, test_og_hws = load_split(
+                            root_dir=root_dir,
+                            split="test",
+                            rgb_to_grey=rgb_to_grey,
+                            final_hw=final_hw,
+                            scale_factor=scale_factor,
+                        )
+
                     test_cht = test_mask_data if use_cht else None
 
                     test_pred_masks = predict_cellpose_split(
@@ -355,9 +378,12 @@ def train_cellpose_SAM(
                     tracker.end_epoch()
                     print(f"Epoch {epoch}: Test F1 at IOU 0.5 = {f1_score_05}")
 
-                    del test_pred_masks, test_data, test_labels, test_mask_data, test_roots, test_og_hws
-                    clear_cuda_memory()
-
+                    if preloaded_test is None:
+                        del test_pred_masks, test_data, test_labels, test_mask_data, test_roots, test_og_hws
+                        clear_cuda_memory()
+                    else:
+                        del test_pred_masks
+                        
                     improved = (f1_score_05 - best_score) > min_delta
                     if improved:
                         best_score = f1_score_05
@@ -395,7 +421,7 @@ def train_cellpose_SAM(
                                 cht_masks=val_cht,
                                 flow_threshold=flow_threshold,
                                 cellprob_threshold=cellprob_threshold,
-                                min_size=min_size,
+                                min_size=3,
                             )
 
                             val_df, _, _ = compare_instance_seg(
@@ -481,7 +507,6 @@ def train_cellpose_SAM(
     clear_cuda_memory()
     return output_csv
 
-
 def cli_builder() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="train_cellpose_SAM",
@@ -538,6 +563,11 @@ def cli_builder() -> argparse.ArgumentParser:
                               dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
     p.add_argument('--geom_config', metavar='config', type=str, default=None,
                         help="""Where CHT and patchwise dims to create full-size stitched""")
+    p.add_argument(
+        "--eager_test_load",
+        action="store_true",
+        help="Preload test split once in memory and reuse it for per-epoch test evaluation.",
+    )                      
     return p
 
 
@@ -568,10 +598,10 @@ def main(argv: List[str] | None = None) -> str:
         use_cht=use_cht,
         val_save_dir=args.val_save_dir,
         geom_config=args.geom_config,
+        eager_test_load=args.eager_test_load,
     )
     print(csv_path)
     return 0
-
 
 ### supports both main function and and python - .py running 
 if __name__ == "__main__":

@@ -13,7 +13,6 @@ import json
 from math import sqrt, pi
 from shutil import copy2
 import re
-
 from skimage.segmentation import relabel_sequential
 import imageio.v3 as iio
 
@@ -276,7 +275,6 @@ def save_tensor_lists(
                 continue
               
             label_hw_np = _load_seg_npy(seg_p)
-            
 
             if remove_empty and np.count_nonzero(label_hw_np) == 0:
                 continue
@@ -306,10 +304,10 @@ def save_tensor_lists(
                 out_lab = cache_dir / f"{stem}_seg.tif"
                 # choose dtype that won't clip instance IDs
                 mx = int(label_hw_np.max()) if label_hw_np.size else 0
-                if mx <= 65535:
-                    lab_to_write = label_hw_np.astype(np.uint16, copy=False)
+                if mx <= 255:
+                    lab_to_write = label_hw_np.astype(np.uint8, copy=False)
                 else:
-                    lab_to_write = label_hw_np.astype(np.uint32, copy=False)
+                    lab_to_write = label_hw_np.astype(np.uint16, copy=False)
                 iio.imwrite(str(out_lab), lab_to_write)
                 cached_label_path = str(out_lab)
 
@@ -467,9 +465,7 @@ class LabelResizeTransform:
 
         return out.astype(np.uint8, copy=False)
       
-from pathlib import Path
-from typing import Iterator, Tuple, Union, Optional, List
-import numpy as np
+
 
 def build_dir_lists(
     test_dir: Union[str, Path],
@@ -669,7 +665,7 @@ def find_diameter_aware_scale_factor(
     )
     print(f"Computed scale_factor: {scale_factor:.4f}")
 
-    return scale_factor
+    return scale_factor, med_area, p95_area
   
 def create_inference_lists(
         inf_dir: Union[str, Path], 

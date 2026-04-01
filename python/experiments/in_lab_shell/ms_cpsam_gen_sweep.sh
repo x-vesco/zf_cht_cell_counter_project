@@ -1,30 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-#SBATCH --job-name=ms_cpsam_sweep
-#SBATCH --output=logs/%x_%j.out
-#SBATCH --error=logs/%x_%j.err
-#SBATCH --time=24:00:00
-#SBATCH --cpus-per-task=4
-#SBATCH --mem=32G
-
-# Local runner (no SLURM) for:
-#   2 models x N percents (default percents: 50 75 100)
+#  runner (no SLURM) for:
+#   1 selected model x N percents (default percents: 50 75 100)
 #
 # Usage:
-#   bash ms_cpsam_gen_sweep.sh /path/to/dataset_root
-#   IMG_DIR=/path/to/dataset_root sbatch ms_cpsam_gen_sweep.sh
+#   bash ms_cpsam_gen_sweep.sh /path/to/dataset_root <model>
+#   IMG_DIR=/path/to/dataset_root MODEL=micro_sam sbatch ms_cpsam_gen_sweep.sh
+# Model choices:
+#   micro_sam | cellpose_sam | all (default: all)
 # Required dataset layout under IMG_DIR:
 #   train/  test/  validation/
 #
 # Common env knobs:
 #   PERCENTS="50 75 100"
+#   PERCENT=100
+#   MODEL=micro_sam
 #   MAX_EPOCHS=500
 #   EPOCH_INTERVAL=10
 #   F_ONE_NONIMPROVE=50
 #   RGB_TO_GREY=pick_red
 #   FINAL_HW=
 #   SCALE_FACTOR=
+#   USE_GOAL_DIAMETER=1
 #   NO_CHT=0
 #   DRY_RUN=0
 #   PARALLEL_JOBS=1
@@ -44,6 +42,9 @@ set -euo pipefail
 #   MICROSAM_IMG_DIR_NAME=microsam_imgs
 #   MICROSAM_DISABLE_TB_IMAGES=1
 #   MICROSAM_PRUNE_TB_EVENTS=1
+#   MICROSAM_LAZY_EVAL=1
+#   MICROSAM_EAGER_TEST_LOAD=0
+#   CELLPOSE_EAGER_TEST_LOAD=0
 
 unset LD_LIBRARY_PATH
 
@@ -52,9 +53,17 @@ if [[ $# -ge 1 ]]; then
 elif [[ -n "${IMG_DIR:-}" ]]; then
   IMG_DIR_INPUT="$IMG_DIR"
 else
-  echo "Usage: $0 <img_dir_with_train_test_validation>"
+  echo "Usage: $0 <img_dir_with_train_test_validation> [micro_sam|cellpose_sam|all]"
   echo "   or: IMG_DIR=<img_dir_with_train_test_validation> sbatch $0"
   exit 1
+fi
+
+if [[ $# -ge 2 ]]; then
+  MODEL_INPUT="$2"
+elif [[ -n "${MODEL:-}" ]]; then
+  MODEL_INPUT="$MODEL"
+else
+  MODEL_INPUT="all"
 fi
 
 IMG_DIR="$(realpath "$IMG_DIR_INPUT")"
@@ -69,7 +78,9 @@ F_ONE_NONIMPROVE="${F_ONE_NONIMPROVE:-50}"
 RGB_TO_GREY="${RGB_TO_GREY:-pick_red}"
 FINAL_HW="${FINAL_HW:-}"
 SCALE_FACTOR="${SCALE_FACTOR:-}"
+NO_RESCALING="${NO_RESCALING:-0}"
 NO_CHT="${NO_CHT:-0}"
+USE_GOAL_DIAMETER="${USE_GOAL_DIAMETER:-1}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
@@ -85,18 +96,52 @@ CELLPOSE_CONDA_ENV="${CELLPOSE_CONDA_ENV-tail_label}"
 MICROSAM_CONDA_ENV="${MICROSAM_CONDA_ENV-micro-sam_env}"
 
 CELLPOSE_GENERALIST_BATCH_SIZE="${CELLPOSE_GENERALIST_BATCH_SIZE:-4}"
-MICROSAM_GENERALIST_BATCH_SIZE="${MICROSAM_GENERALIST_BATCH_SIZE:-2}"
+MICROSAM_GENERALIST_BATCH_SIZE="${MICROSAM_GENERALIST_BATCH_SIZE:-4}"
 
 MICROSAM_DISABLE_TB_IMAGES="${MICROSAM_DISABLE_TB_IMAGES:-1}"
 MICROSAM_PRUNE_TB_EVENTS="${MICROSAM_PRUNE_TB_EVENTS:-1}"
+MICROSAM_LAZY_EVAL="${MICROSAM_LAZY_EVAL:-1}"
+MICROSAM_EAGER_TEST_LOAD="${MICROSAM_EAGER_TEST_LOAD:-0}"
+CELLPOSE_EAGER_TEST_LOAD="${CELLPOSE_EAGER_TEST_LOAD:-0}"
 
 PERCENTS_STR="${PERCENTS:-50 75 100}"
+if [[ -n "${PERCENT:-}" ]]; then
+  PERCENTS_STR="${PERCENT}"
+fi
 read -r -a PERCENTS <<< "$PERCENTS_STR"
-MODELS=(micro_sam cellpose_sam)
+
+if [[ -n "${MODEL:-}" ]]; then
+  case "$MODEL_INPUT" in
+    micro_sam)
+      MODELS=(micro_sam)
+      ;;
+    cellpose_sam)
+      MODELS=(cellpose_sam)
+      ;;
+    all)
+      MODELS=(micro_sam cellpose_sam)
+      ;;
+    *)
+      echo "[ERROR] MODEL must be one of: micro_sam, cellpose_sam, all. Got: $MODEL_INPUT"
+      exit 1
+      ;;
+  esac
+fi
 
 bool_true() {
   [[ "$1" =~ ^(1|yes|true)$ ]]
 }
+
+if bool_true "$NO_RESCALING"; then
+  USE_GOAL_DIAMETER=0
+  FINAL_HW=""
+  SCALE_FACTOR=""
+fi
+if ! bool_true "$USE_GOAL_DIAMETER"; then
+  PERCENTS=("noscale")
+fi
+
+echo "[CONFIG] NO_RESCALING=${NO_RESCALING} USE_GOAL_DIAMETER=${USE_GOAL_DIAMETER} FINAL_HW=${FINAL_HW:-none} SCALE_FACTOR=${SCALE_FACTOR:-none}"
 
 require_file() {
   local file_path="$1"
@@ -147,11 +192,16 @@ build_common_args() {
       ;;
   esac
 
-  local goal_diameter
-  goal_diameter="$(awk -v b="$base_diameter" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
+  local goal_diameter=""
+  local run_tag="${pct}pct"
+  if bool_true "$USE_GOAL_DIAMETER"; then
+    goal_diameter="$(awk -v b="$base_diameter" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
+  else
+    run_tag="noscale"
+  fi
 
-  local model_dir="$MODEL_DIR/TEST_gen_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
-  local output_dir="$OUTPUT_DIR/TEST_gen_model_sweep/full_img/${IMG_TYPE}/${model}_${pct}pct"
+  local model_dir="$MODEL_DIR/gen_swp/full_img/${IMG_TYPE}/${model}_${run_tag}"
+  local output_dir="$OUTPUT_DIR/gen_swp/full_img/${IMG_TYPE}/${model}_${run_tag}"
   local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 
@@ -163,8 +213,11 @@ build_common_args() {
     --epoch_interval "$EPOCH_INTERVAL"
     --f_one_nonimprove "$F_ONE_NONIMPROVE"
     --rgb_to_grey "$RGB_TO_GREY"
-    --goal_diameter "$goal_diameter"
   )
+
+  if [[ -n "$goal_diameter" ]]; then
+    args+=(--goal_diameter "$goal_diameter")
+  fi
 
   if [[ -n "$FINAL_HW" ]]; then
     args+=(--final_hw "$FINAL_HW")
@@ -227,6 +280,9 @@ run_one() {
       --starting_model "${CELLPOSE_STARTING_MODEL:-cpsam}"
       --batch_size "$batch_size"
     )
+    if bool_true "$CELLPOSE_EAGER_TEST_LOAD"; then
+      cmd+=(--eager_test_load)
+    fi
   else
     if [[ -n "$conda_env" ]]; then
       cmd=(conda run -n "$conda_env" python)
@@ -247,9 +303,15 @@ run_one() {
     if bool_true "$MICROSAM_PRUNE_TB_EVENTS"; then
       cmd+=(--prune_tensorboard_events)
     fi
+    if ! bool_true "$MICROSAM_LAZY_EVAL"; then
+      cmd+=(--no_lazy_eval)
+    fi
+    if bool_true "$MICROSAM_EAGER_TEST_LOAD"; then
+      cmd+=(--eager_test_load)
+    fi
   fi
 
-  echo "[RUN] model=$model pct=$pct goal_diameter=$goal_diameter"
+  echo "[RUN] model=$model pct=$pct goal_diameter=${goal_diameter:-none}"
   if [[ "$DRY_RUN" == "1" ]]; then
     printf '[DRY_RUN] '
     printf '%q ' "${cmd[@]}"
@@ -263,13 +325,19 @@ run_one() {
 run_and_record() {
   local model="$1"
   local pct="$2"
+  local run_name
+  if [[ "$pct" == "noscale" ]]; then
+    run_name="${model}_noscale"
+  else
+    run_name="${model}_${pct}pct"
+  fi
   if run_one "$model" "$pct"; then
-    echo "[OK] ${model}_${pct}pct"
+    echo "[OK] ${run_name}"
     return 0
   fi
 
   local rc=$?
-  echo "[FAIL] ${model}_${pct}pct (exit=$rc)"
+  echo "[FAIL] ${run_name} (exit=$rc)"
   return "$rc"
 }
 
@@ -293,13 +361,13 @@ run_sequential() {
 run_parallel() {
   export -f bool_true build_common_args run_one run_and_record
   export IMG_DIR REPO_ROOT MODEL_DIR OUTPUT_DIR MAX_EPOCHS EPOCH_INTERVAL F_ONE_NONIMPROVE
-  export RGB_TO_GREY FINAL_HW SCALE_FACTOR NO_CHT DRY_RUN IMG_TYPE SAVE_VAL_PREDS VAL_SAVE_SUBDIR
+  export RGB_TO_GREY FINAL_HW SCALE_FACTOR NO_CHT USE_GOAL_DIAMETER DRY_RUN IMG_TYPE SAVE_VAL_PREDS VAL_SAVE_SUBDIR
   export CELLPOSE_GENERALIST_DIAMETER MICROSAM_GENERALIST_DIAMETER
   export GEOM_CONFIG
   export CELLPOSE_GENERALIST_BATCH_SIZE MICROSAM_GENERALIST_BATCH_SIZE
   export CELLPOSE_CONDA_ENV MICROSAM_CONDA_ENV
   export CELLPOSE_STARTING_MODEL MICROSAM_MODEL_TYPE MICROSAM_IMG_DIR_NAME
-  export MICROSAM_DISABLE_TB_IMAGES MICROSAM_PRUNE_TB_EVENTS
+  export MICROSAM_DISABLE_TB_IMAGES MICROSAM_PRUNE_TB_EVENTS MICROSAM_LAZY_EVAL MICROSAM_EAGER_TEST_LOAD CELLPOSE_EAGER_TEST_LOAD
 
   local jobs_file
   jobs_file="$(mktemp)"

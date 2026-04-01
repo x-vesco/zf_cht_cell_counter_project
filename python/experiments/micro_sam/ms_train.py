@@ -79,9 +79,9 @@ def prune_tensorboard_events(root_dir: Path, keep_latest: int = 1) -> None:
     for _, files_in_dir in grouped.items():
         files_in_dir.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         for stale_file in files_in_dir[keep_latest:]:
-            stale_file.unlink(missing_ok=True)        
+            stale_file.unlink(missing_ok=True)  
+            
 ## -----------------------instance segmentation function------------------------
-
 def inst_seg_dir_wise(img_dir: Union[str, Path],
                       model_dir: Union[str, Path],
                       output_dir: Union[str, Path],
@@ -99,6 +99,8 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
                       epoch: int = 0,
                       model_type: str = "vit_b_lm",
                       device: str = "cuda",
+                      lazy_eval: bool = True,
+                      preloaded_samples: Optional[list] = None,
                       ):
 
     mdy = strftime("%m%d%Y", gmtime())
@@ -115,16 +117,27 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
 
     inst_path = output_dir / f"microsam_validation_{mdy}_inst_metrics.csv"
                         
-    sample_iter = build_dir_lists(
-        test_dir=img_dir / partition,
-        rgb_to_grey=rgb_to_grey,
-        final_hw=final_hw,
-        scale_factor=scale_factor,
-        axis="HWC",
-        squeeze_img=True, 
-        lazy=True,
-    )
+    if preloaded_samples is not None:
+        iterable = (
+            (img, seg, cht, path, tuple(og_hw))
+            for img, seg, cht, path, og_hw in preloaded_samples
+        )
+    else:
+        sample_iter = build_dir_lists(
+            test_dir=img_dir / partition,
+            rgb_to_grey=rgb_to_grey,
+            final_hw=final_hw,
+            scale_factor=scale_factor,
+            axis="HWC",
+            squeeze_img=True,
+            lazy=lazy_eval,
+        )
 
+        if lazy_eval:
+            iterable = sample_iter
+        else:
+            iterable = zip(*sample_iter)
+            
     tile_shape, halo = tile_halo_from_patch(patch_shape)
 
     predictor, segmenter = get_predictor_and_segmenter(
@@ -134,8 +147,8 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
         is_tiled=(tile_shape is not None),
         )
   
-    for img, seg, cht, path, og_hw in sample_iter:
-
+    for img, seg, cht, path, og_hw in iterable:
+      
         ## if False, then do not use -- turned to None
         cht_now  = cht if use_cht else None    
         
@@ -163,7 +176,6 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
             save_fps_dir=None
         )
         inst_dfs.append(inst_df_single)
-        gc_collect()
         if partition == "validation":
             save_val_preds(
                 preds=[pred],
@@ -173,6 +185,7 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
                 save_overlap=True,
                 )
         del pred, inst_df_single
+        gc.collect()
         clear_cuda_memory()
         
     inst_df = pd.concat(inst_dfs, axis=0)
@@ -212,6 +225,10 @@ def microsam_epoch_loop(img_dir: str,
                         val_save_dir: Optional[Union[str, Path]] = None,
                         geom_config: Optional[Union[str, Path]] = None,                        
                         batch_size: Optional[int] = None,
+                        med_cell_area: float = 9,
+                        ninety_five_perc_area: float = 18,
+                        lazy_eval: bool = True,
+                        eager_test_load: bool = False,
                         ):
     '''
     args:
@@ -261,6 +278,7 @@ def microsam_epoch_loop(img_dir: str,
         patch_size=str(patch_shape),
         upscale_factor=scale_factor,
     )
+    
     trainable_params = None
     if hasattr(sam_training, "get_trainable_sam_model"):
         try:
@@ -270,6 +288,22 @@ def microsam_epoch_loop(img_dir: str,
             clear_cuda_memory()
         except Exception:
             trainable_params = None
+
+    preloaded_test_samples = None
+    if eager_test_load:
+        te_data_full, te_seg_full, te_cht_full, te_paths_full, te_og_hws_full = build_dir_lists(
+            test_dir=Path(img_dir) / "test",
+            rgb_to_grey=rgb_to_grey,
+            final_hw=final_hw,
+            scale_factor=scale_factor,
+            axis="HWC",
+            squeeze_img=True,
+            lazy=False,
+            return_cht_seg=True,
+            return_img_paths=True,
+            return_og_hw=True,
+        )
+        preloaded_test_samples = list(zip(te_data_full, te_seg_full, te_cht_full, te_paths_full, te_og_hws_full))
 
     ## iterate through each needed epoch
     for ep in epochs:
@@ -312,6 +346,8 @@ def microsam_epoch_loop(img_dir: str,
                                     val_save_dir=val_save_dir,
                                     geom_config=geom_config,
                                     epoch=ep,
+                                    lazy_eval=lazy_eval,
+                                    preloaded_samples=preloaded_test_samples,
                                     )
         clear_cuda_memory()
         if prune_tb_events:
@@ -356,10 +392,11 @@ def microsam_epoch_loop(img_dir: str,
                                             val_save_dir=val_save_dir,
                                             geom_config=geom_config,
                                             epoch=ep,
+                                            lazy_eval=lazy_eval,
                                             )
                 del val_df
-                    
                 clear_cuda_memory()
+                
                 if prune_tb_events:
                     prune_tensorboard_events(ckpt_dir, keep_latest=1)
                 tracker.finalize(
@@ -374,26 +411,25 @@ def microsam_epoch_loop(img_dir: str,
     print(f"Full training to epoch {ep} Test :(F1 = {tot_f1})")
     test_df = pd.concat(inst_dfs, axis=0) ## if runs to max epoch
     test_df.to_csv(test_path, index=False)
-        val_df  = inst_seg_dir_wise(img_dir=img_dir,
-                                    model_dir=model_dir,
-                                    output_dir=output_dir,
-                                    rgb_to_grey=rgb_to_grey,
-                                    final_hw=final_hw,
-                                    scale_factor=scale_factor,
-                                    patch_shape=patch_shape,
-                                    checkpoint_name=checkpoint_name,
-                                    med_cell_area=med_cell_area,
-                                    ninety_five_perc_area=ninety_five_perc_area,
-                                    partition="validation",
-                                    use_cht=use_cht, 
-                                    val_save_dir=val_save_dir,
-                                    geom_config=geom_config,
-                                    epoch=ep,
-                                    )
-        del val_df
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+    val_df  = inst_seg_dir_wise(img_dir=img_dir,
+                                  model_dir=model_dir,
+                                  output_dir=output_dir,
+                                  rgb_to_grey=rgb_to_grey,
+                                  final_hw=final_hw,
+                                  scale_factor=scale_factor,
+                                  patch_shape=patch_shape,
+                                  checkpoint_name=checkpoint_name,
+                                  med_cell_area=med_cell_area,
+                                  ninety_five_perc_area=ninety_five_perc_area,
+                                  partition="validation",
+                                  use_cht=use_cht, 
+                                  val_save_dir=val_save_dir,
+                                  geom_config=geom_config,
+                                  epoch=ep,
+                                  lazy_eval=lazy_eval,
+                                  )
+    del val_df
+    clear_cuda_memory()
             
     tracker.finalize(
         preprocess_seconds=preprocess_seconds,
@@ -487,6 +523,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="After each training interval, delete old tensorboard event files and keep only the latest one."
     )
+    parser.add_argument(
+        "--no_lazy_eval",
+        action="store_true",
+        help="Disable lazy iteration for evaluation splits and preload eval samples in memory per evaluation call.",
+    )
+    parser.add_argument(
+        "--eager_test_load",
+        action="store_true",
+        help="Preload test split once in memory and reuse it for per-epoch test evaluation.",
+    )    
     parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None,
                         help="""Validation Prediction Dir: All validation images in 
                               dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
@@ -531,13 +577,14 @@ def cli(args: argparse.Namespace):
     patch_shape = (C, args.patch_size, args.patch_size)
 
     if args.final_hw is None and args.scale_factor is None and isinstance(args.goal_diameter, float):
-        scale_factor = find_diameter_aware_scale_factor(input_dir = img_dir / "train",
-                                                        goal_diameter = args.goal_diameter,
+        scale_factor, med_cell_area, ninety_five_perc_area = find_diameter_aware_scale_factor(input_dir = img_dir / "train",
+                                                                  goal_diameter = args.goal_diameter,
                                                         )
     else:
         scale_factor = args.scale_factor
-    
-    
+        med_cell_area = 9
+        ninety_five_perc_area = 18
+  
     callable_raw_transform = RawResizeTransform(
                                 rgb_to_grey=args.rgb_to_grey,
                                 final_hw=args.final_hw,       
@@ -633,7 +680,12 @@ def cli(args: argparse.Namespace):
                         prune_tb_events=args.prune_tensorboard_events,
                         val_save_dir=val_save_dir,
                         geom_config=args.geom_config,                        
-                        batch_size=args.batch_size)
+                        med_cell_area=med_cell_area,
+                        batch_size=args.batch_size,
+                        ninety_five_perc_area=ninety_five_perc_area,
+                        lazy_eval=(not args.no_lazy_eval),
+                        eager_test_load=args.eager_test_load)
+      
     derived = {
         "img_dir_resolved": str(img_dir),
         "model_dir_resolved": str(model_dir),

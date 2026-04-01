@@ -12,6 +12,9 @@ from statistics import stdev
 from skimage.measure import regionprops
 from skimage.segmentation import relabel_sequential
 
+## better way to load segmentation masks
+from zf_cht_cell_counter.utils.image_io import _load_seg_mask
+
 def compute_pos_weight(
     dir,
     mask_type="hspc",
@@ -128,11 +131,7 @@ def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     for filename in dir_terms:
       if filename.endswith(cell_ext):
           seg_npy_path = os.path.join(dir, filename)
-          cell_seg = np.load(seg_npy_path, allow_pickle=True)
-          if isinstance(cell_seg, np.ndarray) and cell_seg.dtype == object and cell_seg.size == 1:
-              cell_seg = cell_seg.item()
-          if isinstance(cell_seg, dict):
-              cell_seg = cell_seg["masks"]
+          cell_seg = _load_seg_mask(seg_npy_path)
           rp_cellseg = regionprops(cell_seg)
           for r in rp_cellseg:
               all_max_feret_diams.append(r.feret_diameter_max) 
@@ -308,12 +307,8 @@ def make_and_save_weights(dir,
     for filename in dir_terms:
           seg_npy_path = os.path.join(dir, filename)
           weight_npy_path = seg_npy_path.replace(cell_ext, new_ext)
-          if filename.endswith(cell_ext) and not os.path.exists(weight_npy_path):
-              cell_seg = np.load(seg_npy_path, allow_pickle=True)
-              if isinstance(cell_seg, np.ndarray) and cell_seg.dtype == object and cell_seg.size == 1:
-                  cell_seg = cell_seg.item()
-              if isinstance(cell_seg, dict):
-                  cell_seg = cell_seg["masks"]           
+          if filename.endswith(cell_ext):
+              cell_seg = _load_seg_mask(seg_npy_path)  
               ## start of "math" for creating these weight maps 
               if np.max(cell_seg) < 1:
                   rescale_mask = np.ones((cell_seg.shape[0], cell_seg.shape[1]), dtype = np.float32)

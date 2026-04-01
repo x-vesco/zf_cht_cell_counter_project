@@ -332,8 +332,9 @@ def dir_image_proc_cht(root_dir,
       seg_cell_path = os.path.join(root_dir, f"{root_name}_seg.npy")
 
       if os.path.exists(img_path) and os.path.exists(cht_mask_path): 
-      
-          cell_seg = _load_seg_mask(seg_cell_path)
+        
+          if os.path.exists(seg_cell_path):
+              cell_seg = _load_seg_mask(seg_cell_path)
           # label connected components in the binary image
           mask_image = imread(cht_mask_path, as_gray=True)
           labels = label(mask_image)

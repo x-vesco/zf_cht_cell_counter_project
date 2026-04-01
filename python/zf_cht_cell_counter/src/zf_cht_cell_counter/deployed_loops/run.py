@@ -3,7 +3,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 import polars as pl
-from typing import Optional, Literal
+from typing import Any, Optional, Literal
 
 import torch
 import torch.nn.functional as F
@@ -33,6 +33,7 @@ from zf_cht_cell_counter.utils.measure_compute import (
     start_inference_record,
     joint_measure_compute,
 )
+
 
 ##---------------------TEST UNET FUNCTION START -------------------------------
 def test_unet(model_path,
@@ -81,6 +82,7 @@ def test_unet(model_path,
     model_path = str(model_path)
     root_dir = str(root_dir)
     output_path = str(output_path)
+    
     ## i.e. save_name = (f"rgb_{aug_type}_{date_mm_dd_yyyy}")
     if not os.path.exists(model_path):
         model_path = os.path.expanduser(model_path)
@@ -112,7 +114,7 @@ def test_unet(model_path,
     # expanding output path
     spec_name = (f"{root_samples_name}_{rgb_to_grey}_{aug_type}_tested_{date_mm_dd_yyyy}_met.csv")
     record = start_inference_record(
-        model_name="run_unet",
+        model_name="test_unet",
         input_dir=str(root_dir),
         extra_config={
             "mask_type": mask_type,
@@ -486,6 +488,17 @@ def run_unet(model_path,
         if not os.path.exists(output_path):
             output_path = os.makedirs(output_path)
 
+    record = start_inference_record(
+        model_name="run_unet",
+        input_dir=str(root_dir),
+        extra_config={
+            "mask_type": mask_type,
+            "batch_size": int(batch_size),
+            "implementation": implementation,
+            "cellprob_threshold": float(cellprob_threshold),
+        },
+    )
+    processed_images: list[str] = []
     ## saving date of testing
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     

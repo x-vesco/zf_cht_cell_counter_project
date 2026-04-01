@@ -64,9 +64,18 @@ def build_tfdata_from_cached_records(cached_records):
     og_h = [int(rec["og_hw"][0]) for rec in cached_records]
     og_w = [int(rec["og_hw"][1]) for rec in cached_records]
 
-    ds = tf.data.Dataset.from_tensor_slices((img_paths, seg_paths, cht_paths, src_paths, og_h, og_w))
-
-    def _load_numpy(img_p, seg_p, cht_p, src_p, h, w):
+    ds = tf.data.Dataset.from_tensor_slices(
+        {
+            "img_path": img_paths,
+            "seg_path": seg_paths,
+            "cht_path": cht_paths,
+            "src_path": src_paths,
+            "og_h": og_h,
+            "og_w": og_w,
+        }
+    )
+    
+    def _load_numpy(record):
         def _decode_path(value):
             if isinstance(value, (bytes, np.bytes_)):
                 return value.decode("utf-8")
@@ -98,8 +107,15 @@ def build_tfdata_from_cached_records(cached_records):
             return img, seg, cht, src, np.int32(hh), np.int32(ww)
 
         img, seg, cht, src, hh, ww = tf.py_function(
-          _np_loader,
-            [img_p, seg_p, cht_p, src_p, h, w],
+            _np_loader,
+            [
+                record["img_path"],
+                record["seg_path"],
+                record["cht_path"],
+                record["src_path"],
+                record["og_h"],
+                record["og_w"],
+            ],
             Tout=[tf.float16, tf.uint8, tf.uint8, tf.string, tf.int32, tf.int32],
         )
         src.set_shape([])
@@ -158,10 +174,10 @@ def build_split_cache(
         cht_cache = cache_dir / f"{base_name}_cht.npy"
 
         if not img_cache.exists():
-            np.save(img_cache, normalize(img, 1, 99.8, axis=(0, 1)).astype(np.float32, copy=False))
+            np.save(img_cache, normalize(img, 1, 99.8, axis=(0, 1)).astype(np.float16, copy=False))
         if not seg_cache.exists():
             seg_rel = relabel_seg([seg])[0]
-            np.save(seg_cache, seg_rel.astype(np.int32, copy=False))
+            np.save(seg_cache, seg_rel.astype(np.uint8, copy=False))
         if not cht_cache.exists():
             np.save(cht_cache, (cht > 0).astype(np.uint8, copy=False))
 
@@ -206,13 +222,19 @@ def eval_split(
     use_tfdata: bool = False,
     val_save_dir: Optional[Union[str, Path]] = None,
     geom_config: Optional[Union[str, Path]] = None,
+    preloaded_samples=None,
 ):
     mdy = strftime("%m%d%Y", gmtime())
     inst_dfs = []
     inst_path = output_dir / f"stardist_validation_{mdy}_inst_metrics.csv"
 
-    if cached_records is None:
-        sample_iter = build_dir_lists(
+    if preloaded_samples is not None:
+        sample_iter = (
+            (img, seg, cht, path, tuple(og_hw))
+            for img, seg, cht, path, og_hw in preloaded_samples
+        )
+    elif cached_records is None:
+      sample_iter = build_dir_lists(
             test_dir=img_dir / partition,
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
@@ -315,6 +337,7 @@ def stardist_epoch_loop(
     tolerance: float = 0.01,
     augmenter=None,
     use_gpu: bool = True,
+    eager_test_load: bool = False,
 ):
     preprocess_start = time.perf_counter()
 
@@ -363,22 +386,47 @@ def stardist_epoch_loop(
     print(f"Train: imgs={len(tr_data)} labels={len(tr_labels)}")
     print(f"use_cht={use_cht}")
 
-    cache_root = output_dir / "stardist_cache"
-    test_cache_records = build_split_cache(
-        split_dir=img_dir / "test",
-        cache_root=cache_root,
-        split="test",
-        rgb_to_grey=rgb_to_grey,
-        final_hw=final_hw,
-        scale_factor=scale_factor,
-    )
-
-    if len(test_cache_records) > 0:
-        val_fit_data = [np.load(rec["img_cache"]) for rec in test_cache_records]
-        val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
-        val_fit_tuple = (val_fit_data, val_fit_labels)
+    if eager_test_load:
+        test_data_full, test_labels_full, test_cht_full, test_paths_full, test_og_hws_full = build_dir_lists(
+            test_dir=img_dir / "test",
+            rgb_to_grey=rgb_to_grey,
+            final_hw=final_hw,
+            scale_factor=scale_factor,
+            axis="HWC",
+            squeeze_img=True,
+            lazy=False,
+            return_cht_seg=True,
+            return_img_paths=True,
+            return_og_hw=True,
+        )
+        preloaded_test_samples = list(zip(test_data_full, test_labels_full, test_cht_full, test_paths_full, test_og_hws_full))
+        val_fit_tuple = (test_data_full, test_labels_full) if len(test_data_full) > 0 else None
+        test_cache_records = None
     else:
-        val_fit_tuple = None
+        cache_root = output_dir / "stardist_cache"
+        test_cache_records = build_split_cache(
+            split_dir=img_dir / "test",
+            cache_root=cache_root,
+            split="test",
+            rgb_to_grey=rgb_to_grey,
+            final_hw=final_hw,
+            scale_factor=scale_factor,
+        )
+        preloaded_test_samples = None
+        if len(test_cache_records) > 0:
+            val_fit_data = [np.load(rec["img_cache"]) for rec in test_cache_records]
+            val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
+            val_fit_tuple = (val_fit_data, val_fit_labels)
+        else:
+            val_fit_tuple = None
+            
+    if test_cache_records is not None:
+        if len(test_cache_records) > 0:
+            val_fit_data = [np.load(rec["img_cache"]) for rec in test_cache_records]
+            val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
+            val_fit_tuple = (val_fit_data, val_fit_labels)
+    else:
+            val_fit_tuple = None
 
     preprocess_seconds = time.perf_counter() - preprocess_start
 
@@ -452,12 +500,13 @@ def stardist_epoch_loop(
             partition="test",
             use_cht=use_cht,
             cached_records=test_cache_records,
-            use_tfdata=True,
+            use_tfdata=(not eager_test_load),
             med_cell_area=med_cell_area,
             ninety_five_perc_area=ninety_five_perc_area,
             epoch=ep,
             val_save_dir=None,
             geom_config=None,
+            preloaded_samples=preloaded_test_samples,
         )
         gc_collect()
         inst_dfs.append(inst_df)
@@ -596,6 +645,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no_cht", action="store_true")
     parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None)
     parser.add_argument('--geom_config', metavar='config', type=str, default=None)
+    parser.add_argument(
+        "--eager_test_load",
+        action="store_true",
+        help="Preload test split into memory once (non-lazy) instead of cached lazy/tf.data iteration.",
+    )    
     return parser
 
 
@@ -611,13 +665,15 @@ def cli(args: argparse.Namespace):
     model_dir.mkdir(parents=True, exist_ok=True)
 
     if args.final_hw is None and args.scale_factor is None and isinstance(args.goal_diameter, float):
-        scale_factor = find_diameter_aware_scale_factor(
+        scale_factor, mca, p95 = find_diameter_aware_scale_factor(
             input_dir=img_dir / "train",
             goal_diameter=args.goal_diameter,
         )
     else:
         scale_factor = args.scale_factor
-
+        mca = 9
+        p95 = 18
+        
     use_gpu = True and gputools_available()
 
     if use_gpu:
@@ -687,6 +743,7 @@ def cli(args: argparse.Namespace):
         tolerance=float(0.001),
         augmenter=augmenter,
         use_gpu=use_gpu,
+        eager_test_load=args.eager_test_load,
     )
 
     manifests = {}

@@ -98,21 +98,30 @@ def _iter_combos(exp: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     for combo_vals in itertools.product(*values):
         yield dict(zip(keys, combo_vals))
 
-def _default_train_kwargs(exp: Dict[str, Any], combo: Dict[str, Any], *, create_dirs: bool) -> Dict[str, Any]:
+def _default_train_kwargs(exp: Dict[str, Any], 
+                          combo: Dict[str, Any], 
+                          *, 
+                          create_dirs: bool, 
+                          run_tag:str,
+                          ) -> Dict[str, Any]:
     from zf_cht_cell_counter.deployed_loops.train import train_unet
     
     merged = dict(exp)
     merged.update(combo)
-
+    
     root_dir = Path(_required(exp, "root_dir")).expanduser().resolve()
-    model_path = Path(_required(exp, "model_dir")).expanduser().resolve()
-    output_path = Path(merged.get("output_dir", model_path)).expanduser().resolve()
-
+    
+    model_root = Path(_required(exp, "model_dir")).expanduser().resolve()
+    output_root = Path(merged.get("output_dir", model_root)).expanduser().resolve()
+    model_path = model_root / run_tag
+    output_path = output_root / run_tag
+    
     kwargs: Dict[str, Any] = {
         "root_dir": root_dir,
         "model_path": model_path,
         "output_path": output_path,
     }
+    
     train_param_names = set(inspect.signature(train_unet).parameters.keys())
     ignored = {"root_dir", "model_path", "output_path"}
     for k in (train_param_names - ignored):
@@ -494,7 +503,7 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
             continue
 
         from zf_cht_cell_counter.deployed_loops.train import train_unet
-        kwargs = _default_train_kwargs(exp, combo, create_dirs=True)
+        kwargs = _default_train_kwargs(exp, combo, run_tag=run_tag, create_dirs=True)
         
         if not kwargs["root_dir"].is_dir():
             raise FileNotFoundError(

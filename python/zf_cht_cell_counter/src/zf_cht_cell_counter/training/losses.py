@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from typing import Optional, Union
+import os
 
 try:
     from monai.losses import DiceLoss, TverskyLoss, DiceCELoss
@@ -71,7 +72,6 @@ class LossWrapper(nn.Module):
         loss_map = apply_cht(out, cht_mask)
         return reduce_with_weightmap(loss_map, weightmap)
 
-
 def custom_criterion_loader(
     *,
     mask_type: str,
@@ -100,10 +100,16 @@ def custom_criterion_loader(
     if loss_function not in supported:
         raise ValueError(f"Unsupported loss_function={loss_function!r}. Supported: {sorted(supported)}")
 
-    # These flags control whether wrapper will *accept* cht_mask/weightmap
+    # These flags control whether wrapper will accepts cht_mask/weightmap
     allow_cht_mask = bool(loss_cht_only)
     allow_weightmap = bool(loss_weightmap_use)
 
+    if os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}:
+        print(
+            f"[WMAP][criterion] mask_type={mask_type} loss_function={loss_function} "
+            f"allow_cht_mask={allow_cht_mask} allow_weightmap={allow_weightmap}"
+        )
+        
     # ---- straight bce ----
     if loss_function == "bce":
         if loss_cht_only or loss_weightmap_use:
