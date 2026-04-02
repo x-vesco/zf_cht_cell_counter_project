@@ -4,7 +4,7 @@
 #SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=24
+#SBATCH --cpus-per-task=20
 #SBATCH --mem=100G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
@@ -20,12 +20,7 @@ export FINAL_HW=
 export SCALE_FACTOR=
 export NO_CHT=1
 export IMG_TYPE=keyence
-# export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split'
-
-export F_ONE_NONIMPROVE=2
-export MAX_EPOCHS=5
-export EPOCH_INTERVAL=1
-export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/keyence_fulltrain/full_img_split'
+export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split'
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg

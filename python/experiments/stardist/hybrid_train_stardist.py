@@ -419,15 +419,13 @@ def stardist_epoch_loop(
             val_fit_tuple = (val_fit_data, val_fit_labels)
         else:
             val_fit_tuple = None
-            
-    if test_cache_records is not None:
-        if len(test_cache_records) > 0:
-            val_fit_data = [np.load(rec["img_cache"]) for rec in test_cache_records]
-            val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
-            val_fit_tuple = (val_fit_data, val_fit_labels)
-    else:
-            val_fit_tuple = None
 
+    if val_fit_tuple is None:
+        raise ValueError(
+            "Validation data is required but no samples were found in "
+            f"'{img_dir / 'test'}'. Ensure the test split contains paired images and labels."
+        )
+        
     preprocess_seconds = time.perf_counter() - preprocess_start
 
     for ep in epochs:

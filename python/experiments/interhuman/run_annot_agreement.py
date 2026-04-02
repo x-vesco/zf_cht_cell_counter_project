@@ -1,21 +1,19 @@
 import sys
 from pathlib import Path
-from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_hungarian
+from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_two_seg_dirs
 
-chem_screen_roi_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_10122024_20x_counted")
-chem_screen_root_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_images/10_12_2024")
-keyence_roi_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
-keyence_root_dir = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
+SHR_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits").expanduser().resolve()
+ANK_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/updated_validation_splits").expanduser().resolve()
+SAVE_DIR = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/interhuman_agreement").expanduser().resolve()
+splits = ["keyence", "chem_screen"]
 
-compute_annot_agreement_hungarian(roi_dir = chem_screen_roi_dir,
-                                  root_dir = chem_screen_root_dir,
-                                  name_of_annotator = "annika_chemscreen",
-                                  print_overlap_img = True,
-                                  min_pos_dis = 3)
-                                  
-compute_annot_agreement_hungarian(roi_dir = keyence_roi_dir,
-                                  root_dir = keyence_root_dir,
-                                  name_of_annotator = "annika_keyence",
-                                  print_overlap_img = True,
-                                  min_pos_dis = 3)
-                            
+for s in splits:
+    compute_annot_agreement_two_seg_dirs(
+        first_root_dir= SHR_DIR / s / "all_img_split" / "validation" ,
+        second_root_dir= ANK_DIR / s ,
+        first_annotator_name="konur",
+        second_annotator_name="annika",
+        threshold=0.5,
+        save_dir= SAVE_DIR,
+        img_type = s,
+    )

@@ -21,7 +21,7 @@ export FINAL_HW=""
 export SCALE_FACTOR=""
 export NO_CHT=1
 export IMG_TYPE=keyence
-export MODEL="micro_sam"\
+export MODEL="micro_sam"
 export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split'
 
 unset LD_LIBRARY_PATH

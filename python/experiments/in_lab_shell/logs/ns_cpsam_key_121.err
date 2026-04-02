@@ -1,0 +1,68 @@
+
+  0%|          | 0/84 [00:00<?, ?it/s]
+  1%|          | 1/84 [00:00<00:11,  7.12it/s]
+  4%|▎         | 3/84 [00:00<00:07, 10.66it/s]
+  6%|▌         | 5/84 [00:00<00:06, 11.74it/s]
+  8%|▊         | 7/84 [00:00<00:06, 12.24it/s]
+ 11%|█         | 9/84 [00:00<00:06, 12.48it/s]
+ 13%|█▎        | 11/84 [00:00<00:05, 12.55it/s]
+ 15%|█▌        | 13/84 [00:01<00:05, 12.51it/s]
+ 18%|█▊        | 15/84 [00:01<00:05, 12.31it/s]
+ 20%|██        | 17/84 [00:01<00:05, 12.35it/s]
+ 23%|██▎       | 19/84 [00:01<00:05, 12.43it/s]
+ 25%|██▌       | 21/84 [00:01<00:05, 12.50it/s]
+ 27%|██▋       | 23/84 [00:01<00:04, 12.49it/s]
+ 30%|██▉       | 25/84 [00:02<00:04, 12.51it/s]
+ 32%|███▏      | 27/84 [00:02<00:04, 12.37it/s]
+ 35%|███▍      | 29/84 [00:02<00:04, 12.56it/s]
+ 37%|███▋      | 31/84 [00:02<00:04, 12.54it/s]
+ 39%|███▉      | 33/84 [00:02<00:04, 12.72it/s]
+ 42%|████▏     | 35/84 [00:02<00:03, 12.76it/s]
+ 44%|████▍     | 37/84 [00:02<00:03, 12.57it/s]
+ 46%|████▋     | 39/84 [00:03<00:03, 12.64it/s]
+ 49%|████▉     | 41/84 [00:03<00:03, 12.36it/s]
+ 51%|█████     | 43/84 [00:03<00:03, 12.56it/s]
+ 54%|█████▎    | 45/84 [00:03<00:03, 12.79it/s]
+ 56%|█████▌    | 47/84 [00:03<00:02, 12.94it/s]
+ 58%|█████▊    | 49/84 [00:03<00:02, 12.83it/s]
+ 61%|██████    | 51/84 [00:04<00:02, 12.65it/s]
+ 63%|██████▎   | 53/84 [00:04<00:02, 12.47it/s]
+ 65%|██████▌   | 55/84 [00:04<00:02, 12.31it/s]
+ 68%|██████▊   | 57/84 [00:04<00:02, 12.47it/s]
+ 70%|███████   | 59/84 [00:04<00:02, 12.34it/s]
+ 73%|███████▎  | 61/84 [00:04<00:01, 12.57it/s]
+ 75%|███████▌  | 63/84 [00:05<00:01, 12.83it/s]
+ 77%|███████▋  | 65/84 [00:05<00:01, 12.57it/s]
+ 80%|███████▉  | 67/84 [00:05<00:01, 12.16it/s]
+ 82%|████████▏ | 69/84 [00:05<00:01, 12.09it/s]
+ 85%|████████▍ | 71/84 [00:05<00:01, 12.50it/s]
+ 87%|████████▋ | 73/84 [00:05<00:00, 12.66it/s]
+ 89%|████████▉ | 75/84 [00:06<00:00, 12.71it/s]
+ 92%|█████████▏| 77/84 [00:06<00:00, 12.82it/s]
+ 94%|█████████▍| 79/84 [00:06<00:00, 12.74it/s]
+ 96%|█████████▋| 81/84 [00:06<00:00, 12.84it/s]
+ 99%|█████████▉| 83/84 [00:06<00:00, 12.67it/s]
+100%|██████████| 84/84 [00:06<00:00, 12.48it/s]
+
+  0%|          | 0/84 [00:00<?, ?it/s]
+ 73%|███████▎  | 61/84 [00:00<00:00, 601.17it/s]
+100%|██████████| 84/84 [00:00<00:00, 624.84it/s]
+1 train images with number of masks less than min_train_masks (5), removing from train set
+Traceback (most recent call last):
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/cellpose_sam/SAM_by_epoch.py", line 608, in <module>
+    raise SystemExit(main())
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/cellpose_sam/SAM_by_epoch.py", line 579, in main
+    csv_path = train_cellpose_SAM(
+  File "/workspace/xavier_workspace/cellpose_r_modeling/python/experiments/cellpose_sam/SAM_by_epoch.py", line 306, in train_cellpose_SAM
+    new_model_path, train_losses, test_losses = train.train_seg(
+  File "/workspace/python/anaconda3/envs/tail_label/lib/python3.10/site-packages/cellpose/train.py", line 527, in train_seg
+    net.save_model(filename0)
+  File "/workspace/python/anaconda3/envs/tail_label/lib/python3.10/site-packages/cellpose/vit_sam.py", line 116, in save_model
+    torch.save(self.state_dict(), filename)
+  File "/workspace/python/anaconda3/envs/tail_label/lib/python3.10/site-packages/torch/serialization.py", line 976, in save
+    with _open_zipfile_writer(f) as opened_zipfile:
+  File "/workspace/python/anaconda3/envs/tail_label/lib/python3.10/site-packages/torch/serialization.py", line 808, in __exit__
+    self.file_like.write_end_of_file()
+RuntimeError: basic_ios::clear: iostream error
+
+ERROR conda.cli.main_run:execute(125): `conda run python /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/cellpose_sam/SAM_by_epoch.py --img_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split --model_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/gen_swp/full_img/keyence/cellpose_sam_noscale --output_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/full_img/keyence/cellpose_sam_noscale --max_epochs 500 --epoch_interval 10 --f_one_nonimprove 50 --rgb_to_grey pick_red --no_cht --val_save_dir /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/full_img/keyence/cellpose_sam_noscale/validation --starting_model cpsam --batch_size 4 --eager_test_load` failed. (See above for error)

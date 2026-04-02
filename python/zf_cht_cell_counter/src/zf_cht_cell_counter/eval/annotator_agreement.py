@@ -2,7 +2,8 @@ import os
 import re
 from math import sin, cos, radians, sqrt
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Union
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,7 @@ from scipy.optimize import linear_sum_assignment
 
 # For reading ImageJ .roi files
 from zf_cht_cell_counter.eval.read_roi import read_roi_file
+from zf_cht_cell_counter.eval.metrics import average_precision
 
 from zf_cht_cell_counter.utils.image_io  import path_to_np_rgbconv, _load_seg_mask
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
@@ -521,3 +523,139 @@ def euclidean_dist(point, centroids):
     dist = np.sqrt(np.sum((point - centroids) ** 2, axis=1))
     return dist
 
+def compute_annot_agreement_two_seg_dirs(
+    first_root_dir: Union[str, Path],
+    second_root_dir: Union[str, Path],
+    save_dir: Union[str, Path],
+    img_type: str,
+    first_annotator_name: str = "first_annotator",
+    second_annotator_name: str = "second_annotator",
+    threshold: float = 0.5,
+):
+    """
+    Compute inter-annotator agreement from two directories of ``*_seg.npy`` files.
+
+    Unlike ROI-vs-mask agreement, this compares instance masks directly using the
+    same AP/TP/FP/FN metric routine used by ``compare_instance_seg`` (via
+    ``average_precision``) while preserving the same first/second annotator count
+    readout fields.
+    """
+    first_root_dir = Path(first_root_dir).expanduser()
+    second_root_dir = Path(second_root_dir).expanduser()
+    save_dir = Path(save_dir).expanduser()
+    
+    assert first_root_dir.is_dir(), f"first_root_dir must be an existing directory: {first_root_dir}"
+    assert second_root_dir.is_dir(), f"second_root_dir must be an existing directory: {second_root_dir}"
+    
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    assert os.path.exists(save_dir), (f"save_dir variable ({save_dir}) must exist"
+    )
+
+    first_files = {
+        f.replace("_seg.npy", ""): os.path.join(str(first_root_dir), f)
+        for f in os.listdir(str(first_root_dir))
+        if f.endswith("_seg.npy")
+    }
+    second_files = {
+        f.replace("_seg.npy", ""): os.path.join(str(second_root_dir), f)
+        for f in os.listdir(str(second_root_dir))
+        if f.endswith("_seg.npy")
+    }
+
+    shared_roots = sorted(set(first_files).intersection(second_files))
+    print(f"{len(shared_roots)} Shared files")
+    
+    if not shared_roots:
+        raise ValueError("No overlapping *_seg.npy basenames found between the two directories.")
+
+    mdy = datetime.now().strftime("%m%d%Y")
+    csv_name = (
+        f"{img_type}_interagreement_{first_annotator_name}_vs_{second_annotator_name}_{mdy}.csv"
+    )
+    csv_path = os.path.join(save_dir, csv_name)
+    
+    rows = []
+    total_tp = total_fp = total_fn = 0.0
+    total_count_one = total_count_two = 0
+
+    for root_name in shared_roots:
+        first_seg = _load_seg_mask(first_files[root_name])
+        second_seg = _load_seg_mask(second_files[root_name])
+
+        
+        if first_seg.shape != second_seg.shape:
+            raise ValueError(
+                f"Shape mismatch for {root_name}: "
+                f"{first_seg.shape} (first) vs {second_seg.shape} (second)"
+            )
+
+        is_perfect = bool(np.array_equal(first_seg, second_seg))
+        if is_perfect:
+            print(f"ERROR: perfect pixel-to-pixel match detected for file '{root_name}'")
+            continue
+          
+        ap, tp, fp, fn = map(float, average_precision(first_seg, second_seg, threshold=threshold))
+        count_first_annotator = int(len(np.unique(first_seg)) - 1)
+        count_second_annotator = int(len(np.unique(second_seg)) - 1)
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
+        iou = (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else 0.0
+
+        rows.append(
+            {
+                "root_name": root_name,
+                "first_annotator_name": first_annotator_name,
+                "second_annotator_name": second_annotator_name,
+                "count_first_annotator": count_first_annotator,
+                "count_second_annotator": count_second_annotator,
+                "threshold": float(threshold),
+                "ap": ap,
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "precision": precision,
+                "recall": recall,
+                "f1": f1,
+                "iou": iou,
+            }
+        )
+
+        total_tp += tp
+        total_fp += fp
+        total_fn += fn
+        total_count_one += count_first_annotator
+        total_count_two += count_second_annotator
+
+    summary_precision = total_tp / (total_tp + total_fp) if (total_tp + total_fp) > 0 else 0.0
+    summary_recall = total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else 0.0
+    summary_f1 = (
+        (2 * summary_precision * summary_recall) / (summary_precision + summary_recall)
+        if (summary_precision + summary_recall) > 0
+        else 0.0
+    )
+    summary_iou = (2 * total_tp) / (2 * total_tp + total_fp + total_fn) if (2 * total_tp + total_fp + total_fn) > 0 else 0.0
+
+    rows.append(
+        {
+            "root_name": "summary",
+            "first_annotator_name": first_annotator_name,
+            "second_annotator_name": second_annotator_name,
+            "count_first_annotator": total_count_one / len(shared_roots),
+            "count_second_annotator": total_count_two / len(shared_roots),
+            "threshold": float(threshold),
+            "ap": np.nan,
+            "tp": total_tp,
+            "fp": total_fp,
+            "fn": total_fn,
+            "precision": summary_precision,
+            "recall": summary_recall,
+            "f1": summary_f1,
+            "iou": summary_iou,
+        }
+    )
+
+    df = pd.DataFrame(rows)
+    df.to_csv(csv_path, index=False)
+    return df

@@ -627,8 +627,8 @@ def cli(args: argparse.Namespace):
         raw_transform=callable_raw_transform,
         label_transform=callable_label_transform,
         sampler=MinInstanceSampler(min_num_instances=2),
-        max_sampling_attempts=500,
-        min_size=2,
+        max_sampling_attempts=1000,
+        min_size=1,
         is_multi_tensor=False,
     )
     
@@ -645,8 +645,8 @@ def cli(args: argparse.Namespace):
         raw_transform=callable_raw_transform,
         label_transform=callable_label_transform,
         sampler=MinInstanceSampler(min_num_instances=2),
-        max_sampling_attempts=500,
-        min_size=2,
+        max_sampling_attempts=1000,
+        min_size=1,
         is_multi_tensor=False,
     )
     
