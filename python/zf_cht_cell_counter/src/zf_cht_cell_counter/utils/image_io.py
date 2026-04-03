@@ -143,11 +143,21 @@ def path_to_np_rgbconv(
     path: str,
     rgb_to_grey: str = "stdgreyconv",
     aug_type: str = "original",
+    nd2_rgb_index: Optional[str] = None,
+    nd2_bit_depth: Optional[int] = None,
 ) -> np.ndarray:
-
-    img_tensor = decode_image(str(path), mode=ImageReadMode.RGB) # CHW, uint8
-    img_tensor = TF.convert_image_dtype(img_tensor, torch.float32) # CHW, float32 in [0,1]
-
+    if isinstance(nd2_rgb_index, str) and isinstance(nd2_bit_depth, int) and path.lower().endswith(".nd2"):
+        img_np = one_channel_mip_nd2(
+            file=path,
+            nd2_rgb_index=nd2_rgb_index,
+            bit_depth=nd2_bit_depth,
+            out_mode="float01",
+        )
+        img_tensor = TF.to_tensor(img_np)
+    else:
+        img_tensor = decode_image(str(path), mode=ImageReadMode.RGB) # CHW, uint8
+        img_tensor = TF.convert_image_dtype(img_tensor, torch.float32) # CHW, float32 in [0,1]
+        
     if rgb_to_grey not in ("none", "rgb"):
         img_tensor = rgb_to_one_channel(img_tensor, rgb_to_grey) # likely 1HW
 

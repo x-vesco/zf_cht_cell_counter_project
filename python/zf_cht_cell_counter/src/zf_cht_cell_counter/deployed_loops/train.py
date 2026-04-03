@@ -231,7 +231,9 @@ def train_unet(root_dir,
     ## DELETE LATER NEED THIS BUGGING
     debug_weightmap = os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
     debug_weightmap_max = int(os.getenv("ZF_DEBUG_WEIGHTMAP_MAX", "8"))
-
+    require_hspc_weightmap = os.getenv("ZF_REQUIRE_HSPC_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
+    warned_uniform_weightmap = False
+    
     criterion = custom_criterion_loader(
                     mask_type=mask_type,
                     loss_function=loss_function,
@@ -376,6 +378,19 @@ def train_unet(root_dir,
             if mask_type == "hspc":
                 cht_binary = cht_binary.float().to(device)
                 wgt_map = wgt_map.float().to(device)
+                if loss_weightmap_use and not warned_uniform_weightmap:
+                    all_ones = bool(torch.all(wgt_map == 1).item())
+                    has_hspc_annotations = bool(torch.any(mask > 0).item())
+                    if all_ones and has_hspc_annotations:
+                        msg = (
+                            "[WMAP] First HSPC training batch has annotations but all-one weight maps. "
+                            "This usually means *_weight.npy files were not found and ones were substituted "
+                            "for annotated patches."
+                        )
+                        if require_hspc_weightmap:
+                            raise RuntimeError(msg)
+                        print(f"WARNING: {msg}")
+                        warned_uniform_weightmap = True
                 if debug_weightmap and idx < debug_weightmap_max:
                     print(
                         f"[WMAP][train-loop] batch={idx} mask_type={mask_type} "

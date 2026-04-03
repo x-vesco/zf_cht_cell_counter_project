@@ -1,0 +1,2 @@
+[CONFIG] NO_RESCALING=0 USE_GOAL_DIAMETER=1 FINAL_HW=none SCALE_FACTOR=none
+[RUN] model=micro_sam pct=50 goal_diameter=15.0000

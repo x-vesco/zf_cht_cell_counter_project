@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import torch
 from datetime import datetime
+from typing import Optional
 
 from cellpose import dynamics
 
@@ -16,15 +17,22 @@ from scipy.ndimage import distance_transform_edt
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
 from zf_cht_cell_counter.eval.metrics import average_precision
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
-from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv
+from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, rgb_to_one_channel, normalize9999, _load_seg_mask
+from zf_cht_cell_counter.utils.nd2 import one_channel_mip_nd2
 
+  
+## new logic for adding in .nd2 files
 def run_loop(root_dir: str,
              output_dir: str,
              grid: dict,
              img_type: str, 
              save_name: str,
+             nd2_rgb_index: Optional[str] = None,
+             nd2_bit_depth: Optional[int] = None,
              ):
+               
     all_files = os.listdir(root_dir)
+    files_by_lower = {f.lower(): f for f in all_files}
     
     ## monthdayyear str -- first ran on 07-02-2025
     mdy = datetime.now().strftime("%m%d%y")
@@ -41,9 +49,11 @@ def run_loop(root_dir: str,
         else f.removesuffix(".json") if f.endswith(".json")
         else f.removesuffix(".tif") if f.endswith(".tif")
         else f.removesuffix(".png") if f.endswith(".png")
+        else f.removesuffix(".tiff") if f.endswith(".tiff")
+        else f.removesuffix(".nd2") if f.endswith(".nd2")
         else None
         for f in all_files
-        if f.endswith(("_mask.png", ".tif", ".png"))
+        if f.endswith(("_mask.png", ".tif", ".tiff", ".png", ".nd2"))    
     } - {None})
     
     ### RECREATING CELLPOSE's FLOWS
@@ -96,40 +106,35 @@ def run_loop(root_dir: str,
     def to_scalar_float(v):
         a = np.asarray(v)
         return float(a.item()) if a.size == 1 else float(a)
-    
-    def load_seg(seg_cell_path: str):
-        seg_np = np.load(seg_cell_path, allow_pickle=True)
-        if isinstance(seg_np, np.ndarray) and seg_np.dtype == object:
-            seg_np = seg_np.item()
-            seg = seg_np.get("masks", seg_np)
-        else:
-            seg = seg_np
-        return seg
-    
+
+    def resolve_existing_image_path(root_name: str) -> str | None:
+        for ext in (".png", ".tif", ".tiff", ".nd2"):
+            target = f"{root_name}{ext}"
+            exact = os.path.join(root_dir, target)
+            if os.path.exists(exact):
+                return exact
+            match = files_by_lower.get(target.lower())
+            if match is not None:
+                return os.path.join(root_dir, match)
+        return None
+           
     def build_caches(root_names, root_dir, rgb_to_grey_list, aug_type_list):
         seg_cache = {}
         y_probs_cache = {}
         recop_mask_cache = {}
         img_cache = {}
+        img_path_cache = {}
+        
         for root_name in root_names:
-            png_path = os.path.join(root_dir, f"{root_name}.png")
-            tif_path = os.path.join(root_dir, f"{root_name}.tif")
-            tiff_path = os.path.join(root_dir, f"{root_name}.tiff")
-    
-            if os.path.exists(png_path):
-                img_path = png_path
-            elif os.path.exists(tif_path):
-                img_path = tif_path
-            elif os.path.exists(tiff_path):
-                img_path = tiff_path
-            else:
+            img_path = resolve_existing_image_path(root_name)
+            if img_path is None:
                 continue
-    
+
             seg_path = os.path.join(root_dir, f"{root_name}_seg.npy")
             if not os.path.exists(seg_path):
                 continue
     
-            seg = load_seg(seg_path)
+            seg = _load_seg_mask(seg_path)
             seg_cache[root_name] = seg
     
             seg_bin = (seg > 0).astype(np.int32)
@@ -150,30 +155,24 @@ def run_loop(root_dir: str,
             )
             recop_masks = out[0] if isinstance(out, (tuple, list)) else out
             recop_mask_cache[root_name] = recop_masks
-    
+            img_path_cache[root_name] = img_path
+            
         if len(seg_cache) == 0:
             raise ValueError("No valid image + _seg.npy pairs found.")
     
         # cache preprocessed images
         for root_name in seg_cache.keys():
-            png_path = os.path.join(root_dir, f"{root_name}.png")
-            tif_path = os.path.join(root_dir, f"{root_name}.tif")
-            tiff_path = os.path.join(root_dir, f"{root_name}.tiff")
-    
-            if os.path.exists(png_path):
-                img_path = png_path
-            elif os.path.exists(tif_path):
-                img_path = tif_path
-            elif os.path.exists(tiff_path):
-                img_path = tiff_path
-            else:
+            img_path = img_path_cache.get(root_name)
+            if img_path is None:
                 continue
-    
+
             for rgb_to_grey, aug_type in itertools.product(rgb_to_grey_list, aug_type_list):
                 img_cache[(root_name, rgb_to_grey, aug_type)] = path_to_np_rgbconv(
                     path=img_path,
                     rgb_to_grey=rgb_to_grey,
                     aug_type=aug_type,
+                    nd2_rgb_index=nd2_rgb_index,
+                    nd2_bit_depth=nd2_bit_depth,
                 )
     
         return seg_cache, y_probs_cache, recop_mask_cache, img_cache
@@ -310,13 +309,13 @@ def run_loop(root_dir: str,
 
 
 ## expand path - list all files in directory
-uw_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/uw_images_train/full_img_split/train')
-cs_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chem_screen_loop_complete/pick_redXnormalize_originalX5e-5')
-k_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/normalize_originalX3e-4Xstdgreyconv')
+uw_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/labelled/uw_images')
+cs_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen')
+k_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images')
 output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/instance_seg_comp')
 
 uw_grid = {
-        "min_distance_frac_radius": [0.25, 0.5, 0.75],
+        "min_distance_frac_radius": [0.25, 0.5],
         "minsize_frac_area": [0.25, 0.50],
         "thr_relative": [0.1, 0.2, 0.4],
         "rgb_to_grey": ["pick_green", "stdgreyconv"],
@@ -324,7 +323,7 @@ uw_grid = {
         }
         
 ownimg_grid = {
-        "min_distance_frac_radius": [0.25, 0.5, 0.75],
+        "min_distance_frac_radius": [0.25, 0.5],
         "minsize_frac_area": [0.25, 0.50],
         "thr_relative": [0.1, 0.3, 0.5],
         "rgb_to_grey": ["pick_red", "stdgreyconv"],
@@ -335,19 +334,25 @@ run_loop(root_dir=uw_dir,
          output_dir=output_dir,
          grid=uw_grid,
          img_type="uw",
-         save_name="uw"
+         save_name="uw",
+         nd2_rgb_index = "GR",
+         nd2_bit_depth = 12,         
          )
 
 run_loop(root_dir=cs_dir,
          output_dir=output_dir,
          grid=ownimg_grid,
          img_type="chem_screen",
-         save_name="chem_screen"
+         save_name="chem_screen",
+         nd2_rgb_index = None,
+         nd2_bit_depth = None,         
          )
 
 run_loop(root_dir=k_dir,
          output_dir=output_dir,
          grid=ownimg_grid,
          img_type="keyence",
-         save_name="keyence"
+         save_name="keyence",
+         nd2_rgb_index = None,
+         nd2_bit_depth = None,         
          )

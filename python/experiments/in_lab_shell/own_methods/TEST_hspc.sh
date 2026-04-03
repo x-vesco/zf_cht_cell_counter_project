@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=aug_lr_rgb_hspc_keyence
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
@@ -33,7 +33,7 @@ fi
 
 cd "$SRC"
 
-conda run -n "$CONDA_ENV" ZF_DEBUG_WEIGHTMAP=1 ZF_DEBUG_WEIGHTMAP_MAX=12 python -m zf_cht_cell_counter.cli.sweep_train_splits \
+conda run -n "$CONDA_ENV" ZF_DEBUG_WEIGHTMAP=1 ZF_REQUIRE_HSPC_WEIGHTMAP=1 ZF_DEBUG_WEIGHTMAP_MAX=12 python -m zf_cht_cell_counter.cli.sweep_train_splits \
   --config "$KEYENCE_CONFIG" \
   --summary_csv "$KEYENCE_SUMMARY"
 

@@ -281,6 +281,7 @@ class TailDataset(Dataset):
         self.debug_weightmap = os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
         self._debug_weightmap_seen = 0
         self._debug_weightmap_max = int(os.getenv("ZF_DEBUG_WEIGHTMAP_MAX", "8"))
+        self.require_hspc_weightmap = os.getenv("ZF_REQUIRE_HSPC_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
         
         if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = _require_nd2() ## fail fast if needed
@@ -663,6 +664,12 @@ class TailDataset(Dataset):
             wgt_np = np.ascontiguousarray(wgt_np, dtype=np.float32)
             wgt_t = torch.from_numpy(wgt_np.copy()) # HxW (or 1xHxW depending on file)
         else:
+            has_hspc_annotations = bool(torch.any(mask > 0).item()) if mask_type == "hspc" else False
+            if mask_type == "hspc" and self.require_hspc_weightmap and has_hspc_annotations:
+                raise FileNotFoundError(
+                    f"Expected HSPC weight map not found for patch {img_path}. "
+                    f"Missing file: {wgt_npy_path}"
+                )          
             if mask_type == "tail":
                 wgt_t = torch.ones((mask.shape[-2], mask.shape[-1]), dtype=torch.float32)
             else:  # hspc mask is HxW

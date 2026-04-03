@@ -1,2 +1,242 @@
 [CONFIG] NO_RESCALING=0 USE_GOAL_DIAMETER=0 FINAL_HW=none SCALE_FACTOR=none
 [RUN] model=micro_sam pct=noscale goal_diameter=none
+Loaded Dataset: 265 pairs. Example raw=(3, 1770, 1266) mask=(1770, 1266)
+Loaded Dataset: 33 pairs. Example raw=(3, 1999, 1620) mask=(1999, 1620)
+Start fitting for 670 iterations /  10 epochs
+with 67 iterations per epoch
+Training with mixed precision
+Finished training after 10 epochs / 670 iterations.
+The best epoch is number 7.
+Training took 2471.4893090724945 seconds (= 00:41:11 hours)
+[compare_instance_seg] file=B11_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1999, 1620) gt_shape=(1999, 1620) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=B12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1762, 1821) gt_shape=(1762, 1821) pred_is_instance=True gt_ids=15
+[compare_instance_seg] file=B8_1.111111uM_ibrutinib_20x_11082024_red.png pred_shape=(1343, 1753) gt_shape=(1343, 1753) pred_is_instance=True gt_ids=33
+[compare_instance_seg] file=C12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1344, 2017) gt_shape=(1344, 2017) pred_is_instance=True gt_ids=17
+[compare_instance_seg] file=C7_1.111111uM_ibrutinib_20x_10122024_red.png pred_shape=(2506, 1989) gt_shape=(2506, 1989) pred_is_instance=True gt_ids=42
+[compare_instance_seg] file=D11_0.015432uM_gilteritinib_20x_11082024_red.png pred_shape=(1343, 1933) gt_shape=(1343, 1933) pred_is_instance=True gt_ids=31
+[compare_instance_seg] file=D2_08292025.png pred_shape=(1357, 2011) gt_shape=(1357, 2011) pred_is_instance=True gt_ids=64
+[compare_instance_seg] file=D3_1.25uM_gilteritinib_20x_11082024_red.png pred_shape=(1746, 1699) gt_shape=(1746, 1699) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=D6_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(1344, 1668) gt_shape=(1344, 1668) pred_is_instance=True gt_ids=34
+[compare_instance_seg] file=D9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=46
+[compare_instance_seg] file=E10_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1698, 1817) gt_shape=(1698, 1817) pred_is_instance=True gt_ids=52
+[compare_instance_seg] file=E13_0.005144uM_gilteritinib_20x_10122024_red.png pred_shape=(1681, 1542) gt_shape=(1681, 1542) pred_is_instance=True gt_ids=29
+[compare_instance_seg] file=E3_08292025.png pred_shape=(1548, 2708) gt_shape=(1548, 2708) pred_is_instance=True gt_ids=67
+[compare_instance_seg] file=E5_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(2643, 1800) gt_shape=(2643, 1800) pred_is_instance=True gt_ids=53
+[compare_instance_seg] file=F4_08292025.png pred_shape=(1683, 1832) gt_shape=(1683, 1832) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=F8_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=45
+[compare_instance_seg] file=H6_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=43
+[compare_instance_seg] file=I9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=16
+[compare_instance_seg] file=L10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=N10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=N5_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=55
+[compare_instance_seg] file=N9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=P7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=48
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_08.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=44
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_10.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_28.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_42.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=83
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_09.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=110
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_27.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=113
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_38.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_48.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=93
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_51.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=138
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_53.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=56
+Epoch 10: Test Images - AP = 0.000, Recall = 0.000, F1 = 0.000
+Start fitting for 670 iterations /  10 epochs
+with 67 iterations per epoch
+Training with mixed precision
+Finished training after 10 epochs / 670 iterations.
+The best epoch is number 3.
+Training took 2516.883066177368 seconds (= 00:41:57 hours)
+[compare_instance_seg] file=B11_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1999, 1620) gt_shape=(1999, 1620) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=B12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1762, 1821) gt_shape=(1762, 1821) pred_is_instance=True gt_ids=15
+[compare_instance_seg] file=B8_1.111111uM_ibrutinib_20x_11082024_red.png pred_shape=(1343, 1753) gt_shape=(1343, 1753) pred_is_instance=True gt_ids=33
+[compare_instance_seg] file=C12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1344, 2017) gt_shape=(1344, 2017) pred_is_instance=True gt_ids=17
+[compare_instance_seg] file=C7_1.111111uM_ibrutinib_20x_10122024_red.png pred_shape=(2506, 1989) gt_shape=(2506, 1989) pred_is_instance=True gt_ids=42
+[compare_instance_seg] file=D11_0.015432uM_gilteritinib_20x_11082024_red.png pred_shape=(1343, 1933) gt_shape=(1343, 1933) pred_is_instance=True gt_ids=31
+[compare_instance_seg] file=D2_08292025.png pred_shape=(1357, 2011) gt_shape=(1357, 2011) pred_is_instance=True gt_ids=64
+[compare_instance_seg] file=D3_1.25uM_gilteritinib_20x_11082024_red.png pred_shape=(1746, 1699) gt_shape=(1746, 1699) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=D6_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(1344, 1668) gt_shape=(1344, 1668) pred_is_instance=True gt_ids=34
+[compare_instance_seg] file=D9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=46
+[compare_instance_seg] file=E10_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1698, 1817) gt_shape=(1698, 1817) pred_is_instance=True gt_ids=52
+[compare_instance_seg] file=E13_0.005144uM_gilteritinib_20x_10122024_red.png pred_shape=(1681, 1542) gt_shape=(1681, 1542) pred_is_instance=True gt_ids=29
+[compare_instance_seg] file=E3_08292025.png pred_shape=(1548, 2708) gt_shape=(1548, 2708) pred_is_instance=True gt_ids=67
+[compare_instance_seg] file=E5_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(2643, 1800) gt_shape=(2643, 1800) pred_is_instance=True gt_ids=53
+[compare_instance_seg] file=F4_08292025.png pred_shape=(1683, 1832) gt_shape=(1683, 1832) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=F8_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=45
+[compare_instance_seg] file=H6_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=43
+[compare_instance_seg] file=I9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=16
+[compare_instance_seg] file=L10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=N10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=N5_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=55
+[compare_instance_seg] file=N9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=P7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=48
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_08.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=44
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_10.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_28.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_42.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=83
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_09.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=110
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_27.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=113
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_38.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_48.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=93
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_51.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=138
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_53.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=56
+Epoch 20: Test Images - AP = 0.000, Recall = 0.000, F1 = 0.000
+Start fitting for 670 iterations /  10 epochs
+with 67 iterations per epoch
+Training with mixed precision
+Finished training after 10 epochs / 670 iterations.
+The best epoch is number 7.
+Training took 2494.0091898441315 seconds (= 00:41:34 hours)
+[compare_instance_seg] file=B11_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1999, 1620) gt_shape=(1999, 1620) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=B12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1762, 1821) gt_shape=(1762, 1821) pred_is_instance=True gt_ids=15
+[compare_instance_seg] file=B8_1.111111uM_ibrutinib_20x_11082024_red.png pred_shape=(1343, 1753) gt_shape=(1343, 1753) pred_is_instance=True gt_ids=33
+[compare_instance_seg] file=C12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1344, 2017) gt_shape=(1344, 2017) pred_is_instance=True gt_ids=17
+[compare_instance_seg] file=C7_1.111111uM_ibrutinib_20x_10122024_red.png pred_shape=(2506, 1989) gt_shape=(2506, 1989) pred_is_instance=True gt_ids=42
+[compare_instance_seg] file=D11_0.015432uM_gilteritinib_20x_11082024_red.png pred_shape=(1343, 1933) gt_shape=(1343, 1933) pred_is_instance=True gt_ids=31
+[compare_instance_seg] file=D2_08292025.png pred_shape=(1357, 2011) gt_shape=(1357, 2011) pred_is_instance=True gt_ids=64
+[compare_instance_seg] file=D3_1.25uM_gilteritinib_20x_11082024_red.png pred_shape=(1746, 1699) gt_shape=(1746, 1699) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=D6_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(1344, 1668) gt_shape=(1344, 1668) pred_is_instance=True gt_ids=34
+[compare_instance_seg] file=D9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=46
+[compare_instance_seg] file=E10_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1698, 1817) gt_shape=(1698, 1817) pred_is_instance=True gt_ids=52
+[compare_instance_seg] file=E13_0.005144uM_gilteritinib_20x_10122024_red.png pred_shape=(1681, 1542) gt_shape=(1681, 1542) pred_is_instance=True gt_ids=29
+[compare_instance_seg] file=E3_08292025.png pred_shape=(1548, 2708) gt_shape=(1548, 2708) pred_is_instance=True gt_ids=67
+[compare_instance_seg] file=E5_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(2643, 1800) gt_shape=(2643, 1800) pred_is_instance=True gt_ids=53
+[compare_instance_seg] file=F4_08292025.png pred_shape=(1683, 1832) gt_shape=(1683, 1832) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=F8_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=45
+[compare_instance_seg] file=H6_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=43
+[compare_instance_seg] file=I9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=16
+[compare_instance_seg] file=L10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=N10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=N5_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=55
+[compare_instance_seg] file=N9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=P7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=48
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_08.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=44
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_10.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_28.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_42.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=83
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_09.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=110
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_27.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=113
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_38.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_48.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=93
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_51.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=138
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_53.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=56
+Epoch 30: Test Images - AP = 0.000, Recall = 0.000, F1 = 0.000
+Start fitting for 670 iterations /  10 epochs
+with 67 iterations per epoch
+Training with mixed precision
+Finished training after 10 epochs / 670 iterations.
+The best epoch is number 9.
+Training took 2553.444794654846 seconds (= 00:42:33 hours)
+[compare_instance_seg] file=B11_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1999, 1620) gt_shape=(1999, 1620) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=B12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1762, 1821) gt_shape=(1762, 1821) pred_is_instance=True gt_ids=15
+[compare_instance_seg] file=B8_1.111111uM_ibrutinib_20x_11082024_red.png pred_shape=(1343, 1753) gt_shape=(1343, 1753) pred_is_instance=True gt_ids=33
+[compare_instance_seg] file=C12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1344, 2017) gt_shape=(1344, 2017) pred_is_instance=True gt_ids=17
+[compare_instance_seg] file=C7_1.111111uM_ibrutinib_20x_10122024_red.png pred_shape=(2506, 1989) gt_shape=(2506, 1989) pred_is_instance=True gt_ids=42
+[compare_instance_seg] file=D11_0.015432uM_gilteritinib_20x_11082024_red.png pred_shape=(1343, 1933) gt_shape=(1343, 1933) pred_is_instance=True gt_ids=31
+[compare_instance_seg] file=D2_08292025.png pred_shape=(1357, 2011) gt_shape=(1357, 2011) pred_is_instance=True gt_ids=64
+[compare_instance_seg] file=D3_1.25uM_gilteritinib_20x_11082024_red.png pred_shape=(1746, 1699) gt_shape=(1746, 1699) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=D6_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(1344, 1668) gt_shape=(1344, 1668) pred_is_instance=True gt_ids=34
+[compare_instance_seg] file=D9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=46
+[compare_instance_seg] file=E10_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1698, 1817) gt_shape=(1698, 1817) pred_is_instance=True gt_ids=52
+[compare_instance_seg] file=E13_0.005144uM_gilteritinib_20x_10122024_red.png pred_shape=(1681, 1542) gt_shape=(1681, 1542) pred_is_instance=True gt_ids=29
+[compare_instance_seg] file=E3_08292025.png pred_shape=(1548, 2708) gt_shape=(1548, 2708) pred_is_instance=True gt_ids=67
+[compare_instance_seg] file=E5_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(2643, 1800) gt_shape=(2643, 1800) pred_is_instance=True gt_ids=53
+[compare_instance_seg] file=F4_08292025.png pred_shape=(1683, 1832) gt_shape=(1683, 1832) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=F8_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=45
+[compare_instance_seg] file=H6_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=43
+[compare_instance_seg] file=I9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=16
+[compare_instance_seg] file=L10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=N10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=N5_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=55
+[compare_instance_seg] file=N9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=P7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=48
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_08.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=44
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_10.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_28.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_42.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=83
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_09.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=110
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_27.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=113
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_38.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_48.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=93
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_51.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=138
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_53.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=56
+Epoch 40: Test Images - AP = 0.000, Recall = 0.000, F1 = 0.000
+Start fitting for 670 iterations /  10 epochs
+with 67 iterations per epoch
+Training with mixed precision
+Finished training after 10 epochs / 670 iterations.
+The best epoch is number 5.
+Training took 2676.75146484375 seconds (= 00:44:37 hours)
+[compare_instance_seg] file=B11_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1999, 1620) gt_shape=(1999, 1620) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=B12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1762, 1821) gt_shape=(1762, 1821) pred_is_instance=True gt_ids=15
+[compare_instance_seg] file=B8_1.111111uM_ibrutinib_20x_11082024_red.png pred_shape=(1343, 1753) gt_shape=(1343, 1753) pred_is_instance=True gt_ids=33
+[compare_instance_seg] file=C12_0.123457uM_ibrutinib_20x_11082024_red.png pred_shape=(1344, 2017) gt_shape=(1344, 2017) pred_is_instance=True gt_ids=17
+[compare_instance_seg] file=C7_1.111111uM_ibrutinib_20x_10122024_red.png pred_shape=(2506, 1989) gt_shape=(2506, 1989) pred_is_instance=True gt_ids=42
+[compare_instance_seg] file=D11_0.015432uM_gilteritinib_20x_11082024_red.png pred_shape=(1343, 1933) gt_shape=(1343, 1933) pred_is_instance=True gt_ids=31
+[compare_instance_seg] file=D2_08292025.png pred_shape=(1357, 2011) gt_shape=(1357, 2011) pred_is_instance=True gt_ids=64
+[compare_instance_seg] file=D3_1.25uM_gilteritinib_20x_11082024_red.png pred_shape=(1746, 1699) gt_shape=(1746, 1699) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=D6_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(1344, 1668) gt_shape=(1344, 1668) pred_is_instance=True gt_ids=34
+[compare_instance_seg] file=D9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=46
+[compare_instance_seg] file=E10_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1698, 1817) gt_shape=(1698, 1817) pred_is_instance=True gt_ids=52
+[compare_instance_seg] file=E13_0.005144uM_gilteritinib_20x_10122024_red.png pred_shape=(1681, 1542) gt_shape=(1681, 1542) pred_is_instance=True gt_ids=29
+[compare_instance_seg] file=E3_08292025.png pred_shape=(1548, 2708) gt_shape=(1548, 2708) pred_is_instance=True gt_ids=67
+[compare_instance_seg] file=E5_0.416667uM_gilteritinib_20x_11082024_red.png pred_shape=(2643, 1800) gt_shape=(2643, 1800) pred_is_instance=True gt_ids=53
+[compare_instance_seg] file=F4_08292025.png pred_shape=(1683, 1832) gt_shape=(1683, 1832) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=F8_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=45
+[compare_instance_seg] file=H6_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=43
+[compare_instance_seg] file=I9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=16
+[compare_instance_seg] file=L10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=N10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=40
+[compare_instance_seg] file=N5_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=55
+[compare_instance_seg] file=N9_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=28
+[compare_instance_seg] file=P7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=48
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_08.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=44
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_10.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_28.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_42.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=83
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_09.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=110
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_27.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=113
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_38.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_48.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=93
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_51.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=138
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_53.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=56
+Epoch 50: Test Images - AP = 0.000, Recall = 0.000, F1 = 0.000
+Early stopping at epoch 50 (F1 = 0) (no F1 improvement for 5 checks).
+[compare_instance_seg] file=B13_0.041152uM_ibrutinib_20x_11082024_red.png pred_shape=(1486, 1808) gt_shape=(1486, 1808) pred_is_instance=True gt_ids=33
+[compare_instance_seg] file=B5_08292025.png pred_shape=(1797, 1486) gt_shape=(1797, 1486) pred_is_instance=True gt_ids=23
+[compare_instance_seg] file=B5_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=66
+[compare_instance_seg] file=B6_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=56
+[compare_instance_seg] file=B7_1.111111uM_ibrutinib_20x_10122024_red.png pred_shape=(1522, 2967) gt_shape=(1522, 2967) pred_is_instance=True gt_ids=31
+[compare_instance_seg] file=B7_1.111111uM_ibrutinib_20x_11082024_red.png pred_shape=(1671, 1526) gt_shape=(1671, 1526) pred_is_instance=True gt_ids=39
+[compare_instance_seg] file=C11_0.123457uM_ibrutinib_20x_10122024_red.png pred_shape=(1746, 1341) gt_shape=(1746, 1341) pred_is_instance=True gt_ids=55
+[compare_instance_seg] file=C7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=21
+[compare_instance_seg] file=D10_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1999, 1255) gt_shape=(1999, 1255) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=D10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=44
+[compare_instance_seg] file=D3_08292025.png pred_shape=(1683, 1862) gt_shape=(1683, 1862) pred_is_instance=True gt_ids=61
+[compare_instance_seg] file=E10_08292025.png pred_shape=(1818, 1784) gt_shape=(1818, 1784) pred_is_instance=True gt_ids=82
+[compare_instance_seg] file=E11_0.015432uM_gilteritinib_20x_11082024_red.png pred_shape=(2998, 1621) gt_shape=(2998, 1621) pred_is_instance=True gt_ids=37
+[compare_instance_seg] file=E6_0.416667uM_gilteritinib_20x_10122024_red.png pred_shape=(1344, 1707) gt_shape=(1344, 1707) pred_is_instance=True gt_ids=29
+[compare_instance_seg] file=E9_0.046296uM_gilteritinib_20x_11082024_red.png pred_shape=(1595, 2680) gt_shape=(1595, 2680) pred_is_instance=True gt_ids=50
+[compare_instance_seg] file=H9_08292025.png pred_shape=(1352, 1949) gt_shape=(1352, 1949) pred_is_instance=True gt_ids=47
+[compare_instance_seg] file=J10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=21
+[compare_instance_seg] file=J7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=16
+[compare_instance_seg] file=L8_08292025.png pred_shape=(1792, 1816) gt_shape=(1792, 1816) pred_is_instance=True gt_ids=26
+[compare_instance_seg] file=M2_08292025.png pred_shape=(1352, 1782) gt_shape=(1352, 1782) pred_is_instance=True gt_ids=42
+[compare_instance_seg] file=M7_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=58
+[compare_instance_seg] file=O10_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=38
+[compare_instance_seg] file=P8_12092025.png pred_shape=(1806, 1806) gt_shape=(1806, 1806) pred_is_instance=True gt_ids=37
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_03.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=73
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_05.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=17
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_24.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=39
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_33.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_48.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=41
+[compare_instance_seg] file=runx_mcherry_inX_mtd_72hpf_06242024_red_49.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=65
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_06.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=45
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_34.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=51
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_39.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=61
+[compare_instance_seg] file=runx_mcherry_inX_mtd_96hpf_07022024_red_41.png pred_shape=(480, 640) gt_shape=(480, 640) pred_is_instance=True gt_ids=99
+[INFO] wrote: /home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/gen_swp/full_img/combined/micro_sam_noscale/checkpoints/microsam_imgs_vit_b_lm_04022026/run_config.json
+
+[OK] micro_sam_noscale
+[DONE] All runs completed successfully.

@@ -15,8 +15,22 @@ def apply_cht(loss_map: torch.Tensor, cht_mask: Optional[torch.Tensor] = None) -
         return loss_map
     if cht_mask.dim() == loss_map.dim() - 1:
         cht_mask = cht_mask.unsqueeze(1)
-    return loss_map * cht_mask
+    cht_mask = cht_mask.to(dtype=loss_map.dtype, device=loss_map.device)
 
+    # Fallback behavior for empty CHT masks:
+    # if a sample has no CHT-positive pixels, use unmasked loss for that sample
+    # instead of producing an all-zero loss map.
+    sample_has_cht = (cht_mask > 0).flatten(1).any(dim=1)  # [N]
+    if bool(sample_has_cht.all().item()):
+        return loss_map * cht_mask
+    if bool((~sample_has_cht).all().item()):
+        return loss_map
+
+    masked_loss = loss_map * cht_mask
+    view_shape = [loss_map.shape[0]] + [1] * (loss_map.dim() - 1)
+    use_mask = sample_has_cht.view(*view_shape)
+    return torch.where(use_mask, masked_loss, loss_map)
+  
 
 def reduce_with_weightmap(loss_map: torch.Tensor, weightmap: Optional[torch.Tensor] = None) -> torch.Tensor:
 
@@ -68,6 +82,22 @@ class LossWrapper(nn.Module):
         if not self.base_returns_map: ## if false 
             return out
 
+        # if CHT, optimize only inside CHT and normalize
+        # by CHT area - if no ROI, use full-image loss.
+        if cht_mask is not None:
+            if cht_mask.dim() == out.dim() - 1:
+                cht_mask = cht_mask.unsqueeze(1)
+            cm = cht_mask.to(dtype=out.dtype, device=out.device)
+            if bool(torch.any(cm > 0).item()):
+                loss_map = out * cm
+                if weightmap is not None:
+                    if weightmap.dim() == loss_map.dim() - 1:
+                        weightmap = weightmap.unsqueeze(1)
+                    w = weightmap.to(dtype=loss_map.dtype, device=loss_map.device)
+                    loss_map = loss_map * w
+                denom = cm.sum().clamp_min(1.0)
+                return loss_map.sum() / denom
+              
         # map loss: apply ROI + weightmap reduction
         loss_map = apply_cht(out, cht_mask)
         return reduce_with_weightmap(loss_map, weightmap)

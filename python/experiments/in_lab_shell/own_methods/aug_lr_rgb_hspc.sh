@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=aug_lr_rgb_hspc_keyence
+#SBATCH --job-name=aug_b_hspc
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
