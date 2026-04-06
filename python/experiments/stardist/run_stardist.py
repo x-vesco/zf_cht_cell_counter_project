@@ -66,6 +66,7 @@ def run_stardist(input_dir: str,
                             rgb_to_grey=rgb_to_grey,
                             final_hw=final_hw,
                             scale_factor=scale_factor,
+                            model_family="stardist",                            
                             axis="HWC",
                             squeeze_img=True,
                     )

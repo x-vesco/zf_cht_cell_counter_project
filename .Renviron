@@ -1,5 +1,5 @@
 RETICULATE_PYTHON="/workspace/python/anaconda3/envs/tail_label/bin/python"
-GITHUB_PAT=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
+GITHUB_PAT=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
 
 
 ## for access to TissueNet

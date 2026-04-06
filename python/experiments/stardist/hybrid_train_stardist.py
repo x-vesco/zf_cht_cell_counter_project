@@ -10,7 +10,6 @@ import time
 from math import ceil
 from pathlib import Path
 from random import sample
-from shutil import copy2
 from time import gmtime, strftime
 from typing import Optional, Union
 
@@ -48,10 +47,11 @@ from benchmark_comp.benchmark_utils import (
     save_val_preds,
 )
 
-
 def gc_collect():
     gc.collect()
 
+def normalize_stardist_image(img: np.ndarray) -> np.ndarray:
+    return normalize(img, 1, 99.8, axis=(0, 1)).astype(np.float16, copy=False)
 
 def build_tfdata_from_cached_records(cached_records):
     if tf is None:
@@ -145,6 +145,7 @@ def build_split_cache(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        model_family="stardist",        
         axis="HWC",
         squeeze_img=True,
         lazy=True,
@@ -174,7 +175,7 @@ def build_split_cache(
         cht_cache = cache_dir / f"{base_name}_cht.npy"
 
         if not img_cache.exists():
-            np.save(img_cache, normalize(img, 1, 99.8, axis=(0, 1)).astype(np.float16, copy=False))
+            np.save(img_cache, img.astype(np.float16, copy=False))
         if not seg_cache.exists():
             seg_rel = relabel_seg([seg])[0]
             np.save(seg_cache, seg_rel.astype(np.uint8, copy=False))
@@ -199,13 +200,13 @@ def build_split_cache(
     return records
 
 def load_best_weights_if_available(model):
-    best_weights = model.logdir / "weights_best_f1.h5"
-    if best_weights.exists():
-        model.keras_model.load_weights(str(best_weights))
-        print(f"Loaded best F1 checkpoint for validation: {best_weights}")
+    best_path = model.logdir / "weights_best.h5"
+    if best_path.exists():
+        print(f"Loading best weights from: {best_path}")
+        model.load_weights("weights_best.h5")
     else:
-        print("Best F1 checkpoint not found; using current model weights for validation.")
-
+        print("weights_best.h5 not found; keeping current in-memory weights.")
+        
 def eval_split(
     model,
     img_dir: Union[str, Path],
@@ -239,6 +240,7 @@ def eval_split(
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
+            model_family="stardist",            
             axis="HWC",
             squeeze_img=True,
             lazy=True,
@@ -274,7 +276,7 @@ def eval_split(
         raise ValueError(f"partition: {partition} must be test or validation")
 
     for img, seg, cht, path, og_hw in sample_iter:
-        img = normalize(img, 1, 99.8, axis=(0, 1))
+        img = normalize_stardist_image(img)
         pred = model.predict_instances(img, n_tiles=model._guess_n_tiles(img), show_tile_progress=False)[0]
 
         cht_now = cht if use_cht else None
@@ -334,7 +336,7 @@ def stardist_epoch_loop(
     f_one_nonimprove: int = 50,
     val_save_dir: Optional[Union[str, Path]] = None,
     geom_config: Optional[Union[str, Path]] = None,
-    tolerance: float = 0.01,
+    tolerance: float = 1e-12,
     augmenter=None,
     use_gpu: bool = True,
     eager_test_load: bool = False,
@@ -369,6 +371,7 @@ def stardist_epoch_loop(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        model_family="stardist",        
         axis="HWC",
         squeeze_img=True,
         lazy=False,
@@ -376,6 +379,7 @@ def stardist_epoch_loop(
         return_img_paths=False,
         return_og_hw=False,
     )
+    tr_data = [normalize_stardist_image(img) for img in tr_data]
 
     med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
         mask=tr_labels,
@@ -386,12 +390,28 @@ def stardist_epoch_loop(
     print(f"Train: imgs={len(tr_data)} labels={len(tr_labels)}")
     print(f"use_cht={use_cht}")
 
+    validation_split_dir = img_dir / "validation"
+    if validation_split_dir.exists():
+        val_fit_data, val_fit_labels = build_dir_lists(
+            test_dir=validation_split_dir,
+            rgb_to_grey=rgb_to_grey,
+            final_hw=final_hw,
+            scale_factor=scale_factor,
+            axis="HWC",
+            squeeze_img=True,
+            lazy=False,
+            return_cht_seg=False,
+            return_img_paths=False,
+            return_og_hw=False,
+        )
+
     if eager_test_load:
         test_data_full, test_labels_full, test_cht_full, test_paths_full, test_og_hws_full = build_dir_lists(
             test_dir=img_dir / "test",
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
+            model_family="stardist",            
             axis="HWC",
             squeeze_img=True,
             lazy=False,
@@ -400,7 +420,6 @@ def stardist_epoch_loop(
             return_og_hw=True,
         )
         preloaded_test_samples = list(zip(test_data_full, test_labels_full, test_cht_full, test_paths_full, test_og_hws_full))
-        val_fit_tuple = (test_data_full, test_labels_full) if len(test_data_full) > 0 else None
         test_cache_records = None
     else:
         cache_root = output_dir / "stardist_cache"
@@ -413,19 +432,21 @@ def stardist_epoch_loop(
             scale_factor=scale_factor,
         )
         preloaded_test_samples = None
-        if len(test_cache_records) > 0:
-            val_fit_data = [np.load(rec["img_cache"]) for rec in test_cache_records]
-            val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
-            val_fit_tuple = (val_fit_data, val_fit_labels)
-        else:
-            val_fit_tuple = None
 
+    if eager_test_load and len(test_data_full) > 0:
+        val_fit_data = [normalize_stardist_image(img) for img in test_data_full]
+        val_fit_tuple = (val_fit_data, test_labels_full)
+    elif len(test_cache_records) > 0:
+        val_fit_data = [normalize_stardist_image(np.load(rec["img_cache"])) for rec in test_cache_records]
+        val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
+        val_fit_tuple = (val_fit_data, val_fit_labels)
     if val_fit_tuple is None:
         raise ValueError(
             "Validation data is required but no samples were found in "
-            f"'{img_dir / 'test'}'. Ensure the test split contains paired images and labels."
+            f" {img_dir / 'test'}"
+            "Ensure split contains paired images and labels."
         )
-        
+
     preprocess_seconds = time.perf_counter() - preprocess_start
 
     for ep in epochs:
@@ -523,12 +544,7 @@ def stardist_epoch_loop(
             non_improve = 0
             max_f1 = tot_f1
             tracker.maybe_mark_best(monitored_metric_value=float(tot_f1), maximize=True)
-
-            latest_weights = model.logdir / "weights_now.h5"
-            best_weights = model.logdir / "weights_best_f1.h5"
-            if latest_weights.exists():
-                copy2(latest_weights, best_weights)
-                print(f"Saved new best F1 checkpoint: {best_weights}")
+            print("F1 improved; relying on StarDist-managed weights_best.h5 for best-checkpoint loading.")
         else:
             non_improve += 1
             print(
@@ -738,7 +754,7 @@ def cli(args: argparse.Namespace):
         f_one_nonimprove=args.f_one_nonimprove,
         val_save_dir=args.val_save_dir,
         geom_config=args.geom_config,
-        tolerance=float(0.001),
+        tolerance=float(1e-12),
         augmenter=augmenter,
         use_gpu=use_gpu,
         eager_test_load=args.eager_test_load,

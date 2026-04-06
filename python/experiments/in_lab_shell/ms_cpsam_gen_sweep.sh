@@ -84,6 +84,7 @@ USE_GOAL_DIAMETER="${USE_GOAL_DIAMETER:-1}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
+SPLIT_TYPE="${SPLIT_TYPE:-full_img}"
 SAVE_VAL_PREDS="${SAVE_VAL_PREDS:-1}"
 VAL_SAVE_SUBDIR="${VAL_SAVE_SUBDIR:-validation}"
 GEOM_CONFIG="${GEOM_CONFIG:-}"
@@ -200,8 +201,8 @@ build_common_args() {
     run_tag="noscale"
   fi
 
-  local model_dir="$MODEL_DIR/gen_swp/full_img/${IMG_TYPE}/${model}_${run_tag}"
-  local output_dir="$OUTPUT_DIR/gen_swp/full_img/${IMG_TYPE}/${model}_${run_tag}"
+  local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/${model}_${run_tag}"
+  local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/${model}_${run_tag}"
   local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 

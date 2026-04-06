@@ -311,7 +311,7 @@ def run_loop(root_dir: str,
 ## expand path - list all files in directory
 uw_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/labelled/uw_images')
 cs_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen')
-k_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/keyence_mip_images')
+k_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence')
 output_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/instance_seg_comp')
 
 uw_grid = {
@@ -330,23 +330,23 @@ ownimg_grid = {
         "aug_type": ["original", "normalize_original"],
         }
         
-run_loop(root_dir=uw_dir,
-         output_dir=output_dir,
-         grid=uw_grid,
-         img_type="uw",
-         save_name="uw",
-         nd2_rgb_index = "GR",
-         nd2_bit_depth = 12,         
-         )
-
-run_loop(root_dir=cs_dir,
-         output_dir=output_dir,
-         grid=ownimg_grid,
-         img_type="chem_screen",
-         save_name="chem_screen",
-         nd2_rgb_index = None,
-         nd2_bit_depth = None,         
-         )
+# run_loop(root_dir=uw_dir,
+#          output_dir=output_dir,
+#          grid=uw_grid,
+#          img_type="uw",
+#          save_name="uw",
+#          nd2_rgb_index = "GR",
+#          nd2_bit_depth = 12,         
+#          )
+# 
+# run_loop(root_dir=cs_dir,
+#          output_dir=output_dir,
+#          grid=ownimg_grid,
+#          img_type="chem_screen",
+#          save_name="chem_screen",
+#          nd2_rgb_index = None,
+#          nd2_bit_depth = None,         
+#          )
 
 run_loop(root_dir=k_dir,
          output_dir=output_dir,

@@ -215,55 +215,29 @@ def save_tensor_lists(
     remove_empty: bool = False,
     return_cht_seg: bool = False,
     return_img_paths: bool = False,
-    return_cached_label_paths: bool = False,   
+    return_cached_label_paths: bool = False,
+    return_real_label_paths: bool = False,
     return_og_hw: bool = False,
     lazy: bool = False,
-) -> Union[
-    Tuple[List[torch.Tensor], List[np.ndarray]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[str]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[Tuple[int, int]]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[Tuple[int, int]]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[Tuple[int, int]]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[Tuple[int, int]]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[str], List[str], List[Tuple[int, int]]],
-    Tuple[List[torch.Tensor], List[np.ndarray], List[np.ndarray], List[str], List[str], List[Tuple[int, int]]],
-    ]:
-    """
-    Returns:
-      raws:  list of torch tensors (C,H,W) float16 (optionally normalized)
-      labels: list of numpy arrays (H,W) int32
-      (optional) cht: list of numpy arrays (H,W) uint8 binary (0/1)
-      (optional) img_paths: list of raw image file paths
-      (optional) label_img_paths: list of cached label tif paths
-      (optional) return_og_hw: list of original image HWs
-      Segmentation files are ordered so patch stems like `root_p01`, `root_p02`, ...
-      stay adjacent. This keeps same-root patch predictions together during iteration.
-      If `lazy=True`, returns an iterator of sample tuples instead of materialized lists.
-    """
+):
     search_dir = Path(search_dir).expanduser().resolve()
 
-    # cache dir for label images
     cache_dir = search_dir / "_cache_micro_sam_labels"
     if return_cached_label_paths:
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     seg_paths = sorted(search_dir.glob(f"*{seg_suffix}"), key=lambda p: _patch_sort_key(p, seg_suffix))
 
-    def _iter_samples() -> Iterator[LoadedSample]:
+    def _iter_samples():
         for seg_p in seg_paths:
-            stem = seg_p.name[:-len(seg_suffix)]  # remove "_seg.npy"
-            
-            ## find image
+            stem = seg_p.name[:-len(seg_suffix)]
+
             raw_p: Optional[Path] = None
             for ext in raw_exts:
                 cand = search_dir / f"{stem}{ext}"
                 if not cand.exists():
                     continue
-                  
+
                 if cand.suffix.lower() == ".png":
                     lname = cand.name.lower()
                     if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
@@ -273,7 +247,7 @@ def save_tensor_lists(
 
             if raw_p is None:
                 continue
-              
+
             label_hw_np = _load_seg_npy(seg_p)
 
             if remove_empty and np.count_nonzero(label_hw_np) == 0:
@@ -284,25 +258,22 @@ def save_tensor_lists(
                 cht_path = search_dir / f"{stem}_mask.png"
                 if not cht_path.exists():
                     continue
-                cht = read_mask_png_binary(cht_path)  # (H,W) uint8 0/1
+                cht = read_mask_png_binary(cht_path)
                 if cht.shape != label_hw_np.shape:
                     raise ValueError(
                         f"CHT shape mismatch for {stem}: cht {cht.shape} vs label {label_hw_np.shape}"
                     )
 
-            ## raw tensor from path
-            chw_t = img_rgb_to_tensor(raw_p, device=device, normalize01=normalize01)                    
+            chw_t = img_rgb_to_tensor(raw_p, device=device, normalize01=normalize01)
 
             if label_hw_np.shape != (chw_t.shape[1], chw_t.shape[2]):
-                raise ValueError(              
+                raise ValueError(
                     f"Shape mismatch for {stem}: raw {tuple(chw_t.shape)} vs mask {label_hw_np.shape}"
                 )
 
             cached_label_path: Optional[str] = None
-            # ---- cache label to tif (for default_sam_loader) ----
             if return_cached_label_paths:
                 out_lab = cache_dir / f"{stem}_seg.tif"
-                # choose dtype that won't clip instance IDs
                 mx = int(label_hw_np.max()) if label_hw_np.size else 0
                 if mx <= 255:
                     lab_to_write = label_hw_np.astype(np.uint8, copy=False)
@@ -312,8 +283,10 @@ def save_tensor_lists(
                 cached_label_path = str(out_lab)
 
             img_path = str(raw_p) if return_img_paths else None
+            real_label_path = str(seg_p) if return_real_label_paths else None
             og_hw = (int(chw_t.shape[1]), int(chw_t.shape[2])) if return_og_hw else None
-            yield chw_t, label_hw_np, cht, img_path, cached_label_path, og_hw
+
+            yield chw_t, label_hw_np, cht, img_path, cached_label_path, real_label_path, og_hw
 
     if lazy:
         return _iter_samples()
@@ -323,9 +296,10 @@ def save_tensor_lists(
     cht_nps: List[np.ndarray] = []
     img_paths: List[str] = []
     label_img_paths: List[str] = []
+    real_label_paths: List[str] = []
     og_hws: List[Tuple[int, int]] = []
 
-    for chw_t, label_hw_np, cht, img_path, cached_label_path, og_hw in _iter_samples():    
+    for chw_t, label_hw_np, cht, img_path, cached_label_path, real_label_path, og_hw in _iter_samples():
         chw_t_raws.append(chw_t)
         label_nps.append(label_hw_np)
         if return_cht_seg and cht is not None:
@@ -334,17 +308,25 @@ def save_tensor_lists(
             img_paths.append(img_path)
         if return_cached_label_paths and cached_label_path is not None:
             label_img_paths.append(cached_label_path)
+        if return_real_label_paths and real_label_path is not None:
+            real_label_paths.append(real_label_path)
         if return_og_hw and og_hw is not None:
             og_hws.append(og_hw)
 
     if len(label_nps) == 0:
-        raise RuntimeError(f"No pairs loaded from {search_dir}. Found {len(seg_paths)} seg files")          
-        label_hw_np = _load_seg_npy(seg_p)
-    
+        raise RuntimeError(f"No pairs loaded from {search_dir}. Found {len(seg_paths)} seg files")
+
     print(f"Loaded Dataset: {len(label_nps)} pairs. Example raw={tuple(chw_t_raws[0].shape)} mask={label_nps[0].shape}")
 
-    # ---- returns many diff combos
     if return_og_hw:
+        if return_cht_seg and return_img_paths and return_cached_label_paths and return_real_label_paths:
+            return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths, real_label_paths, og_hws
+        if return_img_paths and return_cached_label_paths and return_real_label_paths:
+            return chw_t_raws, label_nps, img_paths, label_img_paths, real_label_paths, og_hws
+        if return_img_paths and return_real_label_paths:
+            return chw_t_raws, label_nps, img_paths, real_label_paths, og_hws
+        if return_real_label_paths:
+            return chw_t_raws, label_nps, real_label_paths, og_hws
         if return_cht_seg and return_img_paths and return_cached_label_paths:
             return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths, og_hws
         if return_img_paths and return_cached_label_paths:
@@ -356,6 +338,27 @@ def save_tensor_lists(
         if return_img_paths:
             return chw_t_raws, label_nps, img_paths, og_hws
         return chw_t_raws, label_nps, og_hws
+
+    if return_cht_seg and return_img_paths and return_cached_label_paths and return_real_label_paths:
+        return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths, real_label_paths
+    if return_img_paths and return_cached_label_paths and return_real_label_paths:
+        return chw_t_raws, label_nps, img_paths, label_img_paths, real_label_paths
+    if return_img_paths and return_real_label_paths:
+        return chw_t_raws, label_nps, img_paths, real_label_paths
+    if return_real_label_paths:
+        return chw_t_raws, label_nps, real_label_paths
+    if return_cht_seg and return_img_paths and return_cached_label_paths:
+        return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths
+    if return_img_paths and return_cached_label_paths:
+        return chw_t_raws, label_nps, img_paths, label_img_paths
+    if return_cht_seg and return_img_paths:
+        return chw_t_raws, label_nps, cht_nps, img_paths
+    if return_cht_seg:
+        return chw_t_raws, label_nps, cht_nps
+    if return_img_paths:
+        return chw_t_raws, label_nps, img_paths
+    return chw_t_raws, label_nps
+  
 
     if return_cht_seg and return_img_paths and return_cached_label_paths:
         return chw_t_raws, label_nps, cht_nps, img_paths, label_img_paths
@@ -399,11 +402,13 @@ class RawResizeTransform:
         rgb_to_grey: str = "pick_red",
         final_hw: Optional[int] = None,
         scale_factor: Optional[float] = None,
+        model_family: str = "micro_sam",
     ):
         self.rgb_to_grey = rgb_to_grey
         self.final_hw = final_hw
         self.scale_factor = scale_factor
-
+        self.model_family = model_family
+        
     def __call__(self, x: Union[torch.Tensor, np.ndarray]) -> np.ndarray:
         if x.ndim != 3:
             raise ValueError(f"Expected CHW, got {tuple(x.shape)}")
@@ -411,8 +416,7 @@ class RawResizeTransform:
         if isinstance(x, np.ndarray):
             x = torch.from_numpy(x)
 
-        if x.dtype != torch.uint8:
-            x = x.to(torch.uint8)
+        x = x.to(torch.float32)
 
         if self.rgb_to_grey not in ("none", "rgb"):
             x = rgb_to_one_channel(x, self.rgb_to_grey)  
@@ -423,15 +427,43 @@ class RawResizeTransform:
             scale_factor=self.scale_factor,
         )
         if target_hw is not None:
-            x = x.to(torch.float16)
             x = F.interpolate(
                 x.unsqueeze(0), size=target_hw, mode="bilinear", align_corners=False
             ).squeeze(0)
+        family = self.model_family.lower()
+        maxv = float(x.max().item()) if x.numel() > 0 else 0.0
+        minv = float(x.min().item()) if x.numel() > 0 else 0.0
+
+        # micro-sam + cellpose paths use 8-bit
+        if family in {"micro_sam", "microsam", "cellpose_sam", "cellpose"}:
+            if maxv <= 1.0 and minv >= 0.0:
+                x = x * 255.0
+            elif maxv > 255.0 or minv < 0.0:
+                den = max(maxv - minv, 1e-6)
+                x = (x - minv) / den
+                x = x * 255.0
             x = torch.clamp(x, 0.0, 255.0).to(torch.uint8)
+            return x.cpu().numpy()
 
-        return x.cpu().numpy()      
+        # stardist is float-based.
+        if family in {"stardist", "float"}:
+            if maxv > 1.0 or minv < 0.0:
+                if maxv <= 255.0 and minv >= 0.0:
+                    x = x / 255.0
+                else:
+                    den = max(maxv - minv, 1e-6)
+                    x = (x - minv) / den
+            x = torch.clamp(x, 0.0, 1.0).to(torch.float32)
+            return x.cpu().numpy()
+
+        raise ValueError(
+            f"Unknown model_family='{self.model_family}'. "
+            "Expected one of: micro_sam, cellpose_sam, cellpose, stardist."
+        )
+
+        return x.cpu().numpy() 
+      
 ## same resize function
-
 class LabelResizeTransform:
     def __init__(
         self,
@@ -458,20 +490,19 @@ class LabelResizeTransform:
         if target_hw is None:
             out, _, _ = relabel_sequential(y)
         else:
-            yt = torch.from_numpy(np.ascontiguousarray(y)).unsqueeze(0).unsqueeze(0).to(torch.float16)
+            yt = torch.from_numpy(np.ascontiguousarray(y)).unsqueeze(0).unsqueeze(0).to(torch.float32)
             yt = F.interpolate(yt, size=target_hw, mode="nearest")
-            out = yt.squeeze(0).squeeze(0).to(torch.int32).cpu().numpy()
+            out = yt.squeeze(0).squeeze(0).to(torch.uint8).cpu().numpy()
             out, _, _ = relabel_sequential(out)
 
         return out.astype(np.uint8, copy=False)
-      
-
 
 def build_dir_lists(
     test_dir: Union[str, Path],
     rgb_to_grey: str,
     final_hw: Optional[int],
     scale_factor: Optional[float],
+    model_family: str = "micro_sam",    
     axis: str = "CHW",
     squeeze_img: bool = False,
     lazy: bool = False,
@@ -486,11 +517,36 @@ def build_dir_lists(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        model_family=model_family,        
     )
     label_transform = LabelResizeTransform(
         final_hw=final_hw,
         scale_factor=scale_factor,
     )
+
+    def _parse_lazy_sample(sample: Tuple) -> Tuple[torch.Tensor, np.ndarray, Optional[np.ndarray], Optional[str], Optional[Tuple[int, int]]]:
+        """
+        Parse a sample from save_tensor_lists(..., lazy=True).
+        """
+        if len(sample) == 6:
+            img, seg, cht, img_path, _cached_label_path, og_hw = sample
+            return img, seg, cht, img_path, og_hw
+    
+        if len(sample) < 2:
+            raise ValueError(f"Malformed lazy sample: expected at least 2 fields, got {len(sample)}")
+    
+        img = sample[0]
+        seg = sample[1]
+    
+        idx = 2
+        cht = sample[idx] if return_cht_seg and idx < len(sample) else None
+        idx += 1 if return_cht_seg else 0
+    
+        img_path = sample[idx] if return_img_paths and idx < len(sample) else None
+        idx += 1 if return_img_paths else 0
+    
+        og_hw = sample[idx] if return_og_hw and idx < len(sample) else None
+        return img, seg, cht, img_path, og_hw
 
     def _iter_prepped() -> Iterator:
         lazy_samples = save_tensor_lists(
@@ -504,22 +560,13 @@ def build_dir_lists(
         )
 
         for sample in lazy_samples:
-            img = sample[0]
-            seg = sample[1]
-    
-            idx = 2
-            cht = sample[idx] if return_cht_seg else None
-            idx += 1 if return_cht_seg else 0
-    
-            img_path = sample[idx] if return_img_paths else None
-            idx += 1 if return_img_paths else 0
-    
-            # skip cached_label_path slot from save_tensor_lists
-            cached_label_path = sample[idx]
-            idx += 1
-    
-            og_hw = sample[idx] if return_og_hw else None
-    
+
+            img, seg, cht, img_path, og_hw = _parse_lazy_sample(sample)
+
+            if return_og_hw and og_hw is None:
+                # fallback for older/compact tuple formats where og_hw may be omitted
+                og_hw = (int(seg.shape[0]), int(seg.shape[1]))
+                
             img = raw_transform(img)
             if axis == "HWC":
                 img = np.transpose(img, (1, 2, 0))
@@ -672,6 +719,7 @@ def create_inference_lists(
         rgb_to_grey: str,
         final_hw: Optional[int], 
         scale_factor: Optional[float],
+        model_family: str = "micro_sam",        
         axis: str = "CHW",
         squeeze_img: bool = False,
         exclude_png_suffixes: tuple = ("_mask.png", "_croprot.png", "_full.png"),
@@ -727,6 +775,7 @@ def create_inference_lists(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,    
         scale_factor=scale_factor,
+        model_family=model_family,        
     )
 
     all_img_paths = list_images(inf_dir, exclude_png_suffixes=exclude_png_suffixes)
@@ -736,9 +785,7 @@ def create_inference_lists(
     for p in all_img_paths:
         chw_t = img_rgb_to_tensor(p, device=None, normalize01=False)
         H0, W0 = int(chw_t.shape[1]), int(chw_t.shape[2])
-        img_np = raw_transform(chw_t)  # CHW numpy
-        
-        img = raw_transform(img_np)
+        img = raw_transform(chw_t)  # CHW numpy
         if axis == "HWC":
             img = np.transpose(img, (1,2,0))
         if squeeze_img and img.ndim == 3:

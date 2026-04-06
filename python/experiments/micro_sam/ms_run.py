@@ -96,6 +96,7 @@ def run_inference(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        model_family="micro_sam",        
     )
 
     exclude_png_suffixes = ("_mask.png", "_croprot.png", "_full.png")

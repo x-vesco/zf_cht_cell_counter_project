@@ -62,6 +62,7 @@ def run_SAM(*, run_json: Path, input_dir: Path):
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        model_family="cellpose_sam",        
         axis="HWC",
         squeeze_img=True,
     )

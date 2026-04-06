@@ -128,6 +128,7 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
+            model_family="micro_sam",            
             axis="HWC",
             squeeze_img=True,
             lazy=lazy_eval,
@@ -197,7 +198,7 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
             partition="validation",
         )
  
-    del inst_dfs
+    del inst_dfs, predictor, segmenter
     clear_cuda_memory()
     return inst_df
 
@@ -218,7 +219,7 @@ def microsam_epoch_loop(img_dir: str,
                         max_epochs: int = 500,
                         epoch_interval: int = 10,
                         f_one_nonimprove: int = 50,
-                        tolerance: float = 0.01,
+                        tolerance: float = 1e-12,
                         train_instance_segmentation: bool = True, 
                         use_cht: bool = True,
                         prune_tb_events: bool = False,
@@ -269,7 +270,6 @@ def microsam_epoch_loop(img_dir: str,
     ## declaring device 
     device = "cuda" if torch.cuda.is_available() else "cpu"  # the device/GPU used for training
                                                 
-
     preprocess_seconds = time.perf_counter() - preprocess_start
 
     tracker = TrainingMetricsTracker(
@@ -296,6 +296,7 @@ def microsam_epoch_loop(img_dir: str,
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
+            model_family="micro_sam",            
             axis="HWC",
             squeeze_img=True,
             lazy=False,
@@ -540,6 +541,27 @@ def build_parser() -> argparse.ArgumentParser:
                         help="""Where CHT and patchwise dims to create full-size stitched""")
     return parser
 
+def _load_split_paths(split_dir: Path) -> tuple[list[str], list[str]]:
+    """
+    Resolve image + cached label paths for a split using exactly the same options
+    across train and test loading.
+    """
+    _, _, img_paths, label_img_paths = save_tensor_lists(
+        search_dir=split_dir,
+        normalize01=False,
+        remove_empty=True,
+        return_img_paths=True,
+        return_cached_label_paths=True,
+        return_og_hw=False,
+    )
+    if len(img_paths) != len(label_img_paths):
+        raise RuntimeError(
+            f"Split {split_dir} has mismatched image/label paths: "
+            f"{len(img_paths)} images vs {len(label_img_paths)} labels."
+        )
+    return img_paths, label_img_paths
+
+
 ### ------------------------ command-line tool ------------------------------- 
 def cli(args: argparse.Namespace):
     # normalize paths
@@ -584,11 +606,16 @@ def cli(args: argparse.Namespace):
         scale_factor = args.scale_factor
         med_cell_area = 9
         ninety_five_perc_area = 18
-  
+    
+    ## any crop where we have reasonable cell fragments
+    MIN_FRAC_CELLSIZE = max(1, round(float(med_cell_area) * 0.4))
+    shared_sampler = MinInstanceSampler(min_num_instances=2, min_size=MIN_FRAC_CELLSIZE)
+
     callable_raw_transform = RawResizeTransform(
                                 rgb_to_grey=args.rgb_to_grey,
                                 final_hw=args.final_hw,       
                                 scale_factor=scale_factor,
+                                model_family="micro_sam",                                
     )
     
     callable_label_transform = LabelResizeTransform(
@@ -596,24 +623,12 @@ def cli(args: argparse.Namespace):
                                 scale_factor=scale_factor,
     )
 
-    _, _, train_img_paths, train_label_img_paths = save_tensor_lists(
-        search_dir=img_dir / "train",
-        normalize01=False,
-        remove_empty=True,
-        return_img_paths=True,
-        return_cached_label_paths=True,
-        return_og_hw=False,
-    )
-    
-    _, _, test_img_paths, test_label_img_paths = save_tensor_lists(
-        search_dir=img_dir / "test",
-        normalize01=False,
-        remove_empty=True,
-        return_img_paths=True,
-        return_cached_label_paths=True,
-        return_og_hw=False,
-    )
-        
+
+    train_img_paths, train_label_img_paths = _load_split_paths(img_dir / "train")
+    test_img_paths, test_label_img_paths = _load_split_paths(img_dir / "test")
+    print(f"TRAIN IMAGE PATHS {train_img_paths[:5]}")
+    print(f"TRAIN LABEL PATHS {train_label_img_paths[:5]}")
+
     train_loader = sam_training.default_sam_loader(
         raw_paths=train_img_paths,
         raw_key=None,
@@ -626,9 +641,9 @@ def cli(args: argparse.Namespace):
         shuffle=True,
         raw_transform=callable_raw_transform,
         label_transform=callable_label_transform,
-        sampler=MinInstanceSampler(min_num_instances=2),
+        sampler=shared_sampler,
         max_sampling_attempts=1000,
-        min_size=1,
+        min_size=MIN_FRAC_CELLSIZE,
         is_multi_tensor=False,
     )
     
@@ -641,12 +656,12 @@ def cli(args: argparse.Namespace):
         patch_shape=patch_shape,
         batch_size=args.batch_size,
         is_seg_dataset=True,
-        shuffle=True,
+        shuffle=False,
         raw_transform=callable_raw_transform,
         label_transform=callable_label_transform,
-        sampler=MinInstanceSampler(min_num_instances=2),
+        sampler=shared_sampler,
         max_sampling_attempts=1000,
-        min_size=1,
+        min_size=MIN_FRAC_CELLSIZE,
         is_multi_tensor=False,
     )
     

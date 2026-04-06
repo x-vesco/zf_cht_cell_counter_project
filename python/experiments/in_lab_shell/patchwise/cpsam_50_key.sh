@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=TEST_ms_50_key
+#SBATCH --job-name=cpsam_50_key
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:blackwell:1
+#SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=24
-#SBATCH --mem=240G
+#SBATCH --mem=120G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -13,18 +13,15 @@
 ##SBATCH --mail-user=vesco.16@osu.edu
 
 set -euo pipefail
-mkdir -p logs
 
 export PERCENTS="50"
 export NO_CHT=1
 export IMG_TYPE=keyence
-# export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split'
-export MODEL="micro_sam"
-
-export F_ONE_NONIMPROVE=2
-export MAX_EPOCHS=5
-export EPOCH_INTERVAL=1
-export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/keyence_fulltrain/full_img_split'
+export SPLIT_TYPE=patches
+export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches'
+export MODEL="cellpose_sam"
+export CELLPOSE_GENERALIST_BATCH_SIZE=8
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg

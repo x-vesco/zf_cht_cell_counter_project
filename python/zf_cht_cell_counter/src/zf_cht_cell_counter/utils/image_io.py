@@ -11,6 +11,7 @@ import torchvision.transforms as T
 import torchvision.transforms.functional as TF
 
 from zf_cht_cell_counter.utils.nd2 import one_channel_mip_nd2
+TEST_NEW_HSPC_AUG=True
 
 def normalize9999(
     X,
@@ -193,16 +194,30 @@ def apply_photometric_jitter(
         mask_max = float(np.asarray(mask_patch).max())
 
     if is_hspcs:
-        if mask_max == 0.0:
-            if random.random() < 0.3:
-                image_patch = TF.adjust_brightness(image_patch, random.uniform(0.97, 1.03))
+        if TEST_NEW_HSPC_AUG:
+            if mask_max == 0.0:
+                if random.random() < 0.3:
+                    image_patch = TF.adjust_brightness(image_patch, random.uniform(0.97, 1.03))
+            else:
+                if random.random() < 0.8:
+                    image_patch = TF.adjust_brightness(image_patch, random.uniform(0.85, 1.15))
+                if random.random() < 0.8:
+                    image_patch = TF.adjust_contrast(image_patch, random.uniform(0.85, 1.15))
+                if random.random() < 0.3:
+                    image_patch = TF.adjust_gamma(image_patch, gamma=random.uniform(0.90, 1.10))
+                if image_patch.shape[0] == 3 and random.random() < 0.3:
+                    image_patch = TF.adjust_saturation(image_patch, random.uniform(0.95, 1.08))
         else:
-            if random.random() < 0.5:
-                image_patch = TF.adjust_brightness(image_patch, random.uniform(0.92, 1.08))
-            if random.random() < 0.5:
-                image_patch = TF.adjust_contrast(image_patch, random.uniform(0.92, 1.08))
-            if random.random() < 0.3:
-                image_patch = TF.adjust_gamma(image_patch, gamma=random.uniform(0.95, 1.07))
+            if mask_max == 0.0:
+                if random.random() < 0.3:
+                    image_patch = TF.adjust_brightness(image_patch, random.uniform(0.97, 1.03))
+            else:
+                if random.random() < 0.5:
+                    image_patch = TF.adjust_brightness(image_patch, random.uniform(0.92, 1.08))
+                if random.random() < 0.5:
+                    image_patch = TF.adjust_contrast(image_patch, random.uniform(0.92, 1.08))
+                if random.random() < 0.3:
+                    image_patch = TF.adjust_gamma(image_patch, gamma=random.uniform(0.95, 1.07))
     else:
         if random.random() < 0.8:
             image_patch = TF.adjust_brightness(image_patch, random.uniform(0.8, 1.2))

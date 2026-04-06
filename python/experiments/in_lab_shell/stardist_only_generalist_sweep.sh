@@ -16,7 +16,7 @@ fi
 IMG_DIR="$(realpath "$IMG_DIR_INPUT")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-MODEL_DIR="/workspace/ai_imaging_models/models"
+MODEL_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models"
 OUTPUT_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output"
 
 MAX_EPOCHS="${MAX_EPOCHS:-500}"
@@ -30,10 +30,13 @@ NO_CHT="${NO_CHT:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
+SPLIT_TYPE="${SPLIT_TYPE:-full_img}"
 SAVE_VAL_PREDS="${SAVE_VAL_PREDS:-1}"
 VAL_SAVE_SUBDIR="${VAL_SAVE_SUBDIR:-validation}"
 STARDIST_EAGER_TEST_LOAD="${STARDIST_EAGER_TEST_LOAD:-0}"
 NO_RESCALING="${NO_RESCALING:-0}"
+VAL_SAVE_SUBDIR="${VAL_SAVE_SUBDIR:-validation}"
+GEOM_CONFIG="${GEOM_CONFIG:-}"
 
 if [[ "$NO_RESCALING" =~ ^(1|yes|true)$ ]]; then
   USE_GOAL_DIAMETER=0
@@ -63,8 +66,8 @@ run_one() {
   fi
 
 
-  local model_dir="$MODEL_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${run_tag}"
-  local output_dir="$OUTPUT_DIR/gen_swp/full_img/${IMG_TYPE}/stardist_${run_tag}"
+  local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/stardist_${run_tag}"
+  local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/stardist_${run_tag}"
   local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 
@@ -96,6 +99,9 @@ run_one() {
   fi
   if [[ "$STARDIST_EAGER_TEST_LOAD" =~ ^(1|yes|true)$ ]]; then
     common_args+=(--eager_test_load)
+  fi
+  if [[ -n "$GEOM_CONFIG" ]]; then
+    args+=(--geom_config "$GEOM_CONFIG")
   fi
 
   local cmd=(

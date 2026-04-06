@@ -269,6 +269,7 @@ def _run_tail_combo(
     run_large_finetune = _to_bool(merged.get("run_large_finetune", True))
     all_split_root = Path(merged.get("all_img_split_dir", root_dir / "all_img_split")).expanduser().resolve()
     full_split_root = Path(merged.get("full_img_split_dir", root_dir / "full_img_split")).expanduser().resolve()
+    large_split_root = Path(merged.get("large_img_split_dir", root_dir / "large_img_split")).expanduser().resolve()    
     existing_split_roots = [p for p in (full_split_root, all_split_root) if p.is_dir()]
     src_split_root = existing_split_roots[0] if existing_split_roots else all_split_root
     split_cutoff = chosen_split_cutoff
@@ -359,12 +360,11 @@ def _run_tail_combo(
                             shutil.copy2(fp, dst / fp.name)
                         seen_stems.add(stem)
                         
-
             has_large = bool(has_large and run_large_finetune)
         else:
             full_split_dir = src_split_root
-            large_split_dir = None
-            has_large = False
+            large_split_dir = large_split_root if large_split_root.is_dir() else None
+            has_large = bool(large_split_dir is not None and run_large_finetune)
 
         common_train_kwargs = {
             "aug_type": merged.get("aug_type", "original"),

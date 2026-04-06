@@ -45,3 +45,5 @@ def tile_halo_from_patch(patch_shape):
     halo = int(p * 0.125) 
     return (tile, tile), (halo, halo)
 
+
+tile_halo_from_patch((1, 512, 512))
