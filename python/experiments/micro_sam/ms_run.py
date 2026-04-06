@@ -116,6 +116,7 @@ def run_inference(
             predictor=predictor,
             segmenter=segmenter,
             input_path=to_ais_format(img_np),
+            ndim=2,
             tile_shape=tile_shape,
             halo=halo,
         ).astype(np.int32, copy=False)

@@ -120,7 +120,6 @@ def test_unet(model_path,
             "mask_type": mask_type,
             "batch_size": int(batch_size),
             "implementation": implementation,
-            "cellprob_threshold": float(cellprob_threshold),
         },
     )
     processed_images: list[str] = []

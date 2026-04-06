@@ -21,8 +21,8 @@ REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
 KEYENCE_CONFIG="$REPO/python/experiments/training/configs/cht/keyence/cht_k_aug_rgb.json"
 CHEMSCREEN_CONFIG="$REPO/python/experiments/training/configs/cht/chem_screen/cht_cs_aug_rgb.json"
-KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_sweep/cht_training/keyence/cs_summary_cht.csv"
-CHEMSCREEN_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_sweep/cht_training/chem_screen/cs_summary_cht.csv"
+KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/keyence/cs_summary_cht.csv"
+CHEMSCREEN_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/chem_screen/cs_summary_cht.csv"
 CONDA_ENV="zf_cht_cell_counter_test"
 
 unset LD_LIBRARY_PATH

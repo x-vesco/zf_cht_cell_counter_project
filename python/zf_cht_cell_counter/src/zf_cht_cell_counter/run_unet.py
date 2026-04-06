@@ -8,6 +8,8 @@ import numpy as np
 from PIL import Image
 import pandas as pd 
 
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
     parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -236,7 +238,9 @@ def compute_runtime_adjustments(
         p for p in inf_dir.rglob("*")
         if p.is_file()
         and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
-        and not p.name.lower().endswith(("_mask.png", "_full.png", "_cellseg.png"))
+        and not p.name.lower().endswith(("_mask.png", "_full.png", "_cellseg.png")
+        and not is_blocked_model_input_name(p.name)
+        )
     )
 
     for p in input_files:

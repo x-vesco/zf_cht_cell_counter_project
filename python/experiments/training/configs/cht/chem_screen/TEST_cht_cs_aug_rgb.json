@@ -17,7 +17,6 @@
   "needs_interpol": false,
   "implementation": "Unet",
   "weighted_BCEWithLogitsLoss": true,
-  "aug_type": ["original", "original_rotation"],
-  "rgb_to_grey": ["pick_red"]
-  )
+  "aug_type": "original",
+  "rgb_to_grey": "pick_red"
 }

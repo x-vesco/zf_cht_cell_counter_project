@@ -12,6 +12,8 @@ R/regenerated_git_commands.R
 inst/data-raw/git_commands.R
 inst/data-raw/regenerated_git_commands.R
 *.png
+*.out
+*.err
 *.pdf
 *_flows.tif
 .quarto

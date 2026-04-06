@@ -24,6 +24,7 @@ sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel
 from zf_cht_cell_counter.utils.viz import map_tp_fp_fn
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 ## loading for the other generalist inference runs
 from zf_cht_cell_counter.utils.measure_compute import (
@@ -61,6 +62,15 @@ def _ensure_writable(a: np.ndarray) -> np.ndarray:
     if (not a.flags.writeable) or (not a.flags["C_CONTIGUOUS"]):
         a = np.array(a, copy=True, order="C")
     return a
+
+def _is_blocked_stem(stem: str) -> bool:
+    """
+    Treat flow-derived stems (e.g. *_flows) as blocked regardless of raw extension.
+    """
+    return any(
+        is_blocked_model_input_name(f"{stem}{ext}")
+        for ext in (".tif", ".tiff", ".png")
+    )
 
 ## expects CHW returns binary uint8
 def read_mask_png_binary(path: Union[str, Path]) -> np.ndarray:
@@ -209,7 +219,7 @@ def save_tensor_lists(
     search_dir: Union[str, Path],
     raw_exts: Tuple[str, ...] = (".tif", ".tiff", ".TIF", ".TIFF", ".png", ".PNG"),
     seg_suffix: str = "_seg.npy",
-    exclude_png_suffixes: Tuple[str, ...] = ("_mask.png", "_cropprot.png", "_full.png"),
+    exclude_png_suffixes: Tuple[str, ...] = ("_mask.png", "_croprot.png", "_full.png"),
     device=None,
     normalize01: bool = True,
     remove_empty: bool = False,
@@ -231,13 +241,18 @@ def save_tensor_lists(
     def _iter_samples():
         for seg_p in seg_paths:
             stem = seg_p.name[:-len(seg_suffix)]
-
+            if _is_blocked_stem(stem):
+                continue
+              
             raw_p: Optional[Path] = None
             for ext in raw_exts:
                 cand = search_dir / f"{stem}{ext}"
                 if not cand.exists():
                     continue
 
+                if is_blocked_model_input_name(cand.name):
+                    continue
+                  
                 if cand.suffix.lower() == ".png":
                     lname = cand.name.lower()
                     if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
@@ -528,6 +543,10 @@ def build_dir_lists(
         """
         Parse a sample from save_tensor_lists(..., lazy=True).
         """
+        if len(sample) >= 7:
+            img, seg, cht, img_path, _cached_label_path, _real_label_path, og_hw = sample
+            return img, seg, cht, img_path, og_hw
+          
         if len(sample) == 6:
             img, seg, cht, img_path, _cached_label_path, og_hw = sample
             return img, seg, cht, img_path, og_hw
@@ -642,7 +661,9 @@ def list_images(
         lname = p.name.lower()
         if any(lname.endswith(sfx.lower()) for sfx in exclude_png_suffixes):
             continue
-
+        if is_blocked_model_input_name(p.name):
+            continue
+          
         paths.append(p)
 
     return paths
@@ -892,13 +913,13 @@ def save_val_preds(
             copy2(mask_p, save_dir / mask_p.name)
             
 def annot_agree_recreate(
-    patch_dir: Union[Path, str],
+    patch_dir: Optional[Union[Path, str]],
     geom_config: Optional[Union[Path, str]] = None,
     partition: str = "validation",
 ):
     import json
     
-    if geom_config is None:
+    if geom_config is None or patch_dir is None:
         return None
 
     patch_dir = Path(patch_dir).expanduser().resolve()

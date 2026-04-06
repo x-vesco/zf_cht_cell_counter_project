@@ -34,6 +34,7 @@ from zf_cht_cell_counter.utils.viz import (
     save_gt_png,
     save_rgb_png
 )
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 ## plotting hyperperams 
 PATCH_CMAP = "tab20"
@@ -320,8 +321,9 @@ def dir_image_proc_cht(root_dir,
       else f.split(".tif")[0] if f.endswith(".tif") 
       else None
       for f in all_files
-      if f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif")
-  ))
+      if (f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif"))
+      and not is_blocked_model_input_name(f)
+      ))
   
   # directory to store info from regions calculation
   cht_info = {}

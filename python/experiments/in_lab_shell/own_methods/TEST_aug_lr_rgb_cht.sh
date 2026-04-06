@@ -35,9 +35,9 @@ fi
 cd "$SRC"
 
 conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
-  --config "$KEYENCE_CONFIG" \
-  --summary_csv "$KEYENCE_SUMMARY"
-
-conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
   --config "$CHEMSCREEN_CONFIG" \
   --summary_csv "$CHEMSCREEN_SUMMARY"
+
+# conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
+#   --config "$KEYENCE_CONFIG" \
+#   --summary_csv "$KEYENCE_SUMMARY"

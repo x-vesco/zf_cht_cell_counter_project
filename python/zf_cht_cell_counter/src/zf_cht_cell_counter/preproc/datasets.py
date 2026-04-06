@@ -22,7 +22,7 @@ from zf_cht_cell_counter.utils.image_io import (
 )
                                                
 from zf_cht_cell_counter.utils.nd2 import _require_nd2, resolve_nd2_rgb_to_grey
-
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 def size_filter(path, cutoff_small, cutoff_large, direction):
     """
@@ -196,7 +196,7 @@ class InferenceDataset(Dataset):
             return image_paths
         ## sorting for all other file types    
         for fname in files:
-            if fname.endswith("_mask.png"):
+            if fname.endswith("_mask.png") or is_blocked_model_input_name(fname):
                 continue
             base, ext = os.path.splitext(fname)
             ext = ext.lower()
@@ -347,7 +347,7 @@ class TailDataset(Dataset):
             input_files = sorted(
                 f for f in all_files
                 if f.lower().endswith(".png")
-                and not f.lower().endswith(("_mask.png", "_full.png", "_cellseg.png"))
+                and not is_blocked_model_input_name(f)
             )
     
         if mask_type == "tail":

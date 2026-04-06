@@ -2,8 +2,8 @@
   "dataset": "chem_screen_cht",
   "mask_type": "tail",
   "root_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen",
-  "model_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_sweep/cht_training/chem_screen",
-  "output_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_sweep/cht_training/chem_screen",
+  "model_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_lab_sweep/cht_training/chem_screen",
+  "output_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/chem_screen",
   "split_cutoff": 2048,
   "run_large_finetune": true,
   "train_aug_multiply": 3,
@@ -18,6 +18,5 @@
   "implementation": "Unet",
   "weighted_BCEWithLogitsLoss": true,
   "aug_type": ["original", "original_rotation"],
-  "rgb_to_grey": ["pick_red"]
-  )
+  "rgb_to_grey": "pick_red"
 }

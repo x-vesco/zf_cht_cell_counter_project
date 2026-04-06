@@ -113,7 +113,7 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
         thresholds = np.arange(0.2, 0.95, 0.05).tolist()
         checkpoint_path = str(model_dir / "checkpoints" / checkpoint_name / "best.pt") 
     else:
-        raise ValueError(f"partition: {partition} must be train or test")
+        raise ValueError(f"partition: {partition} must be test or validation")
 
     inst_path = output_dir / f"microsam_validation_{mdy}_inst_metrics.csv"
                         
@@ -169,7 +169,7 @@ def inst_seg_dir_wise(img_dir: Union[str, Path],
             cht_binary=cht_now,
             thresholds=thresholds,
             epoch=epoch,
-            train_test="test",
+            train_test=partition,
             cellprob_thresholds=None,
             med_cell_area=med_cell_area,
             ninety_five_perc_area=ninety_five_perc_area,
@@ -355,9 +355,15 @@ def microsam_epoch_loop(img_dir: str,
             prune_tensorboard_events(model_dir / "logs", keep_latest=1)
             
         inst_dfs.append(inst_df) ## add in stats from instance seg 
-        tot_tp = inst_df["tp"].sum()
-        tot_fp = inst_df["fp"].sum()
-        tot_fn = inst_df["fn"].sum()
+        score_df = inst_df
+        if "threshold" in inst_df.columns:
+            score_df = inst_df[np.isclose(inst_df["threshold"].astype(float), 0.5)]
+            if len(score_df) == 0:
+                score_df = inst_df
+
+        tot_tp = score_df["tp"].sum()
+        tot_fp = score_df["fp"].sum()
+        tot_fn = score_df["fn"].sum()
         del inst_df
 
         tot_prec = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) > 0 else 0

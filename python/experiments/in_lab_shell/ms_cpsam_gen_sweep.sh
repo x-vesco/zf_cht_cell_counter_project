@@ -110,6 +110,17 @@ if [[ -n "${PERCENT:-}" ]]; then
   PERCENTS_STR="${PERCENT}"
 fi
 read -r -a PERCENTS <<< "$PERCENTS_STR"
+CUSTOM_SCALE_TAG=""
+if [[ -n "$SCALE_FACTOR" || -n "$FINAL_HW" ]]; then
+  CUSTOM_SCALE_TAG="custom"
+  if [[ -n "$SCALE_FACTOR" ]]; then
+    CUSTOM_SCALE_TAG+="_sf_${SCALE_FACTOR//[^[:alnum:]]/_}"
+  fi
+  if [[ -n "$FINAL_HW" ]]; then
+    CUSTOM_SCALE_TAG+="_hw_${FINAL_HW//[^[:alnum:]]/_}"
+  fi
+  PERCENTS=("custom")
+fi
 
 if [[ -n "${MODEL:-}" ]]; then
   case "$MODEL_INPUT" in
@@ -138,7 +149,7 @@ if bool_true "$NO_RESCALING"; then
   FINAL_HW=""
   SCALE_FACTOR=""
 fi
-if ! bool_true "$USE_GOAL_DIAMETER"; then
+if [[ -z "$CUSTOM_SCALE_TAG" ]] && ! bool_true "$USE_GOAL_DIAMETER"; then
   PERCENTS=("noscale")
 fi
 
@@ -195,7 +206,9 @@ build_common_args() {
 
   local goal_diameter=""
   local run_tag="${pct}pct"
-  if bool_true "$USE_GOAL_DIAMETER"; then
+  if [[ -n "$CUSTOM_SCALE_TAG" ]]; then
+    run_tag="$CUSTOM_SCALE_TAG"
+  elif bool_true "$USE_GOAL_DIAMETER"; then
     goal_diameter="$(awk -v b="$base_diameter" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
   else
     run_tag="noscale"
@@ -312,7 +325,7 @@ run_one() {
     fi
   fi
 
-  echo "[RUN] model=$model pct=$pct goal_diameter=${goal_diameter:-none}"
+  echo "[RUN] model=$model run_tag=$run_tag pct=$pct goal_diameter=${goal_diameter:-none}"
   if [[ "$DRY_RUN" == "1" ]]; then
     printf '[DRY_RUN] '
     printf '%q ' "${cmd[@]}"
@@ -329,6 +342,8 @@ run_and_record() {
   local run_name
   if [[ "$pct" == "noscale" ]]; then
     run_name="${model}_noscale"
+  elif [[ "$pct" == "custom" && -n "$CUSTOM_SCALE_TAG" ]]; then
+    run_name="${model}_${CUSTOM_SCALE_TAG}"
   else
     run_name="${model}_${pct}pct"
   fi

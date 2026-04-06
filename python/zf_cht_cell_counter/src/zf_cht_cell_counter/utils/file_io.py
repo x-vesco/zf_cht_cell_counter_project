@@ -7,6 +7,21 @@ from PIL import Image
 
 from zf_cht_cell_counter.preproc.gen_labels import gen_all_labelme
 
+
+BLOCKED_IMAGE_SUFFIXES = (
+    "_flows.tif",
+    "_flows.tiff",
+    "_flows.png",
+    "_cellseg.png",
+    "_overlap.png",
+    "_full.png",
+)
+
+
+def is_blocked_model_input_name(filename: str) -> bool:
+    """True when a file should never be treated as a model input image."""
+    return str(filename).lower().endswith(BLOCKED_IMAGE_SUFFIXES)
+  
 def comp_true_false(x):
     if x is None or (isinstance(x, float) and isnan(x)): return None
     if isinstance(x, bool): return x
@@ -25,6 +40,8 @@ def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", fla
 
     for p in tf_df.loc[sel, src_col].dropna().astype(str):
         pth = Path(p).expanduser()
+        if is_blocked_model_input_name(pth.name):
+            continue
         dst_pth = dst / pth.name
         if (
             pth.exists()
@@ -68,6 +85,8 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     for file_path in iter_files:
         if not file_path.is_file():
             continue
+        if is_blocked_model_input_name(file_path.name):
+            continue          
         ext = file_path.suffix.lower()
         basename = file_path.stem
         dst_path = new_dir / file_path.name

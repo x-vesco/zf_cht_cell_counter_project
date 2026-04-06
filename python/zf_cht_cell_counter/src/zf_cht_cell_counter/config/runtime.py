@@ -7,6 +7,7 @@ from PIL import Image
 from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
 from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
 from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 def compute_runtime_adjustments(
     args: argparse.Namespace,
@@ -91,6 +92,7 @@ def compute_runtime_adjustments(
         p for p in inf_dir.rglob("*")
         if p.is_file()
         and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+        and not is_blocked_model_input_name(p.name)        
         and not p.name.lower().endswith(("_mask.png", "_full.png", "_cellseg.png"))
     )
 

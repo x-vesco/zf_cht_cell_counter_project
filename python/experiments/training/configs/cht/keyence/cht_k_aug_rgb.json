@@ -22,5 +22,5 @@
   "weighted_BCEWithLogitsLoss": true,
   "mask_type": "tail",
   "aug_type": ["original", "original_rotation"],
-  "rgb_to_grey": ["pick_red"]
+  "rgb_to_grey": "pick_red"
 }

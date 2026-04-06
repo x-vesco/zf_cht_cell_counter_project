@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=up_batch_pw_ms_50_key
+#SBATCH --job-name=sf8_ms_key
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
@@ -15,7 +15,7 @@
 set -euo pipefail
 mkdir -p logs
 
-export PERCENTS="50"
+export SCALE_FACTOR=8
 export NO_CHT=1
 export IMG_TYPE=keyence
 export SPLIT_TYPE=patches
@@ -23,7 +23,6 @@ export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projec
 export MODEL="micro_sam"
 export MICROSAM_GENERALIST_BATCH_SIZE=8
 export MICROSAM_EAGER_TEST_LOAD=1
-export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg

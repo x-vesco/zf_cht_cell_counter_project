@@ -50,7 +50,18 @@ STARDIST_GENERALIST_DIAMETER="${STARDIST_GENERALIST_DIAMETER:-22.0}"
 STARDIST_CONDA_ENV="${STARDIST_CONDA_ENV:-sdst_env}"
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 read -r -a PERCENTS <<< "$PERCENTS_STR"
-if [[ ! "$USE_GOAL_DIAMETER" =~ ^(1|yes|true)$ ]]; then
+
+CUSTOM_SCALE_TAG=""
+if [[ -n "$SCALE_FACTOR" || -n "$FINAL_HW" ]]; then
+  CUSTOM_SCALE_TAG="custom"
+  if [[ -n "$SCALE_FACTOR" ]]; then
+    CUSTOM_SCALE_TAG+="_sf_${SCALE_FACTOR//[^[:alnum:]]/_}"
+  fi
+  if [[ -n "$FINAL_HW" ]]; then
+    CUSTOM_SCALE_TAG+="_hw_${FINAL_HW//[^[:alnum:]]/_}"
+  fi
+  PERCENTS=("custom")
+elif [[ ! "$USE_GOAL_DIAMETER" =~ ^(1|yes|true)$ ]]; then
   PERCENTS=("noscale")
 fi
 
@@ -59,12 +70,13 @@ run_one() {
 
   local goal_diameter=""
   local run_tag="${pct}pct"
-  if [[ "$USE_GOAL_DIAMETER" =~ ^(1|yes|true)$ ]]; then
+  if [[ -n "$CUSTOM_SCALE_TAG" ]]; then
+    run_tag="$CUSTOM_SCALE_TAG"
+  elif [[ "$USE_GOAL_DIAMETER" =~ ^(1|yes|true)$ ]]; then
     goal_diameter="$(awk -v b="$STARDIST_GENERALIST_DIAMETER" -v p="$pct" 'BEGIN { printf "%.4f", b * p / 100.0 }')"
   else
     run_tag="noscale"
   fi
-
 
   local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/stardist_${run_tag}"
   local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/stardist_${run_tag}"
@@ -112,7 +124,7 @@ run_one() {
     --local_name "${STARDIST_LOCAL_NAME:-stardist_vers_fluo_finetune}"
   )
 
-  echo "[RUN] model=stardist pct=$pct goal_diameter=${goal_diameter:-none}"
+  echo "[RUN] model=stardist run_tag=$run_tag pct=$pct goal_diameter=${goal_diameter:-none}"
   if [[ "$DRY_RUN" == "1" ]]; then
     printf '[DRY_RUN] '
     printf '%q ' "${cmd[@]}"

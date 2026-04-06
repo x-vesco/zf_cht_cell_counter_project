@@ -444,7 +444,7 @@ def train_cellpose_SAM(
 
                             spec_save_dir = None
                             if val_save_dir is not None:
-                                spec_save_dir = output_save_dir / "validation"
+                                spec_save_dir = Path(val_save_dir) / sub_dir_name / "validation"
                                 spec_save_dir.mkdir(parents=True, exist_ok=True)
 
                             save_val_preds(

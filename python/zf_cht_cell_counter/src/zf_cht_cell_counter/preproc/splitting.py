@@ -3,6 +3,7 @@ import random
 import shutil
 from typing import Optional, Literal
 from PIL import Image
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 def png_train_test_part(root_dir,
                         new_dir, 
@@ -35,6 +36,7 @@ def png_train_test_part(root_dir,
             (f[:-len("_mask.png")] if f.lower().endswith("_mask.png") else os.path.splitext(f)[0])
             for f in all_files
             if f.lower().endswith(("_mask.png", ".json", ".tif", ".tiff"))
+            and not is_blocked_model_input_name(f)            
         })
 
     hspc_annot_names = []

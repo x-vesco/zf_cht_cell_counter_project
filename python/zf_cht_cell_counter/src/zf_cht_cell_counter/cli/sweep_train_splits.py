@@ -7,9 +7,13 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 import tempfile
+import numpy as np
+import gc
+import torch
 
 import pandas as pd
 from PIL import Image
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 NON_SWEEP_KEYS = {
     "dataset",
@@ -298,7 +302,7 @@ def _run_tail_combo(
     def _find_image(stem: str, split_dir: Path) -> Path | None:
         for ext in (".png", ".tif", ".tiff"):
             p = split_dir / f"{stem}{ext}"
-            if p.exists():
+            if p.exists() and not is_blocked_model_input_name(p.name):
                 return p
         return None
 
@@ -306,7 +310,7 @@ def _run_tail_combo(
         out: list[Path] = []
         for ext in (".png", ".tif", ".tiff", ".json", "_mask.png", "_seg.npy", "_weight.npy"):
             p = split_dir / f"{stem}{ext}"
-            if p.exists():
+            if p.exists() and not is_blocked_model_input_name(p.name):
                 out.append(p)
         return out
 
@@ -343,7 +347,10 @@ def _run_tail_combo(
                     src = split_root / split_name
                     if not src.is_dir():
                         continue
-                    stems = sorted({_stem(p) for p in src.iterdir() if p.is_file()})
+                    stems = sorted({
+                        _stem(p) for p in src.iterdir()
+                        if p.is_file() and not is_blocked_model_input_name(p.name)
+                    })
                     for stem in stems:
                         if stem in seen_stems:
                             continue
