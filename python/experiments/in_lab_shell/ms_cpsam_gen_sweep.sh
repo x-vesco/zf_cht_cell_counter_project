@@ -122,23 +122,21 @@ if [[ -n "$SCALE_FACTOR" || -n "$FINAL_HW" ]]; then
   PERCENTS=("custom")
 fi
 
-if [[ -n "${MODEL:-}" ]]; then
-  case "$MODEL_INPUT" in
-    micro_sam)
-      MODELS=(micro_sam)
-      ;;
-    cellpose_sam)
-      MODELS=(cellpose_sam)
-      ;;
-    all)
-      MODELS=(micro_sam cellpose_sam)
-      ;;
-    *)
-      echo "[ERROR] MODEL must be one of: micro_sam, cellpose_sam, all. Got: $MODEL_INPUT"
-      exit 1
-      ;;
-  esac
-fi
+case "$MODEL_INPUT" in
+  micro_sam)
+    MODELS=(micro_sam)
+    ;;
+  cellpose_sam)
+    MODELS=(cellpose_sam)
+    ;;
+  all)
+    MODELS=(micro_sam cellpose_sam)
+    ;;
+  *)
+    echo "[ERROR] MODEL must be one of: micro_sam, cellpose_sam, all. Got: $MODEL_INPUT"
+    exit 1
+    ;;
+esac
 
 bool_true() {
   [[ "$1" =~ ^(1|yes|true)$ ]]
@@ -260,6 +258,14 @@ build_common_args() {
 run_one() {
   local model="$1"
   local pct="$2"
+  local run_tag
+  if [[ "$pct" == "noscale" ]]; then
+    run_tag="noscale"
+  elif [[ "$pct" == "custom" && -n "$CUSTOM_SCALE_TAG" ]]; then
+    run_tag="$CUSTOM_SCALE_TAG"
+  else
+    run_tag="${pct}pct"
+  fi
 
   local batch_size conda_env
   case "$model" in

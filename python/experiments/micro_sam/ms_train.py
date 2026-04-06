@@ -8,6 +8,7 @@ import json
 import argparse
 from pathlib import Path
 from time import gmtime, strftime
+import inspect
 import time
 from math import ceil
 from typing import Any, Iterable, Optional, Tuple, Union, List
@@ -27,7 +28,6 @@ import micro_sam.training as sam_training
 from micro_sam.automatic_segmentation import get_predictor_and_segmenter, automatic_instance_segmentation
 
 from skimage.segmentation import relabel_sequential
-
 
 # my project imports
 from ms_utils import tile_halo_from_patch, to_ais_format
@@ -317,18 +317,22 @@ def microsam_epoch_loop(img_dir: str,
 
         ## run training
         train_step_start = time.perf_counter()        
-        sam_training.train_sam(
-            name=checkpoint_name,
-            save_root=model_dir,
-            model_type=model_type,
-            train_loader=train_loader,
-            val_loader=test_loader,
-            n_epochs=epoch_interval,
-            checkpoint_path = chpt_pth,
-            n_objects_per_batch=n_objects_per_batch,
-            with_segmentation_decoder=train_instance_segmentation,
-            device=device
-        )
+        train_sam_kwargs = {
+            "name": checkpoint_name,
+            "save_root": model_dir,
+            "model_type": model_type,
+            "train_loader": train_loader,
+            "test_loader": test_loader,
+            "n_epochs": epoch_interval,
+            "checkpoint_path": chpt_pth,
+            "n_objects_per_batch": n_objects_per_batch,
+            "with_segmentation_decoder": train_instance_segmentation,
+            "device": device,
+        }
+        if "overwrite_training" in inspect.signature(sam_training.train_sam).parameters:
+            train_sam_kwargs["overwrite_training"] = False
+        sam_training.train_sam(**train_sam_kwargs)
+        
         samples_seen = int(len(train_loader) * int(batch_size))
         tracker.record_step(step_start=train_step_start, samples_in_batch=max(samples_seen, 1))        
         
@@ -352,7 +356,7 @@ def microsam_epoch_loop(img_dir: str,
                                     )
         clear_cuda_memory()
         if prune_tb_events:
-            prune_tensorboard_events(model_dir / "logs", keep_latest=1)
+            prune_tensorboard_events(model_dir / "logs" / checkpoint_name, keep_latest=1)
             
         inst_dfs.append(inst_df) ## add in stats from instance seg 
         score_df = inst_df
@@ -401,11 +405,12 @@ def microsam_epoch_loop(img_dir: str,
                                             epoch=ep,
                                             lazy_eval=lazy_eval,
                                             )
+                val_df.to_csv(val_path, index=False)                                            
                 del val_df
                 clear_cuda_memory()
                 
                 if prune_tb_events:
-                    prune_tensorboard_events(ckpt_dir, keep_latest=1)
+                    prune_tensorboard_events(model_dir / "logs" / checkpoint_name, keep_latest=1)
                 tracker.finalize(
                     preprocess_seconds=preprocess_seconds,
                     disk_bytes=directory_size_bytes(img_dir),
@@ -435,6 +440,7 @@ def microsam_epoch_loop(img_dir: str,
                                   epoch=ep,
                                   lazy_eval=lazy_eval,
                                   )
+    val_df.to_csv(val_path, index=False)    
     del val_df
     clear_cuda_memory()
             

@@ -12,16 +12,16 @@
 ##SBATCH --mail-type=END,FAIL
 ##SBATCH --mail-user=vesco.16@osu.edu
 
-set -euo pipefail
 mkdir -p logs
+set -euo pipefail
 
 export SCALE_FACTOR=8
 export NO_CHT=1
 export IMG_TYPE=keyence
 export SPLIT_TYPE=patches
-export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches'
-export MODEL="micro_sam"
-export MICROSAM_GENERALIST_BATCH_SIZE=8
+export IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches
+export MODEL=micro_sam
+export MICROSAM_GENERALIST_BATCH_SIZE=4
 export MICROSAM_EAGER_TEST_LOAD=1
 
 unset LD_LIBRARY_PATH
