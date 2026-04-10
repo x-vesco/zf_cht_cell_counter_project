@@ -132,6 +132,8 @@ def build_split_cache(
     rgb_to_grey: str,
     final_hw: Optional[int],
     scale_factor: Optional[float],
+    crop_to_cht_bbox: bool = False,
+    cht_bbox_halo: int = 5,    
     remove_empty: bool = True,    
 ):
     split_dir = Path(split_dir).expanduser().resolve()
@@ -154,6 +156,8 @@ def build_split_cache(
         return_cht_seg=True,
         return_img_paths=True,
         return_og_hw=True,
+        crop_to_cht_bbox_flag=crop_to_cht_bbox,
+        cht_bbox_halo=cht_bbox_halo,        
     )
 
     for idx, (img, seg, cht, img_path, og_hw) in enumerate(sample_iter):
@@ -332,6 +336,8 @@ def stardist_epoch_loop(
     final_hw: Optional[int] = None,
     scale_factor: Optional[float] = None,
     use_cht: bool = True,
+    crop_to_cht_bbox: bool = False,
+    cht_bbox_halo: int = 5,    
     starting_model_name: str | None = None,
     local_name: str = "stardist_vers_fluo_finetune",
     max_epochs: int = 800,
@@ -381,6 +387,8 @@ def stardist_epoch_loop(
         return_cht_seg=False,
         return_img_paths=False,
         return_og_hw=False,
+        crop_to_cht_bbox_flag=crop_to_cht_bbox,
+        cht_bbox_halo=cht_bbox_halo,        
     )
     tr_data = [normalize_stardist_image(img) for img in tr_data]
 
@@ -407,6 +415,8 @@ def stardist_epoch_loop(
             return_cht_seg=False,
             return_img_paths=False,
             return_og_hw=False,
+            crop_to_cht_bbox_flag=crop_to_cht_bbox,
+            cht_bbox_halo=cht_bbox_halo,            
         )
 
     if eager_test_load:
@@ -422,6 +432,8 @@ def stardist_epoch_loop(
             return_cht_seg=True,
             return_img_paths=True,
             return_og_hw=True,
+            crop_to_cht_bbox_flag=crop_to_cht_bbox,
+            cht_bbox_halo=cht_bbox_halo,
         )
         preloaded_test_samples = list(zip(test_data_full, test_labels_full, test_cht_full, test_paths_full, test_og_hws_full))
         test_cache_records = None
@@ -434,6 +446,8 @@ def stardist_epoch_loop(
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
+            crop_to_cht_bbox=crop_to_cht_bbox,
+            cht_bbox_halo=cht_bbox_halo,
         )
         preloaded_test_samples = None
 
@@ -661,6 +675,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--quick_demo', type=bool, default=False)
     parser.add_argument('--total_memory', type=int, default=48000)
     parser.add_argument("--no_cht", action="store_true")
+    parser.add_argument(
+        "--crop_to_cht_bbox",
+        action="store_true",
+        help="Crop raw + labels to the CHT mask bounding box before resize transforms.",
+    )
+    parser.add_argument(
+        "--cht_bbox_halo",
+        type=int,
+        default=5,
+        help="Halo (pixels) added on each side of the CHT bounding box crop.",
+    )    
     parser.add_argument('--val_save_dir', metavar='image_directory', type=str, default=None)
     parser.add_argument('--geom_config', metavar='config', type=str, default=None)
     parser.add_argument(
@@ -740,6 +765,8 @@ def cli(args: argparse.Namespace):
         "goal_diameter": args.goal_diameter,
         "final_hw": args.final_hw,
         "scale_factor": scale_factor,
+        "crop_to_cht_bbox": bool(args.crop_to_cht_bbox),
+        "cht_bbox_halo": int(args.cht_bbox_halo),        
         "run_date": mdy,
     }
 
@@ -753,6 +780,8 @@ def cli(args: argparse.Namespace):
         final_hw=args.final_hw,
         scale_factor=scale_factor,
         use_cht=use_cht,
+        crop_to_cht_bbox=args.crop_to_cht_bbox,
+        cht_bbox_halo=args.cht_bbox_halo,        
         max_epochs=args.max_epochs,
         epoch_interval=args.epoch_interval,
         f_one_nonimprove=args.f_one_nonimprove,

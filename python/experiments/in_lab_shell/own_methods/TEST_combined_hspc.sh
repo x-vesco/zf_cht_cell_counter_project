@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=aug_b_hspc
+#SBATCH --job-name=aug_lr_rgb_hspc_keyence
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
+#SBATCH --mem=32G
 #SBATCH --time=24:00:00
 ## NOTE: SLURM opens --output/--error paths before the script runs.
 ## Using a non-existent directory here (e.g. logs/) will fail at submit time.
@@ -19,8 +19,8 @@ mkdir -p "$LOG_DIR"
 
 REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
-KEYENCE_CONFIG="$REPO/python/experiments/training/configs/hspc/keyence/id_train_sweep/specs/training_loss_fxn_hspc.json"
-KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/keyence/updated_hspc_aug_sweep_trainfxn/master_summary_training_fxn.csv"
+COMB_CONFIG="$REPO/python/experiments/training/configs/hspc/combined/id_sweep_train/specs/TEST_combined_hspc.json"
+COMB_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_lab_sweep/combined/TESTING_hspc_aug_rgb_sweep/master_summary_wm.csv"
 CONDA_ENV="zf_cht_cell_counter_test"
 
 unset LD_LIBRARY_PATH
@@ -32,10 +32,7 @@ fi
 
 cd "$SRC"
 
-conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
-  --config "$KEYENCE_CONFIG" \
-  --summary_csv "$KEYENCE_SUMMARY"
+conda run -n "$CONDA_ENV" ZF_DEBUG_WEIGHTMAP=1 ZF_REQUIRE_HSPC_WEIGHTMAP=1 ZF_DEBUG_WEIGHTMAP_MAX=12 python -m zf_cht_cell_counter.cli.sweep_train_splits \
+  --config "$COMB_CONFIG" \
+  --summary_csv "$COMB_SUMMARY"
 
-# conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
-#   --config "$CHEMSCREEN_CONFIG" \
-#   --summary_csv "$CHEMSCREEN_SUMMARY"

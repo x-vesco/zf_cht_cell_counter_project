@@ -45,9 +45,6 @@ set -euo pipefail
 #   MICROSAM_LAZY_EVAL=1
 #   MICROSAM_EAGER_TEST_LOAD=0
 #   CELLPOSE_EAGER_TEST_LOAD=0
-#   CELLPOSE_LAZY_EVAL=1
-#   CELLPOSE_MAX_TEST_SAMPLES=
-#   CELLPOSE_MAX_VAL_SAMPLES=
 
 unset LD_LIBRARY_PATH
 
@@ -83,6 +80,8 @@ FINAL_HW="${FINAL_HW:-}"
 SCALE_FACTOR="${SCALE_FACTOR:-}"
 NO_RESCALING="${NO_RESCALING:-0}"
 NO_CHT="${NO_CHT:-0}"
+CROP_TO_CHT_BBOX="${CROP_TO_CHT_BBOX:-0}"
+CHT_BBOX_HALO="${CHT_BBOX_HALO:-5}"
 USE_GOAL_DIAMETER="${USE_GOAL_DIAMETER:-1}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
@@ -107,9 +106,6 @@ MICROSAM_PRUNE_TB_EVENTS="${MICROSAM_PRUNE_TB_EVENTS:-1}"
 MICROSAM_LAZY_EVAL="${MICROSAM_LAZY_EVAL:-1}"
 MICROSAM_EAGER_TEST_LOAD="${MICROSAM_EAGER_TEST_LOAD:-0}"
 CELLPOSE_EAGER_TEST_LOAD="${CELLPOSE_EAGER_TEST_LOAD:-0}"
-CELLPOSE_LAZY_EVAL="${CELLPOSE_LAZY_EVAL:-1}"
-CELLPOSE_MAX_TEST_SAMPLES="${CELLPOSE_MAX_TEST_SAMPLES:-}"
-CELLPOSE_MAX_VAL_SAMPLES="${CELLPOSE_MAX_VAL_SAMPLES:-}"
 
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 if [[ -n "${PERCENT:-}" ]]; then
@@ -246,6 +242,9 @@ build_common_args() {
   if bool_true "$NO_CHT"; then
     args+=(--no_cht)
   fi
+  if bool_true "$CROP_TO_CHT_BBOX"; then
+    args+=(--crop_to_cht_bbox --cht_bbox_halo "$CHT_BBOX_HALO")
+  fi
   if bool_true "$SAVE_VAL_PREDS"; then
     args+=(--val_save_dir "$val_save_dir")
   fi
@@ -308,15 +307,6 @@ run_one() {
     )
     if bool_true "$CELLPOSE_EAGER_TEST_LOAD"; then
       cmd+=(--eager_test_load)
-    fi
-    if ! bool_true "$CELLPOSE_LAZY_EVAL"; then
-      cmd+=(--no_lazy_eval)
-    fi
-    if [[ -n "$CELLPOSE_MAX_TEST_SAMPLES" ]]; then
-      cmd+=(--max_test_samples "$CELLPOSE_MAX_TEST_SAMPLES")
-    fi
-    if [[ -n "$CELLPOSE_MAX_VAL_SAMPLES" ]]; then
-      cmd+=(--max_val_samples "$CELLPOSE_MAX_VAL_SAMPLES")
     fi
   else
     if [[ -n "$conda_env" ]]; then
@@ -405,7 +395,6 @@ run_parallel() {
   export CELLPOSE_CONDA_ENV MICROSAM_CONDA_ENV
   export CELLPOSE_STARTING_MODEL MICROSAM_MODEL_TYPE MICROSAM_IMG_DIR_NAME
   export MICROSAM_DISABLE_TB_IMAGES MICROSAM_PRUNE_TB_EVENTS MICROSAM_LAZY_EVAL MICROSAM_EAGER_TEST_LOAD CELLPOSE_EAGER_TEST_LOAD
-  export CELLPOSE_LAZY_EVAL CELLPOSE_MAX_TEST_SAMPLES CELLPOSE_MAX_VAL_SAMPLES
 
   local jobs_file
   jobs_file="$(mktemp)"

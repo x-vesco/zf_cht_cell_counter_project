@@ -3,6 +3,8 @@ import torch.nn as nn
 from typing import Optional, Union
 import os
 
+weight_mode = os.getenv("ALT_VAL_WEIGHTMAP", "sqrt").strip().lower()
+
 try:
     from monai.losses import DiceLoss, TverskyLoss, DiceCELoss
     _HAS_MONAI = True
@@ -155,7 +157,10 @@ def custom_criterion_loader(
                 raise ValueError("tail + BCE requires calc_chosen_weight and loader to build pos_weight") 
             if device is None: 
                 device = torch.device("cuda" if torch.cuda.is_available() else "cpu") 
-            pos_w = calc_chosen_weight(loader=loader, squareroot=True, device=device) 
+            pos_w = calc_chosen_weight(loader=loader, 
+                                       weight_mode=weight_mode, 
+                                       device=device
+                                       )
             base = nn.BCEWithLogitsLoss(pos_weight=pos_w) # scalar 
             return LossWrapper(
                     base_loss=base, 

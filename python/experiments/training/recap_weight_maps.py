@@ -1,4 +1,5 @@
 from pathlib import Path
+import os 
 
 from zf_cht_cell_counter.training.weight_adj_area import (
     compute_pos_weight,
@@ -6,13 +7,14 @@ from zf_cht_cell_counter.training.weight_adj_area import (
     make_and_save_weights,
 )
 
+weight_mode = os.getenv("ALT_VAL_WEIGHTMAP", "sqrt").strip().lower()
+
 BASE_DIR = Path(
     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits"
 ).expanduser().resolve()
 
 DOMAINS = ["keyence", "chem_screen", "combined"]
 PARTITIONS = ["train", "test", "validation"]
-
 
 def process_patch_dir(patch_dir: Path) -> None:
     if not patch_dir.exists():
@@ -25,7 +27,7 @@ def process_patch_dir(patch_dir: Path) -> None:
         str(patch_dir),
         mask_type="hspc",
         mask_suffix="_seg.npy",
-        squareroot=True,
+        weight_mode=weight_mode,
     )
 
     avg_diam, ratio = calc_average_cell_diameter(
@@ -47,7 +49,6 @@ def process_patch_dir(patch_dir: Path) -> None:
         f"[DONE] {patch_dir.name}: "
         f"max_weight={chosen_weight:.4f}, avg_diam={avg_diam:.4f}"
     )
-
 
 def main() -> None:
     for domain in DOMAINS:

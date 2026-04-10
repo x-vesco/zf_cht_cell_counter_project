@@ -27,6 +27,8 @@ FINAL_HW="${FINAL_HW:-}"
 SCALE_FACTOR="${SCALE_FACTOR:-}"
 USE_GOAL_DIAMETER="${USE_GOAL_DIAMETER:-1}"
 NO_CHT="${NO_CHT:-0}"
+CROP_TO_CHT_BBOX="${CROP_TO_CHT_BBOX:-0}"
+CHT_BBOX_HALO="${CHT_BBOX_HALO:-5}"
 DRY_RUN="${DRY_RUN:-0}"
 PARALLEL_JOBS="${PARALLEL_JOBS:-1}"
 IMG_TYPE="${IMG_TYPE:-keyence}"
@@ -106,6 +108,9 @@ run_one() {
   if [[ "$NO_CHT" =~ ^(1|yes|true)$ ]]; then
     common_args+=(--no_cht)
   fi
+  if [[ "$CROP_TO_CHT_BBOX" =~ ^(1|yes|true)$ ]]; then
+    common_args+=(--crop_to_cht_bbox --cht_bbox_halo "$CHT_BBOX_HALO")
+  fi
   if [[ "$SAVE_VAL_PREDS" =~ ^(1|yes|true)$ ]]; then
     common_args+=(--val_save_dir "$val_save_dir")
   fi
@@ -113,7 +118,7 @@ run_one() {
     common_args+=(--eager_test_load)
   fi
   if [[ -n "$GEOM_CONFIG" ]]; then
-    args+=(--geom_config "$GEOM_CONFIG")
+    common_args+=(--geom_config "$GEOM_CONFIG")
   fi
 
   local cmd=(

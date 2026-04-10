@@ -200,6 +200,17 @@ def _run_validation_workspace(
     if cht_final_dim is None:
         raise KeyError("cht_final_dim is required when run_validation=true (for assemble_probs_per_dir).")
 
+    if isinstance(cht_final_dim, list):
+        if len(cht_final_dim) != 2:
+            raise ValueError(f"cht_final_dim list must have length 2, got {cht_final_dim!r}")
+        cht_final_dim = tuple(int(v) for v in cht_final_dim)
+    elif isinstance(cht_final_dim, tuple):
+        if len(cht_final_dim) != 2:
+            raise ValueError(f"cht_final_dim tuple must have length 2, got {cht_final_dim!r}")
+        cht_final_dim = tuple(int(v) for v in cht_final_dim)
+    else:
+        cht_final_dim = int(cht_final_dim)
+
     run_unet(
         model_path=best_model,
         root_dir=validation_patch_dir,
@@ -220,7 +231,7 @@ def _run_validation_workspace(
     validation_met_path = assemble_probs_per_dir(
         image_dir=str(src_validation_image_dir),
         patch_dir=str(validation_patch_dir),
-        cht_final_dim=int(cht_final_dim),
+        cht_final_dim=cht_final_dim,
         target_dir=str(validation_stitched),
         validation=True,
         cellprob_thresholds=[hspc_threshold],

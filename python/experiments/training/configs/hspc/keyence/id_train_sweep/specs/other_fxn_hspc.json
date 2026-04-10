@@ -17,7 +17,7 @@
   "implementation": "Unet",
   "aug_type": "original",
   "rgb_to_grey": "pick_red",
-  "loss_function": ["soft_dice", "tversky", "dice_bce"]
+  "loss_function": ["soft_dice", "tversky", "dice_bce"],
   "loss_cht_only": false,
   "loss_weightmap_use": false,
   "weighted_BCEWithLogitsLoss": false

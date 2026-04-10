@@ -9,8 +9,8 @@
 #SBATCH --time=24:00:00
 ## NOTE: SLURM opens --output/--error paths before the script runs.
 ## Using a non-existent directory here (e.g. logs/) will fail at submit time.
-#SBATCH --output=%x_%j.out
-#SBATCH --error=%x_%j.err
+#SBATCH --output=logs/%x_%j.out
+#SBATCH --error=logs/%x_%j.err
 
 set -euo pipefail
 
@@ -19,10 +19,8 @@ mkdir -p "$LOG_DIR"
 
 REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
-KEYENCE_CONFIG="$REPO/python/experiments/training/configs/hspc/keyence/id_train_sweep/specs/TEST_aug_rgb_sweep.json"
-KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/TESTING_hspc_aug_rgb_sweep/keyence/master_summary_wm.csv"
-CHEMSCREEN_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/TESTING_hspc_aug_rgb_sweep/chem_screen/master_summary_wm.csv"
-CONDA_ENV="zf_cht_cell_counter_test"
+COMB_CONFIG="$REPO/python/experiments/training/configs/hspc/combined/id_sweep_train/specs/TEST_combined_hspc.py"
+COMB_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/TESTING_hspc_aug_rgb_sweep/keyence/master_summary_wm.csv"
 
 unset LD_LIBRARY_PATH
 

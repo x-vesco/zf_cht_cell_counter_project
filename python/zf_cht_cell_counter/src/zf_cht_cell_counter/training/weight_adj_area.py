@@ -15,12 +15,13 @@ from skimage.segmentation import relabel_sequential
 ## better way to load segmentation masks
 from zf_cht_cell_counter.utils.image_io import _load_seg_mask
 
+
 def compute_pos_weight(
     dir,
     mask_type="hspc",
     mask_suffix="_seg.npy",
-    squareroot=True,
-    threshold=124,
+    weight_mode: str = "sqrt",
+    threshold: int = 124,
 ):
     """
     Computes a positive class weight for imbalanced segmentation.
@@ -101,10 +102,16 @@ def compute_pos_weight(
     chosen_weight = neg_pix_count / pos_pix_count
 
     form_str = "Neg/Pos"
-    if squareroot:
+    if weight_mode == "sqrt":
         chosen_weight = math.sqrt(max(chosen_weight, 1e-12))
         form_str = f"sqrt({form_str})"
-
+    elif weight_mode == "three_quarter_root":
+        chosen_weight = max(chosen_weight, 1e-12) ** 0.75
+    elif weight_mode == "linear":
+        chosen_weight = max(1e-12, chosen_weight)
+    else:
+      raise ValueError(f"{chosen_weight}: chosen_weight must be sqrt, three_quarter_root, linear")
+    
     print(f"Positive Weight Calculated as {form_str} = {chosen_weight} "
           f"(pos={pos_pix_count}, neg={neg_pix_count}, n_masks={n_masks})")
           

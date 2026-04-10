@@ -421,13 +421,31 @@ class RawResizeTransform:
         final_hw: Optional[int] = None,
         scale_factor: Optional[float] = None,
         model_family: str = "micro_sam",
+        crop_to_cht_bbox_flag: bool = False,
+        cht_bbox_halo: int = 5,        
     ):
         self.rgb_to_grey = rgb_to_grey
         self.final_hw = final_hw
         self.scale_factor = scale_factor
         self.model_family = model_family
-        
-    def __call__(self, x: Union[torch.Tensor, np.ndarray]) -> np.ndarray:
+        self.crop_to_cht_bbox_flag = crop_to_cht_bbox_flag
+        self.cht_bbox_halo = max(0, int(cht_bbox_halo))
+
+    def _crop_bbox_slices(self, cht_hw: np.ndarray) -> Optional[Tuple[slice, slice]]:
+        cht_hw = np.asarray(cht_hw)
+        if cht_hw.ndim != 2:
+            raise ValueError(f"Expected 2D CHT array, got {cht_hw.shape}")
+        yy, xx = np.nonzero(cht_hw > 0)
+        if yy.size == 0:
+            return None
+        h, w = cht_hw.shape
+        y0 = max(0, int(yy.min()) - self.cht_bbox_halo)
+        y1 = min(h, int(yy.max()) + 1 + self.cht_bbox_halo)
+        x0 = max(0, int(xx.min()) - self.cht_bbox_halo)
+        x1 = min(w, int(xx.max()) + 1 + self.cht_bbox_halo)
+        return slice(y0, y1), slice(x0, x1)
+      
+    def __call__(self, x: Union[torch.Tensor, np.ndarray], cht_binary: Optional[np.ndarray] = None) -> np.ndarray:
         if x.ndim != 3:
             raise ValueError(f"Expected CHW, got {tuple(x.shape)}")
 
@@ -435,6 +453,12 @@ class RawResizeTransform:
             x = torch.from_numpy(x)
 
         x = x.to(torch.float32)
+        if self.crop_to_cht_bbox_flag:
+            if cht_binary is not None:
+                bbox = self._crop_bbox_slices(cht_binary)
+                if bbox is not None:
+                    y_sl, x_sl = bbox
+                    x = x[:, y_sl, x_sl]        
 
         if self.rgb_to_grey not in ("none", "rgb"):
             x = rgb_to_one_channel(x, self.rgb_to_grey)  
@@ -488,17 +512,43 @@ class LabelResizeTransform:
         *,
         final_hw: Optional[int] = None,
         scale_factor: Optional[float] = None,
+        crop_to_cht_bbox_flag: bool = False,
+        cht_bbox_halo: int = 5,        
     ):
         self.final_hw = final_hw
         self.scale_factor = scale_factor
 
-    def __call__(self, y_hw: np.ndarray) -> np.ndarray:
+        self.crop_to_cht_bbox_flag = crop_to_cht_bbox_flag
+        self.cht_bbox_halo = max(0, int(cht_bbox_halo))
+
+    def _crop_bbox_slices(self, cht_hw: np.ndarray) -> Optional[Tuple[slice, slice]]:
+        cht_hw = np.asarray(cht_hw)
+        if cht_hw.ndim != 2:
+            raise ValueError(f"Expected 2D CHT array, got {cht_hw.shape}")
+        yy, xx = np.nonzero(cht_hw > 0)
+        if yy.size == 0:
+            return None
+        h, w = cht_hw.shape
+        y0 = max(0, int(yy.min()) - self.cht_bbox_halo)
+        y1 = min(h, int(yy.max()) + 1 + self.cht_bbox_halo)
+        x0 = max(0, int(xx.min()) - self.cht_bbox_halo)
+        x1 = min(w, int(xx.max()) + 1 + self.cht_bbox_halo)
+        return slice(y0, y1), slice(x0, x1)
+
+    def __call__(self, y_hw: np.ndarray, cht_binary: Optional[np.ndarray] = None) -> np.ndarray:
+        
         y = np.asarray(y_hw)
         if y.ndim != 2:
             raise ValueError(f"Expected HW label, got {y.shape}")
 
         y = y.astype(np.int32, copy=False)
-
+        if self.crop_to_cht_bbox_flag:
+            if cht_binary is not None:
+                bbox = self._crop_bbox_slices(cht_binary)
+                if bbox is not None:
+                    y_sl, x_sl = bbox
+                    y = y[y_sl, x_sl]
+                    
         target_hw = target_hw_from_params(
             (int(y.shape[0]), int(y.shape[1])),
             final_hw=self.final_hw,
@@ -528,6 +578,8 @@ def build_dir_lists(
     return_cht_seg: bool = True,
     return_img_paths: bool = True,
     return_og_hw: bool = True,
+    crop_to_cht_bbox_flag: bool = False,
+    cht_bbox_halo: int = 5,    
 ):
     test_dir = Path(test_dir).expanduser().resolve()
     assert test_dir.exists(), f"Directory: {test_dir} does not exist"
@@ -536,11 +588,15 @@ def build_dir_lists(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
-        model_family=model_family,        
+        model_family=model_family,
+        crop_to_cht_bbox_flag=crop_to_cht_bbox_flag,
+        cht_bbox_halo=cht_bbox_halo,
     )
     label_transform = LabelResizeTransform(
         final_hw=final_hw,
         scale_factor=scale_factor,
+        crop_to_cht_bbox_flag=crop_to_cht_bbox_flag,
+        cht_bbox_halo=cht_bbox_halo,        
     )
 
     def _parse_lazy_sample(sample: Tuple) -> Tuple[torch.Tensor, np.ndarray, Optional[np.ndarray], Optional[str], Optional[Tuple[int, int]]]:
@@ -576,7 +632,7 @@ def build_dir_lists(
             search_dir=test_dir,
             normalize01=False,
             remove_empty=remove_empty,
-            return_cht_seg=return_cht_seg,
+            return_cht_seg=(return_cht_seg or crop_to_cht_bbox_flag),
             return_img_paths=return_img_paths,
             return_og_hw=return_og_hw,
             lazy=True,
@@ -589,8 +645,13 @@ def build_dir_lists(
             if return_og_hw and og_hw is None:
                 # fallback for older/compact tuple formats where og_hw may be omitted
                 og_hw = (int(seg.shape[0]), int(seg.shape[1]))
+
+            if crop_to_cht_bbox_flag and cht is None:
+                raise ValueError(
+                    "crop_to_cht_bbox_flag=True requires CHT masks, but none were loaded."
+                )
+            img = raw_transform(img, cht_binary=cht)
                 
-            img = raw_transform(img)
             if axis == "HWC":
                 img = np.transpose(img, (1, 2, 0))
     
@@ -600,10 +661,12 @@ def build_dir_lists(
                 elif axis == "HWC" and img.shape[-1] == 1:
                     img = img[..., 0]
     
-            seg = label_transform(seg)
+            seg = label_transform(seg, cht_binary=cht)
             if return_cht_seg and cht is not None:
-                cht = label_transform(cht)
-    
+                cht = label_transform(cht, cht_binary=cht)
+            if return_og_hw and crop_to_cht_bbox_flag:
+                og_hw = (int(seg.shape[0]), int(seg.shape[1]))
+                
             out = [img, seg]
             if return_cht_seg:
                 out.append(cht)
@@ -962,4 +1025,3 @@ def annot_agree_recreate(
     )
 
     return out_csv
-

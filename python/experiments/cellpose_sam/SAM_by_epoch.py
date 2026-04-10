@@ -69,6 +69,17 @@ def clear_cuda_memory() -> None:
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
 
+def load_best_model(pretrained_model_path: Union[str, Path]):
+    try:
+        return models.CellposeModel(gpu=True, pretrained_model=str(pretrained_model_path))
+    except TypeError:
+        model = models.CellposeModel(gpu=True)
+        try:
+            model.net.load_model(str(pretrained_model_path))
+        except Exception:
+            pass
+        return model
+
 def load_split(root_dir: Path,
                split: str,
                rgb_to_grey: str,
@@ -76,6 +87,8 @@ def load_split(root_dir: Path,
                scale_factor: Optional[float],
                *,
                use_cht: bool = True,
+               crop_to_cht_bbox: bool = False,
+               cht_bbox_halo: int = 5,               
                max_samples: Optional[int] = None,
                remove_empty: bool = True,
                ):
@@ -88,6 +101,8 @@ def load_split(root_dir: Path,
         axis="HWC",
         squeeze_img=True,
         return_cht_seg=use_cht,
+        crop_to_cht_bbox_flag=crop_to_cht_bbox,
+        cht_bbox_halo=cht_bbox_halo,
     )
     
     if use_cht:
@@ -113,6 +128,8 @@ def iter_split_samples(root_dir: Path,
                        scale_factor: Optional[float],
                        *,
                        use_cht: bool = True,
+                       crop_to_cht_bbox: bool = False,
+                       cht_bbox_halo: int = 5,                       
                        max_samples: Optional[int] = None,
                        lazy_eval: bool = True
                        ):
@@ -128,6 +145,8 @@ def iter_split_samples(root_dir: Path,
         return_cht_seg=use_cht,
         return_img_paths=True,
         return_og_hw=True,
+        crop_to_cht_bbox_flag=crop_to_cht_bbox,
+        cht_bbox_halo=cht_bbox_halo,        
     )
 
     iterable = sample_iter if lazy_eval else zip(*sample_iter)
@@ -165,40 +184,6 @@ def iter_cellpose_preds(model,
         yield pred
         if idx % clear_every == 0:
             clear_cuda_memory()
-
-def iter_cellpose_preds(model,
-                        data,
-                        cht_masks,
-                        flow_threshold: float,
-                        cellprob_threshold: float,
-                        min_size: int,
-                        clear_every: int = 10,
-                        pred_dtype=np.int16):
-    for idx, img in enumerate(data):
-        pred, _, _ = model.eval(
-            img,
-            min_size=min_size,
-            flow_threshold=flow_threshold,
-            cellprob_threshold=cellprob_threshold,
-        )
-        pred = np.asarray(pred, dtype=pred_dtype)
-        if cht_masks is not None:
-            mask_bin = np.asarray(cht_masks[idx] > 0, dtype=pred_dtype)
-            pred = pred * mask_bin
-        yield pred
-        if idx % clear_every == 0:
-            clear_cuda_memory()
-  
-def load_best_model(pretrained_model_path: Union[str, Path]):
-    try:
-        return models.CellposeModel(gpu=True, pretrained_model=str(pretrained_model_path))
-    except TypeError:
-        model = models.CellposeModel(gpu=True)
-        try:
-            model.net.load_model(str(pretrained_model_path))
-        except Exception:
-            pass
-        return model
 
 def predict_cellpose_split(model,
                            data,
@@ -241,6 +226,8 @@ def train_cellpose_SAM(
     starting_model: str = "cpsam",
     args: Optional[argparse.Namespace] = None,
     use_cht: bool = True,
+    crop_to_cht_bbox: bool = False,
+    cht_bbox_halo: int = 5,    
     val_save_dir: Optional[Union[str, Path]] = None,
     geom_config: Optional[Union[str, Path]] = None,
     eager_test_load: bool = False,
@@ -294,6 +281,8 @@ def train_cellpose_SAM(
         scale_factor=scale_factor,
         remove_empty=True,      
         use_cht=use_cht,        
+        crop_to_cht_bbox=crop_to_cht_bbox,
+        cht_bbox_halo=cht_bbox_halo,        
     )
     ## unused
     del tr_mask_data, tr_og_hws
@@ -329,14 +318,17 @@ def train_cellpose_SAM(
                 final_hw=final_hw,
                 scale_factor=scale_factor,
                 use_cht=use_cht,
+                crop_to_cht_bbox=crop_to_cht_bbox,
+                cht_bbox_halo=cht_bbox_halo,                
                 max_samples=max_test_samples,
                 lazy_eval=lazy_eval,
             )
         )
     else:
         preloaded_test = None
-        clear_cuda_memory()        
-        val_seg_paths = sorted((root_dir / "validation").glob("*_seg.npy"))
+        clear_cuda_memory()  
+        
+    val_seg_paths = sorted((root_dir / "validation").glob("*_seg.npy"))
         
     if max_val_samples is not None:
         val_seg_paths = val_seg_paths[:max_val_samples]
@@ -359,6 +351,8 @@ def train_cellpose_SAM(
         "rgb_to_grey": rgb_to_grey,
         "final_hw": final_hw,
         "scale_factor": scale_factor,
+        "crop_to_cht_bbox": bool(crop_to_cht_bbox),
+        "cht_bbox_halo": int(cht_bbox_halo),        
         "goal_diameter": goal_diameter,
         "starting_model": starting_model,
         "med_cell_area": med_cell_area,
@@ -690,7 +684,18 @@ def cli_builder() -> argparse.ArgumentParser:
         "--no_cht",
         action="store_true",
         help="Disable use of CHT binary masks (default is to use CHT)."
-    )                        
+    )
+    p.add_argument(
+        "--crop_to_cht_bbox",
+        action="store_true",
+        help="Crop raw + labels to the CHT mask bounding box before resize transforms.",
+    )
+    p.add_argument(
+        "--cht_bbox_halo",
+        type=int,
+        default=5,
+        help="Halo (pixels) added on each side of the CHT bounding box crop.",
+    )    
     p.add_argument('--val_save_dir', metavar='val_dir', type=str, default=None,
                         help="""Validation Prediction Dir: All validation images in 
                               dir will have .png, _mask.png, _inst.npy, and _seg.npy""")
@@ -738,6 +743,8 @@ def main(argv: List[str] | None = None) -> str:
         starting_model=args.starting_model,
         args=args,
         use_cht=use_cht,
+        crop_to_cht_bbox=args.crop_to_cht_bbox,
+        cht_bbox_halo=args.cht_bbox_halo,        
         val_save_dir=args.val_save_dir,
         geom_config=args.geom_config,
         eager_test_load=args.eager_test_load,
