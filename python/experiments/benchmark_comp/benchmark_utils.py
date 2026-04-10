@@ -201,6 +201,9 @@ def _load_seg_npy(seg_path: Union[str, Path]) -> np.ndarray:
     y = np.asarray(y)
     if y.ndim != 2:
         raise ValueError(f"Expected 2D mask for {seg_path}, got shape {y.shape}")
+    max_val = np.max(y)
+    if max_val < 255:
+        return y.astype(np.uint8, copy=False)
     return y.astype(np.int16, copy=False)
 
 def load_run_bundle(run_json: Path) -> dict:
@@ -517,6 +520,7 @@ def build_dir_lists(
     rgb_to_grey: str,
     final_hw: Optional[int],
     scale_factor: Optional[float],
+    remove_empty: bool = True,    
     model_family: str = "micro_sam",    
     axis: str = "CHW",
     squeeze_img: bool = False,
@@ -571,7 +575,7 @@ def build_dir_lists(
         lazy_samples = save_tensor_lists(
             search_dir=test_dir,
             normalize01=False,
-            remove_empty=True,
+            remove_empty=remove_empty,
             return_cht_seg=return_cht_seg,
             return_img_paths=return_img_paths,
             return_og_hw=return_og_hw,
@@ -732,7 +736,6 @@ def find_diameter_aware_scale_factor(
         f"target: {goal_diameter:.1f} px (mean from Cellpose-SAM training)"
     )
     print(f"Computed scale_factor: {scale_factor:.4f}")
-
     return scale_factor, med_area, p95_area
   
 def create_inference_lists(
@@ -921,8 +924,11 @@ def annot_agree_recreate(
     
     if geom_config is None or patch_dir is None:
         return None
-
+  
     patch_dir = Path(patch_dir).expanduser().resolve()
+    if not patch_dir.exists():
+        patch_dir = patch_dir / parition
+        
     target_dir = patch_dir.parent / "stitched"
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -932,7 +938,8 @@ def annot_agree_recreate(
         g = json.load(gcfg)
 
     crop_and_rotated_dir = Path(g["crop_and_rotated_dir"]).expanduser().resolve() / partition
-    cht_final_dim = g["cht_final_dim"]
+    print(crop_and_rotated_dir)
+    cht_final_dim = tuple(g["cht_final_dim"]) if isinstance(g["cht_final_dim"], list) else g["cht_final_dim"]
     cutoff = g.get("stitch_cutoff", None)
 
     ext_interest = "_inst.npy"

@@ -21,8 +21,8 @@ REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
 KEYENCE_CONFIG="$REPO/python/experiments/training/configs/hspc/keyence/id_train_sweep/specs/aug_rgb_sweep.json"
 CHEMSCREEN_CONFIG="$REPO/python/experiments/training/configs/hspc/chem_screen/id_train_sweep/specs/aug_rgb_sweep.json"
-KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/hspc_aug_rgb_sweep/keyence/master_summary_wm.csv"
-CHEMSCREEN_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/hspc_aug_rgb_sweep/chem_screen/master_summary_wm.csv"
+KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/keyence/updated_hspc_aug_sweep/master_summary_wm.csv"
+CHEMSCREEN_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/updated_hspc_aug_rgb_sweep/chem_screen/master_summary_wm.csv"
 CONDA_ENV="zf_cht_cell_counter_test"
 
 unset LD_LIBRARY_PATH
@@ -38,6 +38,7 @@ conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
   --config "$KEYENCE_CONFIG" \
   --summary_csv "$KEYENCE_SUMMARY"
 
-conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
-  --config "$CHEMSCREEN_CONFIG" \
-  --summary_csv "$CHEMSCREEN_SUMMARY"
+#
+# conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
+#   --config "$CHEMSCREEN_CONFIG" \
+#   --summary_csv "$CHEMSCREEN_SUMMARY"

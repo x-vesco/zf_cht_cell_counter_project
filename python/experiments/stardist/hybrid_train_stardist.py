@@ -132,6 +132,7 @@ def build_split_cache(
     rgb_to_grey: str,
     final_hw: Optional[int],
     scale_factor: Optional[float],
+    remove_empty: bool = True,    
 ):
     split_dir = Path(split_dir).expanduser().resolve()
     cache_dir = Path(cache_root).expanduser().resolve() / split
@@ -145,6 +146,7 @@ def build_split_cache(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        remove_empty=remove_empty,        
         model_family="stardist",        
         axis="HWC",
         squeeze_img=True,
@@ -240,7 +242,8 @@ def eval_split(
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
-            model_family="stardist",            
+            remove_empty=(partition != "validation"),            
+            model_family="stardist",     
             axis="HWC",
             squeeze_img=True,
             lazy=True,
@@ -397,6 +400,7 @@ def stardist_epoch_loop(
             rgb_to_grey=rgb_to_grey,
             final_hw=final_hw,
             scale_factor=scale_factor,
+            remove_empty=False,            
             axis="HWC",
             squeeze_img=True,
             lazy=False,

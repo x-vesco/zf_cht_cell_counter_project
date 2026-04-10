@@ -1,29 +1,27 @@
 #!/bin/bash
-#SBATCH --job-name=TEST_cpsam_50_key
+#SBATCH --job-name=cpsam_50_cbd
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=24
-#SBATCH --mem=100G
+#SBATCH --cpus-per-task=12
+#SBATCH --mem=220G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
 ##SBATCH --mail-type=END,FAIL
 ##SBATCH --mail-user=vesco.16@osu.edu
 
+mkdir -p logs
 set -euo pipefail
 
+export SPLIT_TYPE=full_img
+export CELLPOSE_EAGER_TEST_LOAD=1
 export PERCENTS="50"
 export NO_CHT=1
-export IMG_TYPE=keyence
-# export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split'
+export IMG_TYPE=combined
+export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/all_img_split'
 export MODEL="cellpose_sam"
-
-export F_ONE_NONIMPROVE=2
-export MAX_EPOCHS=5
-export EPOCH_INTERVAL=1
-export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/keyence_fulltrain/full_img_split'
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg

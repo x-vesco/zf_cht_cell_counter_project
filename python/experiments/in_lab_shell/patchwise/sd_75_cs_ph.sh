@@ -5,7 +5,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
-#SBATCH --mem=180G
+#SBATCH --mem=220G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -14,7 +14,7 @@
 
 set -euo pipefail
 
-export PERCENTS="50 75"
+export PERCENTS=75
 export STARDIST_EAGER_TEST_LOAD=1
 export NO_CHT=1
 export IMG_TYPE=chem_screen

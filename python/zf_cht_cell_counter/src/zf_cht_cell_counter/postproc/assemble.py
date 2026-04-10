@@ -299,8 +299,6 @@ def assemble_probs_per_dir(image_dir: str,
     
     image_dir = str(image_dir)
     patch_dir = str(patch_dir)
-    if cutoff is not None:
-        assert isinstance(cht_final_dim, tuple)
 
     if not os.path.isdir(image_dir):
         os.path.expanduser(image_dir)

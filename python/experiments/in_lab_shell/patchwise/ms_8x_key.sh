@@ -7,20 +7,20 @@
 #SBATCH --cpus-per-task=24
 #SBATCH --mem=120G
 #SBATCH --time=48:00:00
-#SBATCH --output=logs/%x_%j.out
-#SBATCH --error=logs/%x_%j.err
+#SBATCH --output=%x_%j.out
+#SBATCH --error=%x_%j.err
 ##SBATCH --mail-type=END,FAIL
 ##SBATCH --mail-user=vesco.16@osu.edu
 
-mkdir -p logs
 set -euo pipefail
+mkdir -p logs
 
 export SCALE_FACTOR=8
 export NO_CHT=1
 export IMG_TYPE=keyence
 export SPLIT_TYPE=patches
-export IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches
-export MODEL=micro_sam
+export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches'
+export MODEL="micro_sam"
 export MICROSAM_GENERALIST_BATCH_SIZE=4
 export MICROSAM_EAGER_TEST_LOAD=1
 

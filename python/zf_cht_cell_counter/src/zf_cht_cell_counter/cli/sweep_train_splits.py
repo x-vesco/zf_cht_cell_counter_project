@@ -163,7 +163,7 @@ def _run_validation_workspace(
     from zf_cht_cell_counter.deployed_loops.run import run_unet
     from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
     
-    if train_kwargs["mask_type"] == "hspc":
+    if train_kwargs["mask_type"] != "hspc":
         return {"validation_ap_metrics_csv": None}
 
     do_validation = bool(exp.get("run_validation", False))
@@ -185,7 +185,7 @@ def _run_validation_workspace(
     if not src_validation_image_dir.is_dir():
         raise FileNotFoundError(f"Missing validation image dir: {src_validation_image_dir}")
 
-    validation_root = train_kwargs["output_path"] / run_tag / "validation"
+    validation_root = train_kwargs["output_path"] / "validation"
     validation_stitched = validation_root / "stitched"
     validation_patch_dir = validation_root / "patches"
     validation_output_dir = validation_root / "metrics"
@@ -574,11 +574,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry_run", action="store_true", help="Print combinations without training.")
     return p
 
-
 def main() -> None:
     args = build_parser().parse_args()
     run_sweep(config_path=args.config.expanduser().resolve(), summary_csv=args.summary_csv.expanduser().resolve(), dry_run=args.dry_run)
-
 
 if __name__ == "__main__":
     main()

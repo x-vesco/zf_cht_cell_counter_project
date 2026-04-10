@@ -69,13 +69,17 @@ def clear_cuda_memory() -> None:
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
 
-
 def load_split(root_dir: Path,
                split: str,
                rgb_to_grey: str,
                final_hw: Optional[int],
-               scale_factor: Optional[float]):
-    data, labels, mask_data, roots, og_hws = build_dir_lists(
+               scale_factor: Optional[float],
+               *,
+               use_cht: bool = True,
+               max_samples: Optional[int] = None,
+               remove_empty: bool = True,
+               ):
+    build_dir_output = build_dir_lists(
         test_dir=root_dir / split,
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
@@ -83,10 +87,108 @@ def load_split(root_dir: Path,
         model_family="cellpose_sam",        
         axis="HWC",
         squeeze_img=True,
+        return_cht_seg=use_cht,
     )
+    
+    if use_cht:
+        data, labels, mask_data, roots, og_hws = build_dir_output
+    else:
+        data, labels, roots, og_hws = build_dir_output
+        mask_data = None
+        
+    if max_samples is not None:
+        max_samples = max(1, int(max_samples))
+        data = data[:max_samples]
+        labels = labels[:max_samples]
+        roots = roots[:max_samples]
+        og_hws = og_hws[:max_samples]
+        if mask_data is not None:
+            mask_data = mask_data[:max_samples]
     return data, labels, mask_data, roots, og_hws
 
+def iter_split_samples(root_dir: Path,
+                       split: str,
+                       rgb_to_grey: str,
+                       final_hw: Optional[int],
+                       scale_factor: Optional[float],
+                       *,
+                       use_cht: bool = True,
+                       max_samples: Optional[int] = None,
+                       lazy_eval: bool = True
+                       ):
+    sample_iter = build_dir_lists(
+        test_dir=root_dir / split,
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+        model_family="cellpose_sam",
+        axis="HWC",
+        squeeze_img=True,
+        lazy=lazy_eval,
+        return_cht_seg=use_cht,
+        return_img_paths=True,
+        return_og_hw=True,
+    )
 
+    iterable = sample_iter if lazy_eval else zip(*sample_iter)
+    for idx, sample in enumerate(iterable):
+        if max_samples is not None and idx >= max_samples:
+            break
+        if use_cht:
+            img, seg, cht, path, og_hw = sample
+        else:
+            img, seg, path, og_hw = sample
+            cht = None
+            if cht is not None:
+                cht = np.asarray(cht > 0, dtype=np.uint8)
+        yield img, seg, cht, path, tuple(og_hw)
+
+def iter_cellpose_preds(model,
+                        data,
+                        cht_masks,
+                        flow_threshold: float,
+                        cellprob_threshold: float,
+                        min_size: int,
+                        clear_every: int = 10,
+                        pred_dtype=np.int16):
+    for idx, img in enumerate(data):
+        pred, _, _ = model.eval(
+            img,
+            min_size=min_size,
+            flow_threshold=flow_threshold,
+            cellprob_threshold=cellprob_threshold,
+        )
+        pred = np.asarray(pred, dtype=pred_dtype)
+        if cht_masks is not None:
+            mask_bin = np.asarray(cht_masks[idx] > 0, dtype=pred_dtype)
+            pred = pred * mask_bin
+        yield pred
+        if idx % clear_every == 0:
+            clear_cuda_memory()
+
+def iter_cellpose_preds(model,
+                        data,
+                        cht_masks,
+                        flow_threshold: float,
+                        cellprob_threshold: float,
+                        min_size: int,
+                        clear_every: int = 10,
+                        pred_dtype=np.int16):
+    for idx, img in enumerate(data):
+        pred, _, _ = model.eval(
+            img,
+            min_size=min_size,
+            flow_threshold=flow_threshold,
+            cellprob_threshold=cellprob_threshold,
+        )
+        pred = np.asarray(pred, dtype=pred_dtype)
+        if cht_masks is not None:
+            mask_bin = np.asarray(cht_masks[idx] > 0, dtype=pred_dtype)
+            pred = pred * mask_bin
+        yield pred
+        if idx % clear_every == 0:
+            clear_cuda_memory()
+  
 def load_best_model(pretrained_model_path: Union[str, Path]):
     try:
         return models.CellposeModel(gpu=True, pretrained_model=str(pretrained_model_path))
@@ -98,7 +200,6 @@ def load_best_model(pretrained_model_path: Union[str, Path]):
             pass
         return model
 
-
 def predict_cellpose_split(model,
                            data,
                            cht_masks,
@@ -106,24 +207,18 @@ def predict_cellpose_split(model,
                            cellprob_threshold: float,
                            min_size: int,
                            clear_every: int = 10):
-    preds = []
-    for idx, img in enumerate(data):
-        pred, _, _ = model.eval(
-            img,
-            min_size=min_size,
+    return list(
+        iter_cellpose_preds(
+            model=model,
+            data=data,
+            cht_masks=cht_masks,
             flow_threshold=flow_threshold,
             cellprob_threshold=cellprob_threshold,
-        )
-        pred = pred.astype(np.int32, copy=False)
-        if cht_masks is not None:
-            mask_bin = (cht_masks[idx] > 0).astype(np.int32)
-            pred = pred * mask_bin
-        preds.append(pred)
-        del pred
-        if idx % clear_every == 0:
-            clear_cuda_memory()
-    return preds
-
+            min_size=min_size,
+            clear_every=clear_every,
+            pred_dtype=np.int16,
+        )            
+    )
 
 def train_cellpose_SAM(
     img_dir: Union[str, Path],
@@ -149,7 +244,10 @@ def train_cellpose_SAM(
     val_save_dir: Optional[Union[str, Path]] = None,
     geom_config: Optional[Union[str, Path]] = None,
     eager_test_load: bool = False,
-) -> str:
+    max_test_samples: Optional[int] = None,
+    max_val_samples: Optional[int] = None,
+    lazy_eval: bool = True,
+    ) -> str:
     """
     Train Cellpose-SAM inference on a train dataset.
     """
@@ -194,6 +292,8 @@ def train_cellpose_SAM(
         rgb_to_grey=rgb_to_grey,
         final_hw=final_hw,
         scale_factor=scale_factor,
+        remove_empty=True,      
+        use_cht=use_cht,        
     )
     ## unused
     del tr_mask_data, tr_og_hws
@@ -208,50 +308,46 @@ def train_cellpose_SAM(
     )
 
     ## lazy manifests for test/validation so they don't need to stay resident
-    test_data_m, test_labels_m, test_mask_data_m, test_roots_m, test_og_hws_m = load_split(
-        root_dir=root_dir,
-        split="test",
-        rgb_to_grey=rgb_to_grey,
-        final_hw=final_hw,
-        scale_factor=scale_factor,
-    )
+    test_seg_paths = sorted((root_dir / "test").glob("*_seg.npy"))
+    if max_test_samples is not None:
+        test_seg_paths = test_seg_paths[:max_test_samples]
+    
     test_manifest = make_manifest(
         "test",
-        raw_paths=test_roots_m,
+        raw_paths=[str(p) for p in test_seg_paths],
         label_paths=[],
-        example_raw_shape=test_data_m[0].shape if len(test_data_m) else None,
-        example_label_shape=test_labels_m[0].shape if len(test_labels_m) else None,
-    )
+        example_raw_shape=None,
+        example_label_shape=None,
+        )
     
     if eager_test_load:
-        preloaded_test = {
-            "data": test_data_m,
-            "labels": test_labels_m,
-            "mask_data": test_mask_data_m,
-            "roots": test_roots_m,
-            "og_hws": test_og_hws_m,
-        }
+        preloaded_test = list(
+            iter_split_samples(
+                root_dir=root_dir,
+                split="test",
+                rgb_to_grey=rgb_to_grey,
+                final_hw=final_hw,
+                scale_factor=scale_factor,
+                use_cht=use_cht,
+                max_samples=max_test_samples,
+                lazy_eval=lazy_eval,
+            )
+        )
     else:
         preloaded_test = None
-        del test_data_m, test_labels_m, test_mask_data_m, test_roots_m, test_og_hws_m
-        clear_cuda_memory()
-
-    val_data_m, val_labels_m, val_mask_data_m, val_roots_m, _ = load_split(
-        root_dir=root_dir,
-        split="validation",
-        rgb_to_grey=rgb_to_grey,
-        final_hw=final_hw,
-        scale_factor=scale_factor,
-    )
+        clear_cuda_memory()        
+        val_seg_paths = sorted((root_dir / "validation").glob("*_seg.npy"))
+        
+    if max_val_samples is not None:
+        val_seg_paths = val_seg_paths[:max_val_samples]
     val_manifest = make_manifest(
-        "validation",
-        raw_paths=val_roots_m,
-        label_paths=[],
-        example_raw_shape=val_data_m[0].shape if len(val_data_m) else None,
-        example_label_shape=val_labels_m[0].shape if len(val_labels_m) else None,
+        "validation",            
+        raw_paths=[str(p) for p in val_seg_paths],
+        label_paths=[],        
+        example_raw_shape=None,
+        example_label_shape=None,
     )
-    del val_data_m, val_labels_m, val_mask_data_m, val_roots_m
-    clear_cuda_memory()
+    clear_cuda_memory()        
 
     min_size = max(4, int(round(MINSIZE_FRAC_AREA * float(med_cell_area))))
     preprocess_seconds = time.perf_counter()    
@@ -323,38 +419,67 @@ def train_cellpose_SAM(
                     model = load_best_model(new_model_path)
 
                     if preloaded_test is not None:
-                        test_data = preloaded_test["data"]
-                        test_labels = preloaded_test["labels"]
-                        test_mask_data = preloaded_test["mask_data"]
-                        test_roots = preloaded_test["roots"]
-                        test_og_hws = preloaded_test["og_hws"]
+                        test_sample_iter = (
+                            (img, seg, cht, path, og_hw)
+                            for img, seg, cht, path, og_hw in preloaded_test
+                        )
                     else:  ## lazy-load test only when needed
-                        test_data, test_labels, test_mask_data, test_roots, test_og_hws = load_split(
+                        test_sample_iter = iter_split_samples(
                             root_dir=root_dir,
                             split="test",
                             rgb_to_grey=rgb_to_grey,
                             final_hw=final_hw,
                             scale_factor=scale_factor,
+                            use_cht=use_cht,
+                            max_samples=max_test_samples,
+                            lazy_eval=lazy_eval,
                         )
 
-                    test_cht = test_mask_data if use_cht else None
-
-                    test_pred_masks = predict_cellpose_split(
-                        model=model,
-                        data=test_data,
-                        cht_masks=test_cht,
-                        flow_threshold=flow_threshold,
-                        cellprob_threshold=cellprob_threshold,
-                        min_size=3,
-                    )
-
                     thresholds = [0.25, 0.5, 0.75]
-                    prec_results = flatten_average_precision(test_labels, test_pred_masks, thresholds=thresholds)
+
+                    tp_sum = np.zeros(len(thresholds), dtype=np.float64)
+                    fp_sum = np.zeros(len(thresholds), dtype=np.float64)
+                    fn_sum = np.zeros(len(thresholds), dtype=np.float64)
+                    n_test = 0
+                    for idx, (img, seg, cht, _path, _og_hw) in enumerate(test_sample_iter):
+                        pred, _, _ = model.eval(
+                            img,
+                            min_size=3,
+                            flow_threshold=flow_threshold,
+                            cellprob_threshold=cellprob_threshold,
+                        )
+                        pred = np.asarray(pred, dtype=np.int16)
+                        if use_cht and cht is not None:
+                            pred = pred * np.asarray(cht > 0, dtype=np.int16)
+
+                        _, tp, fp, fn = metrics.average_precision([seg], [pred], thresholds)
+                        tp_sum += tp.reshape(-1)
+                        fp_sum += fp.reshape(-1)
+                        fn_sum += fn.reshape(-1)
+                        n_test += 1
+                        del pred
+                        if idx % 10 == 0:
+                            clear_cuda_memory()
+
+                    tp_mean = tp_sum / max(n_test, 1)
+                    fp_mean = fp_sum / max(n_test, 1)
+                    fn_mean = fn_sum / max(n_test, 1)
+                    prec_results = {}
+                    for i, th in enumerate(thresholds):
+                        precision = tp_mean[i] / (tp_mean[i] + fp_mean[i]) if (tp_mean[i] + fp_mean[i]) > 0 else 0.0
+                        recall = tp_mean[i] / (tp_mean[i] + fn_mean[i]) if (tp_mean[i] + fn_mean[i]) > 0 else 0.0
+                        f1_score = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
+                        prec_results[f"tp_{th}"] = tp_mean[i]
+                        prec_results[f"fp_{th}"] = fp_mean[i]
+                        prec_results[f"fn_{th}"] = fn_mean[i]
+                        prec_results[f"ap_{th}"] = precision
+                        prec_results[f"recall_{th}"] = recall
+                        prec_results[f"f1_score_{th}"] = f1_score
 
                     result_dict = {
                         'training_directory': os.path.basename(str(img_dir)),
                         'n_train': len(tr_roots),
-                        'n_test': len(test_roots),
+                        'n_test': n_test,
                         'n_val': len(val_manifest["raw_paths"]) if isinstance(val_manifest, dict) and "raw_paths" in val_manifest else None,
                         'starting_model': starting_model,
                         'train_loss': train_losses[-1],
@@ -379,12 +504,8 @@ def train_cellpose_SAM(
                     tracker.end_epoch()
                     print(f"Epoch {epoch}: Test F1 at IOU 0.5 = {f1_score_05}")
 
-                    if preloaded_test is None:
-                        del test_pred_masks, test_data, test_labels, test_mask_data, test_roots, test_og_hws
-                        clear_cuda_memory()
-                    else:
-                        del test_pred_masks
-                        
+                    clear_cuda_memory()
+
                     improved = (f1_score_05 - best_score) > min_delta
                     if improved:
                         best_score = f1_score_05
@@ -407,14 +528,25 @@ def train_cellpose_SAM(
                             ## evaluate validation using best checkpoint if available
                             model_for_val = load_best_model(best_model_path if best_model_path.exists() else new_model_path)
 
-                            val_data, val_labels, val_mask_data, val_roots, val_og_hws = load_split(
-                                root_dir=root_dir,
-                                split="validation",
-                                rgb_to_grey=rgb_to_grey,
-                                final_hw=final_hw,
-                                scale_factor=scale_factor,
+                            val_samples = list(
+                                iter_split_samples(
+                                    root_dir=root_dir,
+                                    split="validation",
+                                    rgb_to_grey=rgb_to_grey,
+                                    final_hw=final_hw,
+                                    scale_factor=scale_factor,
+                                    use_cht=use_cht,
+                                    max_samples=max_val_samples,
+                                    lazy_eval=lazy_eval,
+                                )
                             )
-                            val_cht = val_mask_data if use_cht else None
+                            
+                            val_data = [s[0] for s in val_samples]
+                            val_labels = [s[1] for s in val_samples]
+                            val_cht = [s[2] for s in val_samples] if use_cht else None
+                            val_roots = [s[3] for s in val_samples]
+                            val_og_hws = [s[4] for s in val_samples]
+                            
 
                             val_preds = predict_cellpose_split(
                                 model=model_for_val,
@@ -461,7 +593,7 @@ def train_cellpose_SAM(
                                 partition="validation"
                             )
 
-                            del model_for_val, val_preds, val_df, val_data, val_labels, val_mask_data, val_roots, val_og_hws
+                            del model_for_val, val_preds, val_df, val_data, val_labels, val_roots, val_og_hws, val_samples                         
                             clear_cuda_memory()
                             tracker.finalize(
                                 preprocess_seconds=preprocess_seconds,
@@ -524,9 +656,9 @@ def cli_builder() -> argparse.ArgumentParser:
     p.add_argument("--parent_sub_name", type=str, default=None,
                    help="Subdirectory under img_dir that contains /train, /test, /validation.")
     p.add_argument("--flow_thresholds", nargs="+", type=float,
-                   default=[0.4, 0.7, 1.0])
+                   default=[0.4])
     p.add_argument("--cellprob_thresholds", nargs="+", type=float,
-                   default=[-1.0, -0.5, 0.0])
+                   default=[0.0])
     p.add_argument("--learning_rates", nargs="+", type=float,
                    default=[5e-5])
     p.add_argument("--max_epochs", type=int, default=500)
@@ -568,7 +700,16 @@ def cli_builder() -> argparse.ArgumentParser:
         "--eager_test_load",
         action="store_true",
         help="Preload test split once in memory and reuse it for per-epoch test evaluation.",
-    )                      
+    )
+    p.add_argument(
+        "--no_lazy_eval",
+        action="store_true",
+        help="Disable lazy per-sample test/validation loading during evaluation.",
+    )
+    p.add_argument("--max_test_samples", type=int, default=None,
+                   help="Optional cap on number of test samples loaded/evaluated each epoch.")
+    p.add_argument("--max_val_samples", type=int, default=None,
+                   help="Optional cap on number of validation samples used during early-stop evaluation.")    
     return p
 
 
@@ -600,6 +741,9 @@ def main(argv: List[str] | None = None) -> str:
         val_save_dir=args.val_save_dir,
         geom_config=args.geom_config,
         eager_test_load=args.eager_test_load,
+        max_test_samples=args.max_test_samples,
+        max_val_samples=args.max_val_samples,
+        lazy_eval=(not args.no_lazy_eval),        
     )
     print(csv_path)
     return 0
@@ -607,5 +751,3 @@ def main(argv: List[str] | None = None) -> str:
 ### supports both main function and and python - .py running 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
