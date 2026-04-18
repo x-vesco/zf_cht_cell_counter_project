@@ -531,6 +531,9 @@ def compute_annot_agreement_two_seg_dirs(
     first_annotator_name: str = "first_annotator",
     second_annotator_name: str = "second_annotator",
     threshold: float = 0.5,
+    first_suffix: str = "_seg.npy",
+    second_suffix: str = "_seg.npy",
+    first_prefix: str = "",
 ):
     """
     Compute inter-annotator agreement from two directories of ``*_seg.npy`` files.
@@ -539,6 +542,12 @@ def compute_annot_agreement_two_seg_dirs(
     same AP/TP/FP/FN metric routine used by ``compare_instance_seg`` (via
     ``average_precision``) while preserving the same first/second annotator count
     readout fields.
+      - Files are collected by suffix (``first_suffix`` / ``second_suffix``).
+      - Matching root names can be normalized by dropping ``first_prefix`` from
+        first-root filenames.
+      - If a first-root filename root ends with a common image extension
+        (e.g., ``.png``, ``.jpg``), that trailing extension is removed before
+        matching.    
     """
     first_root_dir = Path(first_root_dir).expanduser()
     second_root_dir = Path(second_root_dir).expanduser()
@@ -552,16 +561,40 @@ def compute_annot_agreement_two_seg_dirs(
     assert os.path.exists(save_dir), (f"save_dir variable ({save_dir}) must exist"
     )
 
-    first_files = {
-        f.replace("_seg.npy", ""): os.path.join(str(first_root_dir), f)
-        for f in os.listdir(str(first_root_dir))
-        if f.endswith("_seg.npy")
-    }
-    second_files = {
-        f.replace("_seg.npy", ""): os.path.join(str(second_root_dir), f)
-        for f in os.listdir(str(second_root_dir))
-        if f.endswith("_seg.npy")
-    }
+    if not first_suffix.endswith(".npy") or not second_suffix.endswith(".npy"):
+        raise ValueError("first_suffix and second_suffix must end with '.npy'.")
+
+    def _strip_trailing_image_ext(name_root: str) -> str:
+        out = name_root
+        for ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".nd2"):
+            if out.lower().endswith(ext):
+                out = out[:-len(ext)]
+                break
+        return out
+
+    def _collect_files(root_dir: Path, suffix: str, prefix_to_strip: str = "") -> dict[str, str]:
+        out: dict[str, str] = {}
+        for f in os.listdir(str(root_dir)):
+            if not f.endswith(suffix):
+                continue
+
+            root_name = f[: -len(suffix)]
+            if prefix_to_strip and root_name.startswith(prefix_to_strip):
+                root_name = root_name[len(prefix_to_strip):]
+            root_name = _strip_trailing_image_ext(root_name)
+            out[root_name] = os.path.join(str(root_dir), f)
+        return out
+
+    first_files = _collect_files(
+        root_dir=first_root_dir,
+        suffix=first_suffix,
+        prefix_to_strip=first_prefix,
+    )
+    second_files = _collect_files(
+        root_dir=second_root_dir,
+        suffix=second_suffix,
+        prefix_to_strip="",
+    )
 
     shared_roots = sorted(set(first_files).intersection(second_files))
     print(f"{len(shared_roots)} Shared files")

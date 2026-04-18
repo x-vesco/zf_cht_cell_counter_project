@@ -142,6 +142,7 @@ def run_hspc_for_split(
         nd2_chan=args.hspc_nd2_chan,
         nd2_rgb_index=None,
         post_proc_rescale=rt.get("hspc_post_proc_rescale"),
+        save_inst_maps=getattr(args, "save_inst_npy", False),        
     )
 
     cellcounts_csv = assemble_probs_per_dir(
@@ -154,6 +155,7 @@ def run_hspc_for_split(
         ninety_five_perc_area=rt["adj_p95_cell_area"],
         aug_type=cfg.hspc.aug_type,
         rgb_to_grey=cfg.hspc.rgb_to_grey,
+        ext_interest="_inst.npy" if getattr(args, "save_inst_npy", False) else "_probs.npy",        
     )
     return Path(cellcounts_csv)
 
@@ -276,5 +278,3 @@ def finalize_and_export_cellcounts(
     # defaults to exporing as it
     combined_df.to_csv(out_path, index=False)
     return combined_df, exp_var
-
-

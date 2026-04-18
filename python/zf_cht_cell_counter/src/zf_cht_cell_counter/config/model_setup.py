@@ -161,7 +161,6 @@ def pipeline_manifest_creator(
 
     img_type = getattr(args, "img_type", None)
 
-
     #  run_unet style selection by img_type
     if img_type:
         if img_type == "self_trained":

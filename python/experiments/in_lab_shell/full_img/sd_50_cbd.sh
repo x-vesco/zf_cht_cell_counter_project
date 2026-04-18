@@ -5,7 +5,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=24
-#SBATCH --mem=280G
+#SBATCH --mem=240G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -14,7 +14,6 @@
 
 set -euo pipefail
 
-export TOTAL_MEMORY=48000
 export PERCENTS="50"
 export FINAL_HW=
 export SCALE_FACTOR=

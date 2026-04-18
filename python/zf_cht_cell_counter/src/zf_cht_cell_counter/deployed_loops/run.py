@@ -450,6 +450,7 @@ def run_unet(model_path,
              nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
              nd2_rgb_index: Optional[str] = "GB",
              rgb_to_grey: str = "rgb",
+             save_inst_maps: bool = False,             
              ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -583,7 +584,9 @@ def run_unet(model_path,
                                   ninety_five_perc_area=ninety_five_perc_area, 
                                   save_prob_maps = save_prob_maps,
                                   rgb_to_grey = rgb_to_grey,
-                                  save_fps_dir = None)
+                                  save_inst_maps = save_inst_maps,                                  
+                                  save_fps_dir = None,
+                                  )
             ap_dfs.append(ap_metrics_df)   
         metrics_df = pd.concat(ap_dfs)    
         metrics_df.to_csv(metric_output_csv, index=False)

@@ -106,7 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=RGB_TO_GREY_CHOICES,
         default=None,
         help='Override rgb_to_grey only for HSPC inference models.',
-    )                        
+    )
+    parser.add_argument(
+        '--save_inst_npy',
+        action='store_true',
+        help='Save per-patch and stitched instance label maps as *_inst.npy (unique non-zero integer cell IDs).',
+    )
     return parser
 
   ## the actual compiled commands

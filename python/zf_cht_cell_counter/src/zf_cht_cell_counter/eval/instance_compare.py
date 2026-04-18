@@ -30,6 +30,7 @@ def compare_instance_seg(y_pred,
                          ninety_five_perc_area: float = 14, 
                          rgb_to_grey: str = "stdgreyconv",
                          save_prob_maps = False,
+                         save_inst_maps: bool = False,                         
                          save_fps_dir = None, 
                          metric_extras: Optional[dict] = None,
                          ap_region_mask=None):
@@ -196,7 +197,11 @@ def compare_instance_seg(y_pred,
             if cht_bin is not None:
                 if isinstance(cht_binary_np, np.ndarray):
                   inst_seg[cht_binary_np == 0] = 0
-                  
+
+            if save_inst_maps:
+                inst_path = str(Path(im_pth).with_suffix("")) + "_inst.npy"
+                np.save(inst_path, inst_seg.astype(np.int32, copy=False))
+                
             if mk is None:
                 print(f"min: {np.min(inst_seg)} max: {np.max(inst_seg)}")
 
@@ -285,6 +290,11 @@ def compare_instance_seg(y_pred,
                                                           med_cell_area=med_cell_area,
                                                           ninety_five_perc_area=ninety_five_perc_area
                                                           )
+                
+                if save_inst_maps and mk is None and float(cell_prob) == float(cellprob_thresholds[0]):
+                    inst_path = str(Path(im_pth).with_suffix("")) + "_inst.npy"
+                    np.save(inst_path, fps_mask.astype(np.int32, copy=False))
+                    
 
                 if mk is None:
                     fps_cellseg = regionprops(fps_mask)
