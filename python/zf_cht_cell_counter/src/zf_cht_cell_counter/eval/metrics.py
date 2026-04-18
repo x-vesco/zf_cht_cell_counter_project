@@ -34,9 +34,34 @@ def _label_overlap(masks_true, masks_pred):
         shape=(n_true, n_pred),
         dtype=np.int32,
     )
-    
-                      
-def average_precision(masks_true, masks_pred, threshold=[0.5, 0.75, 0.9]):
+
+def _compute_ap_arrays(masks_true, masks_pred, threshold):
+    """Internal AP helper that always operates on list inputs."""
+    ap = np.zeros((len(masks_true), len(threshold)), np.float32)
+    tp = np.zeros((len(masks_true), len(threshold)), np.float32)
+    fp = np.zeros((len(masks_true), len(threshold)), np.float32)
+    fn = np.zeros((len(masks_true), len(threshold)), np.float32)
+    n_true = np.array([len(np.unique(mt)) - 1 for mt in masks_true])
+    n_pred = np.array([len(np.unique(mp)) - 1 for mp in masks_pred])
+
+    for n in range(len(masks_true)):
+        if n_pred[n] > 0:
+            iou = _intersection_over_union(masks_true[n], masks_pred[n])[1:, 1:]
+            for k, th in enumerate(threshold):
+                tp[n, k] = _true_positive(iou, th)
+        fp[n] = n_pred[n] - tp[n]
+        fn[n] = n_true[n] - tp[n]
+        ap[n] = tp[n] / (tp[n] + fp[n] + fn[n])
+    return ap, tp, fp, fn
+
+
+def average_precision(
+    masks_true,
+    masks_pred,
+    threshold=[0.5, 0.75, 0.9],
+    region_mask=None,
+    return_subregion_metrics=False,
+):
     """
     Average precision estimation: AP = TP / (TP + FP + FN)
 
@@ -58,6 +83,10 @@ def average_precision(masks_true, masks_pred, threshold=[0.5, 0.75, 0.9]):
             number of false positives at thresholds
         fn (array [len(masks_true) x len(threshold)]):
             number of false negatives at thresholds
+        added by this dir::
+        subregion_metrics (dict, optional):
+            Returned only when ``return_subregion_metrics=True``.
+            Includes in/out region AP/TP/FP/FN arrays.
     """
     not_list = False
     if not isinstance(masks_true, list):
@@ -71,27 +100,59 @@ def average_precision(masks_true, masks_pred, threshold=[0.5, 0.75, 0.9]):
         raise ValueError(
             "metrics.average_precision requires len(masks_true)==len(masks_pred)")
 
-    ap = np.zeros((len(masks_true), len(threshold)), np.float32)
-    tp = np.zeros((len(masks_true), len(threshold)), np.float32)
-    fp = np.zeros((len(masks_true), len(threshold)), np.float32)
-    fn = np.zeros((len(masks_true), len(threshold)), np.float32)
-    n_true = np.array([len(np.unique(mt)) - 1 for mt in masks_true])
-    n_pred = np.array([len(np.unique(mp)) - 1 for mp in masks_pred])
+    ap, tp, fp, fn = _compute_ap_arrays(masks_true, masks_pred, threshold)
 
-    for n in range(len(masks_true)):
-        #_,mt = np.reshape(np.unique(masks_true[n], return_index=True), masks_pred[n].shape)
-        if n_pred[n] > 0:
-            iou = _intersection_over_union(masks_true[n], masks_pred[n])[1:, 1:]
-            for k, th in enumerate(threshold):
-                tp[n, k] = _true_positive(iou, th)
-        fp[n] = n_pred[n] - tp[n]
-        fn[n] = n_true[n] - tp[n]
-        ap[n] = tp[n] / (tp[n] + fp[n] + fn[n])
+    subregion_metrics = None
+    if region_mask is not None:
+        if not isinstance(region_mask, list):
+            region_mask = [region_mask]
+        if len(region_mask) != len(masks_true):
+            raise ValueError(
+                "metrics.average_precision requires len(region_mask)==len(masks_true)"
+            )
+
+        region_in_true, region_in_pred = [], []
+        region_out_true, region_out_pred = [], []
+        for n in range(len(masks_true)):
+            roi = np.asarray(region_mask[n]).squeeze()
+            if roi.shape != masks_true[n].shape:
+                raise ValueError(
+                    f"region_mask shape {roi.shape} must match masks shape {masks_true[n].shape}"
+                )
+            roi_bool = roi > 0
+            out_bool = ~roi_bool
+
+            true_in = np.where(roi_bool, masks_true[n], 0).astype(np.int32, copy=False)
+            pred_in = np.where(roi_bool, masks_pred[n], 0).astype(np.int32, copy=False)
+            true_out = np.where(out_bool, masks_true[n], 0).astype(np.int32, copy=False)
+            pred_out = np.where(out_bool, masks_pred[n], 0).astype(np.int32, copy=False)
+
+            region_in_true.append(true_in)
+            region_in_pred.append(pred_in)
+            region_out_true.append(true_out)
+            region_out_pred.append(pred_out)
+
+        ap_in, tp_in, fp_in, fn_in = _compute_ap_arrays(region_in_true, region_in_pred, threshold)
+        ap_out, tp_out, fp_out, fn_out = _compute_ap_arrays(region_out_true, region_out_pred, threshold)
+        subregion_metrics = {
+            "ap_in_region": ap_in,
+            "tp_in_region": tp_in,
+            "fp_in_region": fp_in,
+            "fn_in_region": fn_in,
+            "ap_out_region": ap_out,
+            "tp_out_region": tp_out,
+            "fp_out_region": fp_out,
+            "fn_out_region": fn_out,
+        }
 
     if not_list:
         ap, tp, fp, fn = ap[0], tp[0], fp[0], fn[0]
-    return ap, tp, fp, fn
+        if subregion_metrics is not None:
+            subregion_metrics = {k: v[0] for k, v in subregion_metrics.items()}
 
+    if return_subregion_metrics:
+        return ap, tp, fp, fn, subregion_metrics
+    return ap, tp, fp, fn
 
 def _intersection_over_union(masks_true, masks_pred):
     """Calculate the intersection over union of all mask pairs.
@@ -266,5 +327,3 @@ def compute_detected_cell_percentage(mask,
             detected += 1
 
     return detected / float(cell_ids.size)
-
-

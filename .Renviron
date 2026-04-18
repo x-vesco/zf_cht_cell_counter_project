@@ -1,7 +1,5 @@
-RETICULATE_PYTHON="/workspace/python/anaconda3/envs/tail_label/bin/python"
+RETICULATE_PYTHON=/workspace/python/anaconda3/envs/tail_label/bin/python
 GITHUB_PAT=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
 
-
 ## for access to TissueNet
-os.environ.update({"DEEPCELL_ACCESS_TOKEN": "f39kYJSD.yhL61rkpmlPAkLqQTPFuM0DojDH4N7HU$"})
-
+DEEPCELL_ACCESS_TOKEN=f39kYJSD.yhL61rkpmlPAkLqQTPFuM0DojDH4N7HU$

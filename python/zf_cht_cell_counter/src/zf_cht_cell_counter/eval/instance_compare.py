@@ -9,7 +9,7 @@ from PIL import Image
 
 from skimage.measure import regionprops
 from skimage.segmentation import relabel_sequential
-
+from typing import Optional
 from zf_cht_cell_counter.eval.metrics import average_precision
 from zf_cht_cell_counter.utils.image_check import check_sigmoid, is_instance_label
 from zf_cht_cell_counter.utils.viz import randomized_label_map, map_tp_fp_fn
@@ -30,7 +30,9 @@ def compare_instance_seg(y_pred,
                          ninety_five_perc_area: float = 14, 
                          rgb_to_grey: str = "stdgreyconv",
                          save_prob_maps = False,
-                         save_fps_dir = None):
+                         save_fps_dir = None, 
+                         metric_extras: Optional[dict] = None,
+                         ap_region_mask=None):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -48,6 +50,9 @@ def compare_instance_seg(y_pred,
         save_prob_maps (bol): save probability maps of model
         save_fps_dir (str): directory to save images of instance segementation procured 
                             through CC and FPS proccesses
+        metric_extras Optional[dict]: extra key/value pairs appended to each metric row
+        ap_region_mask: optional region-of-interest mask(s) used to compute
+                            additional AP/TP/FP/FN metrics inside/outside region.                            
     Output:
         metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
             3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
@@ -68,9 +73,17 @@ def compare_instance_seg(y_pred,
             iterator = zip(y_pred, img, image_path, cht_binary)
         else:
             iterator = zip(y_pred, img, image_path)
-            
 
-    for items in iterator:
+    metric_extras = metric_extras or {}
+    if ap_region_mask is not None:
+        if is_single_item:
+            region_mask_iter = [ap_region_mask]
+        else:
+            region_mask_iter = ap_region_mask
+    else:
+        region_mask_iter = None
+
+    for idx, items in enumerate(iterator):
         if len(items) == 5:
             ypd, ig, mk, im_pth, cht_bin = items
         elif len(items) == 4:
@@ -166,7 +179,18 @@ def compare_instance_seg(y_pred,
 
         if cht_bin is not None and y_probs.shape != cht_binary_np.shape:
             raise ValueError(f"predicted labels {y_probs.shape} and CHT masks {cht_binary_np.shape} must be same shape")
-        
+
+        region_mask_np = None
+        if region_mask_iter is not None:
+            if not isinstance(region_mask_iter, (list, tuple)):
+                raise TypeError("ap_region_mask must be an array for single item or list/tuple for batches")
+            if idx >= len(region_mask_iter):
+                raise ValueError("ap_region_mask has fewer items than input batch")
+            region_mask_np = np.asarray(region_mask_iter[idx]).squeeze()
+            if region_mask_np.shape != y_probs.shape:
+                raise ValueError(
+                    f"ap_region_mask shape {region_mask_np.shape} must match prediction shape {y_probs.shape}"
+                )
         if is_instance_label(y_probs):
             inst_seg = y_probs
             if cht_bin is not None:
@@ -200,7 +224,19 @@ def compare_instance_seg(y_pred,
                 all_metrics.append(metric_dict)
             else:    
                 for thresh in thresholds:
-                    ap, tp, fp, fn = map(float, average_precision(mask_np, inst_seg, threshold=thresh))
+                    ap_vals = average_precision(
+                        mask_np,
+                        inst_seg,
+                        threshold=thresh,
+                        region_mask=region_mask_np,
+                        return_subregion_metrics=region_mask_np is not None,
+                    )
+                    if region_mask_np is not None:
+                        ap, tp, fp, fn, ap_sub = ap_vals
+                    else:
+                        ap, tp, fp, fn = ap_vals
+                        ap_sub = None
+                    ap, tp, fp, fn = map(float, (ap, tp, fp, fn))
                     if tp == 0 and fp == 0 and fn == 0:
                         pred_ids = max(len(np.unique(inst_seg)) - 1, 0)
                         gt_ids = max(len(np.unique(mask_np)) - 1, 0)
@@ -223,7 +259,20 @@ def compare_instance_seg(y_pred,
                         "fp": fp,
                         "fn": fn
                         }
+                    if ap_sub is not None:
+                        metric_dict.update({
+                            "ap_in_cht": float(ap_sub["ap_in_region"]),
+                            "tp_in_cht": float(ap_sub["tp_in_region"]),
+                            "fp_in_cht": float(ap_sub["fp_in_region"]),
+                            "fn_in_cht": float(ap_sub["fn_in_region"]),
+                            "ap_out_cht": float(ap_sub["ap_out_region"]),
+                            "tp_out_cht": float(ap_sub["tp_out_region"]),
+                            "fp_out_cht": float(ap_sub["fp_out_region"]),
+                            "fn_out_cht": float(ap_sub["fn_out_region"]),
+                        })
+                    metric_dict.update(metric_extras)                        
                     all_metrics.append(metric_dict)
+                    
             metrics_df = pd.DataFrame(all_metrics) ## df with all results per batch 
         else:  
             ## make sure only predicted cells are in cht  
@@ -261,6 +310,7 @@ def compare_instance_seg(y_pred,
                       "avg_max_feret": avg_max_feret,
                       "avg_min_ax_len": avg_min_ax_len,
                     }
+                    metric_dict.update(metric_extras)                    
                     all_metrics.append(metric_dict)
       
                 else:    
@@ -272,8 +322,21 @@ def compare_instance_seg(y_pred,
                     
                     for name, array in inst_masks.items(): 
                         for thresh in thresholds:
-                            ap, tp, fp, fn = map(float, average_precision(mask_np, array, threshold=thresh))
-                            all_metrics.append({
+                            ap_vals = average_precision(
+                                mask_np,
+                                array,
+                                threshold=thresh,
+                                region_mask=region_mask_np,
+                                return_subregion_metrics=region_mask_np is not None,
+                            )
+                            if region_mask_np is not None:
+                                ap, tp, fp, fn, ap_sub = ap_vals
+                            else:
+                                ap, tp, fp, fn = ap_vals
+                                ap_sub = None
+                            ap, tp, fp, fn = map(float, (ap, tp, fp, fn))
+
+                            metric_row = {
                                 "file": img_name,
                                 "threshold": float(thresh),
                                 "cellprob_threshold": float(cell_prob),
@@ -284,8 +347,21 @@ def compare_instance_seg(y_pred,
                                 "tp": tp,
                                 "fp": fp,
                                 "fn": fn,                            
+                                }
+                            if ap_sub is not None:
+                                metric_row.update({
+                                    "ap_in_cht": float(ap_sub["ap_in_region"]),
+                                    "tp_in_cht": float(ap_sub["tp_in_region"]),
+                                    "fp_in_cht": float(ap_sub["fp_in_region"]),
+                                    "fn_in_cht": float(ap_sub["fn_in_region"]),
+                                    "ap_out_cht": float(ap_sub["ap_out_region"]),
+                                    "tp_out_cht": float(ap_sub["tp_out_region"]),
+                                    "fp_out_cht": float(ap_sub["fp_out_region"]),
+                                    "fn_out_cht": float(ap_sub["fn_out_region"]),
                                 })
-
+                            metric_row.update(metric_extras)
+                            all_metrics.append(metric_row)
+                            
         if save_fps_dir is not None:
             splatter_npy = randomized_label_map(inst_seg if is_instance_label(y_probs) else fps_mask)  # PIL
             splatter_img = Image.fromarray(splatter_npy, mode="RGB")

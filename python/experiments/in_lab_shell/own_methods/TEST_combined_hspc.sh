@@ -18,8 +18,9 @@ LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"
 
 REPO="/workspace/xavier_workspace/cellpose_r_modeling"
+
 SRC="$REPO/python/zf_cht_cell_counter/src"
-COMB_CONFIG="$REPO/python/experiments/training/configs/hspc/combined/id_sweep_train/specs/TEST_combined_hspc.json"
+COMB_CONFIG="$REPO/python/experiments/training/configs/hspc/combined/TEST_combined_hspc.json"
 COMB_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_lab_sweep/combined/TESTING_hspc_aug_rgb_sweep/master_summary_wm.csv"
 CONDA_ENV="zf_cht_cell_counter_test"
 

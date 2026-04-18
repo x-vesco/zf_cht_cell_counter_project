@@ -33,7 +33,6 @@ def apply_cht(loss_map: torch.Tensor, cht_mask: Optional[torch.Tensor] = None) -
     use_mask = sample_has_cht.view(*view_shape)
     return torch.where(use_mask, masked_loss, loss_map)
   
-
 def reduce_with_weightmap(loss_map: torch.Tensor, weightmap: Optional[torch.Tensor] = None) -> torch.Tensor:
 
     if weightmap is None:

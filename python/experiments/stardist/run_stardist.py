@@ -77,12 +77,14 @@ def run_stardist(input_dir: str,
     out_paths = []
     for img, root, oghw in tqdm(list(zip(data, roots, orig_hw)), total=len(data)):
         stem = Path(root).stem
-
-        pred = model.predict_instances(
-            img,
-            n_tiles=model._guess_n_tiles(img),
+        padded_img, crop_slices = pad_image_to_min_edge(img)
+        
+        pred_padded, _ = model.predict_instances(
+            padded_img,
+            n_tiles=model._guess_n_tiles(padded_img),
             show_tile_progress=False
-        )[0]  # (final_hw, final_hw)
+            )
+        pred = pred_padded[crop_slices]
 
         # Resize prediction back to original size (nearest!)
         pred = resize_instance_mask_to_hw(pred, hw=oghw)

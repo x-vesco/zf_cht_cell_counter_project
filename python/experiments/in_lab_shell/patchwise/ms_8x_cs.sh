@@ -4,8 +4,8 @@
 #SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=12
-#SBATCH --mem=60G
+#SBATCH --cpus-per-task=24
+#SBATCH --mem=140G
 #SBATCH --time=48:00:00
 #SBATCH --output=%x_%j.out
 #SBATCH --error=%x_%j.err
@@ -17,13 +17,12 @@ mkdir -p logs
 
 export SCALE_FACTOR=8
 export NO_CHT=1
-export IMG_TYPE=combined
+export IMG_TYPE=chem_screen
 export SPLIT_TYPE=patches
-export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/patches'
-export GEOM_CONFIG='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json'
-export MODEL="cellpose_sam"
-export CELLPOSE_GENERALIST_BATCH_SIZE=4
-export CELLPOSE_EAGER_TEST_LOAD=1
+export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/patches'
+export MODEL="micro_sam"
+export MICROSAM_GENERALIST_BATCH_SIZE=2
+export MICROSAM_EAGER_TEST_LOAD=1
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg

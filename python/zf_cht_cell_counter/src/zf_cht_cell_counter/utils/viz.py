@@ -677,3 +677,126 @@ def map_tp_fp_fn(
     
 
     return np.clip(overlay, 0, 255).astype(np.uint8), summary
+
+def save_stitched_seg_weight_panel(
+    *,
+    file_path: str | os.PathLike,
+    save_dir: str | os.PathLike,
+    span: Optional[Tuple[int, int]] = None,
+    seed: int = 43210,
+):
+    """
+    Save a one-off stitched visualization panel for a single base image path with:
+      - top: raw image
+      - middle: randomized instance map from ``*_seg.npy``
+      - bottom: inferno heatmap from ``*_weight.npy``
+
+    A vertical weight-map colorbar is placed on the left side and spans the
+    full panel height. No interpolation is used for any image.
+
+    Args:
+        file_path: Path to the base stitched image file (e.g. ``.../sample_01.png``).
+            Matching files are resolved as ``.../sample_01_seg.npy`` and
+            ``.../sample_01_weight.npy`` in the same directory.
+        save_dir: Output directory for the panel PNG.
+        span: Optional ``(start_h, end_h)`` row-range to visualize, e.g. ``(200, 450)``.
+        seed: Seed forwarded to ``randomized_label_map``.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    raw_path = Path(file_path)
+    if not raw_path.exists():
+        raise FileNotFoundError(f"file_path does not exist: {raw_path}")
+    if not raw_path.is_file():
+        raise ValueError(f"file_path must point to a file, got: {raw_path}")
+
+    root_name = raw_path.stem
+    seg_path = raw_path.with_name(f"{root_name}_seg.npy")
+    weight_path = raw_path.with_name(f"{root_name}_weight.npy")
+    if not seg_path.exists():
+        raise FileNotFoundError(f"Missing seg file: {seg_path}")
+    if not weight_path.exists():
+        raise FileNotFoundError(f"Missing weight file: {weight_path}")
+
+    raw = np.asarray(Image.open(raw_path))
+    seg = np.asarray(np.load(seg_path, allow_pickle=False))
+    weight = np.asarray(np.load(weight_path, allow_pickle=False))
+
+    if raw.ndim == 2:
+        raw = np.stack([raw, raw, raw], axis=-1)
+    if raw.ndim != 3 or raw.shape[2] not in (3, 4):
+        raise ValueError(f"Expected raw image to be HW or HWC(3/4), got {raw.shape}")
+    if raw.shape[2] == 4:
+        raw = raw[..., :3]
+
+    if seg.ndim != 2 or weight.ndim != 2:
+        raise ValueError(f"Expected seg/weight arrays to be 2D, got {seg.shape=} and {weight.shape=}")
+    if seg.shape != weight.shape:
+        raise ValueError(f"seg and weight must match shape, got {seg.shape} vs {weight.shape}")
+    if raw.shape[:2] != seg.shape:
+        raise ValueError(f"raw and seg dimensions must match, got {raw.shape[:2]} vs {seg.shape}")
+
+    h = raw.shape[0]
+    if span is None:
+        row_slice = slice(0, h)
+    else:
+        start_h, end_h = int(span[0]), int(span[1])
+        if start_h < 0 or end_h > h or start_h >= end_h:
+            raise ValueError(f"Invalid span {span} for image height {h}")
+        row_slice = slice(start_h, end_h)
+
+    raw_view = raw[row_slice, ...]
+    seg_view = seg[row_slice, ...]
+    weight_view = weight[row_slice, ...]
+    seg_rgb = randomized_label_map(seg_view, seed=seed)
+
+    fig = plt.figure(figsize=(12, 8), constrained_layout=False)
+    gs = fig.add_gridspec(
+        nrows=3,
+        ncols=2,
+        width_ratios=(1.0, 0.08),
+        height_ratios=(1.0, 1.0, 1.0),
+        wspace=0.0,
+        hspace=0.0,
+    )
+
+    ax_img = fig.add_subplot(gs[0, 0])
+    ax_seg = fig.add_subplot(gs[1, 0])
+    ax_wgt = fig.add_subplot(gs[2, 0])
+    cax = fig.add_subplot(gs[:, 1])
+
+    ax_img.imshow(raw_view, interpolation="none")
+    ax_img.axis("off")
+
+    ax_seg.imshow(seg_rgb, interpolation="none")
+    ax_seg.axis("off")
+
+    w_im = ax_wgt.imshow(weight_view, cmap="inferno", interpolation="none")
+    ax_wgt.axis("off")
+
+    cb = fig.colorbar(w_im, cax=cax)
+    cax.yaxis.set_ticks_position("right")
+    cax.yaxis.set_label_position("right")
+    cax.tick_params(
+        axis="y",
+        which="both",
+        right=True,
+        left=False,
+        labelright=True,
+        labelleft=False,
+        direction="out",
+        length=2,
+        pad=1,
+    )
+    cax.set_xticks([])
+
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1, wspace=0, hspace=0)
+
+    save_dir = Path(save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+    save_path = save_dir / f"{root_name}_seg_weight_panel.png"
+    fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0)
+    plt.close(fig)
+    return str(save_path)

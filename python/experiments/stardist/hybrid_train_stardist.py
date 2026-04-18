@@ -47,11 +47,34 @@ from benchmark_comp.benchmark_utils import (
     save_val_preds,
 )
 
+STARDIST_MIN_EDGE = 256
+
 def gc_collect():
     gc.collect()
 
 def normalize_stardist_image(img: np.ndarray) -> np.ndarray:
     return normalize(img, 1, 99.8, axis=(0, 1)).astype(np.float16, copy=False)
+
+def pad_image_to_min_edge(img: np.ndarray, min_edge: int = STARDIST_MIN_EDGE):
+    h, w = img.shape[:2]
+    pad_h = max(0, min_edge - h)
+    pad_w = max(0, min_edge - w)
+    if pad_h == 0 and pad_w == 0:
+        return img, (slice(0, h), slice(0, w))
+    pad_spec = ((0, pad_h), (0, pad_w)) + ((0, 0),) * (img.ndim - 2)
+    padded = np.pad(img, pad_spec, mode="reflect")
+    return padded, (slice(0, h), slice(0, w))
+
+
+def pad_pair_to_min_edge(img: np.ndarray, seg: np.ndarray, min_edge: int = STARDIST_MIN_EDGE):
+    h, w = img.shape[:2]
+    pad_h = max(0, min_edge - h)
+    pad_w = max(0, min_edge - w)
+    if pad_h == 0 and pad_w == 0:
+        return img, seg
+    img_pad_spec = ((0, pad_h), (0, pad_w)) + ((0, 0),) * (img.ndim - 2)
+    seg_pad_spec = ((0, pad_h), (0, pad_w))
+    return np.pad(img, img_pad_spec, mode="reflect"), np.pad(seg, seg_pad_spec, mode="constant")
 
 def build_tfdata_from_cached_records(cached_records):
     if tf is None:
@@ -284,8 +307,14 @@ def eval_split(
 
     for img, seg, cht, path, og_hw in sample_iter:
         img = normalize_stardist_image(img)
-        pred = model.predict_instances(img, n_tiles=model._guess_n_tiles(img), show_tile_progress=False)[0]
-
+        padded_img, crop_slices = pad_image_to_min_edge(img)
+        pred_padded, _ = model.predict_instances(
+            padded_img,
+            n_tiles=model._guess_n_tiles(padded_img),
+            show_tile_progress=False,
+        )
+        pred = pred_padded[crop_slices]
+        
         cht_now = cht if use_cht else None
 
         inst_df_single, _, _ = compare_instance_seg(
@@ -390,8 +419,10 @@ def stardist_epoch_loop(
         crop_to_cht_bbox_flag=crop_to_cht_bbox,
         cht_bbox_halo=cht_bbox_halo,        
     )
-    tr_data = [normalize_stardist_image(img) for img in tr_data]
-
+    tr_pairs = [pad_pair_to_min_edge(normalize_stardist_image(img), seg) for img, seg in zip(tr_data, tr_labels)]
+    tr_data = [img for img, _ in tr_pairs]
+    tr_labels = [seg for _, seg in tr_pairs]
+    
     med_cell_area, ninety_five_perc_area = calc_med_cell_p95(
         mask=tr_labels,
         med_cell_area=None,
@@ -418,7 +449,10 @@ def stardist_epoch_loop(
             crop_to_cht_bbox_flag=crop_to_cht_bbox,
             cht_bbox_halo=cht_bbox_halo,            
         )
-
+        val_pairs = [pad_pair_to_min_edge(normalize_stardist_image(img), seg) for img, seg in zip(val_fit_data, val_fit_labels)]
+        val_fit_data = [img for img, _ in val_pairs]
+        val_fit_labels = [seg for _, seg in val_pairs]
+        
     if eager_test_load:
         test_data_full, test_labels_full, test_cht_full, test_paths_full, test_og_hws_full = build_dir_lists(
             test_dir=img_dir / "test",
@@ -452,12 +486,19 @@ def stardist_epoch_loop(
         preloaded_test_samples = None
 
     if eager_test_load and len(test_data_full) > 0:
-        val_fit_data = [normalize_stardist_image(img) for img in test_data_full]
-        val_fit_tuple = (val_fit_data, test_labels_full)
-    elif len(test_cache_records) > 0:
-        val_fit_data = [normalize_stardist_image(np.load(rec["img_cache"])) for rec in test_cache_records]
-        val_fit_labels = [np.load(rec["seg_cache"]) for rec in test_cache_records]
+        val_pairs = [pad_pair_to_min_edge(normalize_stardist_image(img), seg) for img, seg in zip(test_data_full, test_labels_full)]
+        val_fit_data = [img for img, _ in val_pairs]
+        val_fit_labels = [seg for _, seg in val_pairs]
         val_fit_tuple = (val_fit_data, val_fit_labels)
+    elif len(test_cache_records) > 0:
+        val_pairs = [
+            pad_pair_to_min_edge(normalize_stardist_image(np.load(rec["img_cache"])), np.load(rec["seg_cache"]))
+            for rec in test_cache_records
+        ]
+        val_fit_data = [img for img, _ in val_pairs]
+        val_fit_labels = [seg for _, seg in val_pairs]
+        val_fit_tuple = (val_fit_data, val_fit_labels)
+        
     if val_fit_tuple is None:
         raise ValueError(
             "Validation data is required but no samples were found in "
@@ -651,7 +692,6 @@ def stardist_epoch_loop(
         stop_reason="max_epochs",
     )
     return model, test_df, med_cell_area, ninety_five_perc_area
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Hybrid StarDist trainer (full train load + cached test eval).')

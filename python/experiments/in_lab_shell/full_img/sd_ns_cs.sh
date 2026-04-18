@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=sd_ns_cs
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=24
@@ -13,6 +13,10 @@
 ##SBATCH --mail-user=vesco.16@osu.edu
 
 set -euo pipefail
+
+export MAX_EPOCHS=5
+export EPOCH_INTERVAL=1
+export F_ONE_NONIMPROVE="${F_ONE_NONIMPROVE:-50}"
 
 export USE_GOAL_DIAMETER=0
 export STARDIST_EAGER_TEST_LOAD=1

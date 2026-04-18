@@ -380,7 +380,6 @@ def test_unet(model_path,
         metric_ap_df = pd.concat(ap_dfs)
         metric_ap_df.to_csv(metric_output_csv, index=False)
     elif mask_type == "tail":
-      
         # second pass -  per-image metrics at best_t 
         per_image_rows = []
         with torch.no_grad():

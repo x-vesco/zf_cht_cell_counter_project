@@ -2,6 +2,7 @@
   "dataset": "keyence",
   "mask_type": "hspc",
   "root_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches",
+  "geom_config": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/geom_config.json",
   "run_validation": true,
   "validation_patch_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/patches/validation",
   "validation_image_dir":  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/crop_and_rotated/validation",
@@ -19,6 +20,6 @@
   "rgb_to_grey": "pick_red",
   "loss_function": "weighted_bce",
   "loss_cht_only": true,
-  "loss_weightmap_use": true,
-  "weighted_BCEWithLogitsLoss": true
+  "loss_weightmap_use": false,
+  "weighted_BCEWithLogitsLoss": false
 }

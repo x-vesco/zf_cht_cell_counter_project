@@ -982,6 +982,7 @@ def annot_agree_recreate(
     patch_dir: Optional[Union[Path, str]],
     geom_config: Optional[Union[Path, str]] = None,
     partition: str = "validation",
+    run_config_json: Optional[Union[Path, str]] = None,    
 ):
     import json
     
@@ -990,7 +991,9 @@ def annot_agree_recreate(
   
     patch_dir = Path(patch_dir).expanduser().resolve()
     if not patch_dir.exists():
-        patch_dir = patch_dir / parition
+        patch_dir = patch_dir / partition
+    if not patch_dir.exists():
+        patch_dir = patch_dir / partition / "patches"
         
     target_dir = patch_dir.parent / "stitched"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -1004,11 +1007,37 @@ def annot_agree_recreate(
     print(crop_and_rotated_dir)
     cht_final_dim = tuple(g["cht_final_dim"]) if isinstance(g["cht_final_dim"], list) else g["cht_final_dim"]
     cutoff = g.get("stitch_cutoff", None)
-
+    aug_type = "original"
+    rgb_to_grey = "rgb"
     ext_interest = "_inst.npy"
     cp_thresh = [0.5]
     mca = 9.0
     p95 = 18.0
+    
+    cfg_json_path: Optional[Path] = None
+    if run_config_json is not None:
+        cfg_json_path = Path(run_config_json).expanduser().resolve()
+        if not cfg_json_path.exists():
+            print(f"[WARN] run_config_json does not exist: {cfg_json_path}; using defaults")
+            cfg_json_path = None
+
+    if cfg_json_path is not None:
+        try:
+            with open(cfg_json_path, "r", encoding="utf-8") as rcf:
+                run_cfg = json.load(rcf)
+            mca = float(run_cfg.get("med_cell_area", mca))
+            p95 = float(run_cfg.get("ninety_five_perc_area", p95))
+            aug_type = str(run_cfg.get("aug_type", aug_type))
+            rgb_to_grey = str(run_cfg.get("rgb_to_grey", rgb_to_grey))
+            ext_interest="_probs.npy"
+            print(
+                f"[INFO] Loaded annot-agreement params from {cfg_json_path.name}: "
+                f"med_cell_area={mca}, ninety_five_perc_area={p95}, "
+                f"aug_type={aug_type}, rgb_to_grey={rgb_to_grey}"
+            )
+        except Exception as e:
+            print(f"[WARN] Failed to parse {cfg_json_path}: {e}; using defaults")
+          
     save_name = f"{partition}_metrics.csv"
 
     out_csv = assemble_probs_per_dir(

@@ -90,6 +90,38 @@ def _load_json(path: Path) -> Dict[str, Any]:
     with open(path, "r") as f:
         return json.load(f)
 
+def _apply_geom_config_defaults(merged: Dict[str, Any], *, dry_run: bool) -> tuple[Dict[str, Any], Any]:
+    geom_config = merged.get("geom_config")
+    original_split_cutoff = None
+    if geom_config is None:
+        return merged, original_split_cutoff
+
+    gpath = Path(geom_config).expanduser().resolve()
+    if not gpath.exists():
+        if dry_run:
+            return merged, original_split_cutoff
+        raise FileNotFoundError(f"geom_config does not exist: {gpath}")
+
+    gdict = _load_json(gpath)
+    original_split_cutoff = gdict.get("split_cutoff")
+    for k in ("patch_height", "cht_final_dim", "aug_type", "rgb_to_grey", "stitch_cutoff"):
+        if k not in gdict:
+            continue
+        current_v = merged.get(k)
+        if current_v is None:
+            merged[k] = gdict[k]
+            continue
+        # Backward-compatible override: if the config still has legacy scalar
+        # cht_final_dim but geom_config provides (height, width), prefer tuple dims.
+        if (
+            k == "cht_final_dim"
+            and isinstance(current_v, (int, float))
+            and isinstance(gdict[k], list)
+            and len(gdict[k]) == 2
+        ):
+            merged[k] = gdict[k]
+    return merged, original_split_cutoff
+  
 def _iter_combos(exp: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     sweep_keys = _infer_sweep_keys(exp)
     grid = {k: _as_list(exp.get(k)) for k in sweep_keys}
@@ -193,10 +225,12 @@ def _run_validation_workspace(
     shutil.copytree(src_validation_patch_dir, validation_patch_dir, dirs_exist_ok=True)
     validation_output_dir.mkdir(parents=True, exist_ok=True)
 
-    use_cell_med = exp.get("med_cell_area", run_meta.get("med_cell_area", 10))
-    use_cell_p95 = exp.get("ninety_five_perc_area", run_meta.get("ninety_five_perc_area", 15))
-    hspc_threshold = float(exp.get("validation_cellprob_threshold", run_meta.get("best_threshold", 0.5)))
-    cht_final_dim = exp.get("cht_final_dim")
+    merged_exp, _ = _apply_geom_config_defaults(dict(exp), dry_run=False)
+
+    use_cell_med = merged_exp.get("med_cell_area", run_meta.get("med_cell_area", 10))
+    use_cell_p95 = merged_exp.get("ninety_five_perc_area", run_meta.get("ninety_five_perc_area", 15))
+    hspc_threshold = float(merged_exp.get("validation_cellprob_threshold", run_meta.get("best_threshold", 0.5)))
+    cht_final_dim = merged_exp.get("cht_final_dim")
     if cht_final_dim is None:
         raise KeyError("cht_final_dim is required when run_validation=true (for assemble_probs_per_dir).")
 
@@ -239,8 +273,8 @@ def _run_validation_workspace(
         rgb_to_grey=train_kwargs["rgb_to_grey"],
         aug_type=train_kwargs["aug_type"],
         ninety_five_perc_area=use_cell_p95,
-        cutoff=exp.get("stitch_cutoff"),
-    )
+        cutoff=merged_exp.get("stitch_cutoff"),
+        )
     return {"validation_ap_metrics_csv": str(validation_met_path)}
 
 def _run_tail_combo(
@@ -252,21 +286,10 @@ def _run_tail_combo(
 ) -> Dict[str, Any]:
     merged = dict(exp)
     merged.update(combo)
-    geom_config = merged.get("geom_config")
     split_cutoff = None
     original_split_cutoff = None
     
-    if geom_config is not None:
-        gpath = Path(geom_config).expanduser().resolve()
-        if gpath.exists():
-            with open(gpath, "r") as gcfg:
-                gdict = json.load(gcfg)
-            original_split_cutoff = gdict.get("split_cutoff")
-            for k in ("patch_height", "cht_final_dim", "aug_type", "rgb_to_grey", "stitch_cutoff"):
-                if k not in merged and k in gdict:
-                    merged[k] = gdict[k]
-        elif not dry_run:
-            raise FileNotFoundError(f"geom_config does not exist: {gpath}")
+    merged, original_split_cutoff = _apply_geom_config_defaults(merged, dry_run=dry_run)
 
     root_dir = Path(_required(exp, "root_dir")).expanduser().resolve()
     model_root = Path(_required(exp, "model_dir")).expanduser().resolve() / run_tag

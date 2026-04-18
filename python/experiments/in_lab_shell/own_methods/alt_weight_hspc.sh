@@ -16,7 +16,7 @@ LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"
 REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
-
+RECAP_SCRIPT="$REPO/python/experiments/training/recap_weight_maps.py"
 
 KEYENCE_TQ_CONFIG="$REPO/python/experiments/training/configs/hspc/keyence/id_train_sweep/specs/t_quart_w_bce_fxn_hspc.json"
 KEYENCE_TQ_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/own_lab_sweep/keyence/three_quarter_hspc_aug_sweep_trainfxn/master_summary_training_fxn.csv"
@@ -44,7 +44,8 @@ fi
 
 cd "$SRC"
 
-ALT_VAL_WEIGHTMAP=three_quarter_root python recap_weight_maps.py
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ALT_VAL_WEIGHTMAP=three_quarter_root conda run -n "$CONDA_ENV" python "$RECAP_SCRIPT"
 
 conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
   --config "$KEYENCE_TQ_CONFIG" \
@@ -65,7 +66,8 @@ wait "$pid1"
 wait "$pid2"
 wait "$pid3"
 
-ALT_VAL_WEIGHTMAP=linear python recap_weight_maps.py
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ALT_VAL_WEIGHTMAP=linear conda run -n "$CONDA_ENV" python "$RECAP_SCRIPT"
 
 conda run -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.sweep_train_splits \
   --config "$KEYENCE_L_CONFIG" \

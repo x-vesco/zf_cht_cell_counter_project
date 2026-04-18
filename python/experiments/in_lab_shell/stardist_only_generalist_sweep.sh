@@ -22,6 +22,7 @@ OUTPUT_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Imag
 MAX_EPOCHS="${MAX_EPOCHS:-500}"
 EPOCH_INTERVAL="${EPOCH_INTERVAL:-10}"
 F_ONE_NONIMPROVE="${F_ONE_NONIMPROVE:-50}"
+TOTAL_MEMORY="${TOTAL_MEMORY:-48000}"
 RGB_TO_GREY="${RGB_TO_GREY:-pick_red}"
 FINAL_HW="${FINAL_HW:-}"
 SCALE_FACTOR="${SCALE_FACTOR:-}"
@@ -49,7 +50,8 @@ fi
 echo "[CONFIG] NO_RESCALING=${NO_RESCALING} USE_GOAL_DIAMETER=${USE_GOAL_DIAMETER} FINAL_HW=${FINAL_HW:-none} SCALE_FACTOR=${SCALE_FACTOR:-none}"
 
 STARDIST_GENERALIST_DIAMETER="${STARDIST_GENERALIST_DIAMETER:-22.0}"
-STARDIST_CONDA_ENV="${STARDIST_CONDA_ENV:-sdst_env}"
+STARDIST_CONDA_ENV="sdst_env"
+
 PERCENTS_STR="${PERCENTS:-50 75 100}"
 read -r -a PERCENTS <<< "$PERCENTS_STR"
 
@@ -80,8 +82,8 @@ run_one() {
     run_tag="noscale"
   fi
 
-  local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/stardist_${run_tag}"
-  local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/stardist_${run_tag}"
+  local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/TEST_stardist_${run_tag}"
+  local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/TEST_stardist_${run_tag}"
   local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 
@@ -93,6 +95,7 @@ run_one() {
     --epoch_interval "$EPOCH_INTERVAL"
     --f_one_nonimprove "$F_ONE_NONIMPROVE"
     --rgb_to_grey "$RGB_TO_GREY"
+    --total_memory "$TOTAL_MEMORY"
   )
 
   if [[ -n "$goal_diameter" ]]; then
@@ -120,6 +123,12 @@ run_one() {
   if [[ -n "$GEOM_CONFIG" ]]; then
     common_args+=(--geom_config "$GEOM_CONFIG")
   fi
+
+  echo "STARDIST_CONDA_ENV=$STARDIST_CONDA_ENV"
+  echo "REPO_ROOT=$REPO_ROOT"
+  declare -p cmd
+  printf 'CMD: %q ' "${cmd[@]}"
+  printf '\n'
 
   local cmd=(
     conda run -n "$STARDIST_CONDA_ENV" python

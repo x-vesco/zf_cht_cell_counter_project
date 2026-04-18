@@ -22,28 +22,47 @@ cs_gf = str(Path(GDIR / "chem_screen" / "geom_config.json"))
 cbd_gf = str(Path(GDIR / "combined" / "geom_config.json"))
 
 chem_screen_dirs = [
-  str(Path(ODIR / "chem_screen", "cellpose_sam_custom_sf_8", "validation", "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
-  str(Path(ODIR / "chem_screen", "stardist_75pct")),
+  str(Path(ODIR / "chem_screen" / "cellpose_sam_custom_sf_8" / "validation" / "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
+  str(Path(ODIR / "chem_screen" / "stardist_75pct")),
 ]
 
 keyence_dirs = [
-  str(Path(ODIR / "keyence", "cellpose_sam_custom_sf_8", "validation", "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
-  str(Path(ODIR / "keyence", "stardist_75pct")),
-  str(Path(ODIR / "keyence", "micro_sam_custom_sf_8")),
-  
+  str(Path(ODIR / "keyence" / "cellpose_sam_custom_sf_8" / "validation" / "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
+  str(Path(ODIR / "keyence" / "stardist_75pct")),
+  str(Path(ODIR / "keyence" / "micro_sam_custom_sf_8")),
+
+]
+combined_dirs = [
+  str(Path(ODIR / "combined" / "stardist_75pct")),
 ]
 
-combined_dirs = [
-  str(Path(ODIR / "combined", "cellpose_sam_custom_sf_8", "validation", "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
-  str(Path(ODIR / "combined", "stardist_75pct")),
+combined_dirs_new = [
+    str(ODIR / "combined" / "cellpose_sam_custom_sf_8" / "validation" / "cpsam_041026_lr5e-05_ft0.4_ct0.0")
 ]
+
+chem_screen_dirs_new = [
+    str(ODIR / "chem_screen" / "micro_sam_custom_sf_8")
+]
+
+NDIR=Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/three_quarter_hspc_aug_sweep_trainfxn").expanduser().resolve()
+
+# chem_screen_dirs = [
+#   str(NDIR / "chem_screen__combo_000"),
+#   str(NDIR / "chem_screen__combo_001"),
+#   str(NDIR / "chem_screen__combo_002"),
+#   str(NDIR / "chem_screen__combo_003"),
+#   str(NDIR / "chem_screen__combo_004"),
+#   str(NDIR / "chem_screen__combo_005"),
+#   str(NDIR / "chem_screen__combo_006"),
+#   str(NDIR / "chem_screen__combo_007")
+# ]
 
 def seed_patch_dir_from_original(patch_dir: Path, geom_config: Path, partition: str) -> None:
     with open(geom_config, "r", encoding="utf-8") as f:
         cfg = json.load(f)
 
     crop_and_rotated_dir = Path(cfg["crop_and_rotated_dir"]).expanduser().resolve()
-    source_patch_dir = crop_and_rotated_dir.parent / partition
+    source_patch_dir = crop_and_rotated_dir.parent / "patches" / partition
     if not source_patch_dir.exists():
         fallback = crop_and_rotated_dir.parent / "patches" / partition
         if fallback.exists():
@@ -70,13 +89,13 @@ def seed_patch_dir_from_original(patch_dir: Path, geom_config: Path, partition: 
             copied_png += 1
 
         src_mask = source_patch_dir / f"{stem}_mask.png"
-        dest_mask = patch_dir / partition / src_mask.name
+        dest_mask = patch_dir / partition  / src_mask.name
         if not dest_mask.exists() and src_mask.exists():
             shutil.copy2(src_mask, dest_mask)
             copied_mask += 1
 
         src_seg = source_patch_dir / f"{stem}_seg.npy"
-        dest_seg = patch_dir / partition / src_seg.name
+        dest_seg = patch_dir / partition  / src_seg.name
         if not dest_seg.exists() and src_seg.exists():
             shutil.copy2(src_seg, dest_seg)
             copied_seg += 1
@@ -110,13 +129,13 @@ def _run_domain(
             continue
 
         print(f"[RUN] {domain_name}: patch_dir={patch_dir}")
-        seed_patch_dir_from_original(patch_dir = patch_dir, 
+        seed_patch_dir_from_original(patch_dir = patch_dir,
                                      geom_config = gcfg, 
                                      partition = partition
                                      )
                                      
         out_csv = annot_agree_recreate(
-            patch_dir=patch_dir,
+            patch_dir=patch_dir / partition,
             geom_config=gcfg,
             partition=partition,
         )
@@ -125,27 +144,32 @@ def _run_domain(
 
 def main(argv: list[str] | None = None) -> int:
     
+    # _run_domain(
+    #     patch_dirs=keyence_dirs,
+    #     geom_config=k_gf,
+    #     partition="validation",
+    #     domain_name="keyence",
+    # )
+    # _run_domain(
+    #     patch_dirs=chem_screen_dirs,
+    #     geom_config=cs_gf,
+    #     partition="validation",
+    #     domain_name="chem_screen",
+    # )
+    # _run_domain(
+    #     patch_dirs=combined_dirs,
+    #     geom_config=cbd_gf,
+    #     partition="validation",
+    #     domain_name="combined",
+    # )
     _run_domain(
-        patch_dirs=keyence_dirs,
-        geom_config=k_gf,
-        partition="validation",
-        domain_name="keyence",
-    )
-    _run_domain(
-        patch_dirs=chem_screen_dirs,
-        geom_config=cs_gf,
-        partition="validation",
-        domain_name="chem_screen",
-    )
-    _run_domain(
-        patch_dirs=chem_screen_dirs,
+        patch_dirs=chem_screen_dirs_new,
         geom_config=cbd_gf,
         partition="validation",
-        domain_name="combined",
-    )
+        domain_name="chem_screen",
+    )    
 
     return 0
 
 if __name__ == "__main__":
     raise SystemExit(main())
-  

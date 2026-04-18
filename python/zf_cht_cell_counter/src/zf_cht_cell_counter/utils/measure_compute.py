@@ -10,10 +10,9 @@ import time
 from datetime import datetime
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Tuple, Union
 import torch
 import socket 
-
 import psutil
 
 ## for TRAINING --------
@@ -30,8 +29,8 @@ class EpochMetric:
     throughput_samples_per_sec: float
     cpu_ram_peak_gb: float
     gpu_vram_peak_gb: Optional[float]
-
-
+    gpu_query_note: Optional[str]
+    
 class TrainingMetricsTracker:
     """Lightweight tracker for wall-clock, throughput, RAM, and GPU memory metrics."""
 
@@ -65,7 +64,8 @@ class TrainingMetricsTracker:
 
         self.cpu_ram_peak_bytes = 0
         self.gpu_vram_peak_bytes = 0
-
+        self.gpu_query_note: Optional[str] = None
+        
         self.epoch_metrics: list[EpochMetric] = []
 
     def _current_cpu_ram(self) -> int:
@@ -73,28 +73,88 @@ class TrainingMetricsTracker:
         self.cpu_ram_peak_bytes = max(self.cpu_ram_peak_bytes, rss)
         return rss
 
-    def _query_gpu(self) -> tuple[Optional[str], Optional[int]]:
-        cmd = [
+    def _query_gpu(self) -> Tuple[Optional[str], Optional[int]]:
+        self.gpu_query_note = None
+    
+        ## try to get pid speciifc run 
+        pid = os.getpid()
+    
+        name_cmd = [
+            "nvidia-smi",
+            "--query-gpu=name",
+            "--format=csv,noheader",
+        ]
+        proc_name = subprocess.run(name_cmd, check=False, capture_output=True, text=True)
+        gpu_name = None
+        if proc_name.returncode == 0:
+            lines = [x.strip() for x in proc_name.stdout.strip().splitlines() if x.strip()]
+            if lines:
+                gpu_name = lines[0]
+    
+        mem_cmd = [
+            "nvidia-smi",
+            "--query-compute-apps=pid,used_gpu_memory",
+            "--format=csv,noheader,nounits",
+        ]
+        proc_mem = subprocess.run(mem_cmd, check=False, capture_output=True, text=True)
+    
+        if proc_mem.returncode == 0:
+            total_mib = 0
+            found = False
+    
+            for line in proc_mem.stdout.strip().splitlines():
+                if not line.strip():
+                    continue
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) != 2:
+                    continue
+    
+                try:
+                    row_pid = int(parts[0])
+                    used_mib = int(parts[1])
+                except ValueError:
+                    continue
+    
+                if row_pid == pid:
+                    total_mib += used_mib
+                    found = True
+    
+            if found:
+                mem_used_bytes = total_mib * 1024 * 1024
+                self.gpu_vram_peak_bytes = max(self.gpu_vram_peak_bytes, mem_used_bytes)
+                self.gpu_query_note = "pid_specific"
+                return gpu_name, mem_used_bytes
+    
+        # -------------------------
+        # Fallback: total memory used on first listed GPU
+        # -------------------------
+        fallback_cmd = [
             "nvidia-smi",
             "--query-gpu=name,memory.used",
             "--format=csv,noheader,nounits",
         ]
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        proc = subprocess.run(fallback_cmd, check=False, capture_output=True, text=True)
         if proc.returncode != 0:
-            return None, None
-
-        lines = proc.stdout.strip().splitlines()
+            self.gpu_query_note = "unavailable"
+            return gpu_name, None
+    
+        lines = [x.strip() for x in proc.stdout.strip().splitlines() if x.strip()]
         if not lines:
-            return None, None
+            self.gpu_query_note = "unavailable"
+            return gpu_name, None
+    
         first_line = lines[0]
-        if not first_line:
-            return None, None
-
-        gpu_name, mem_used_mib = [p.strip() for p in first_line.split(",", maxsplit=1)]
-        mem_used_bytes = int(mem_used_mib) * 1024 * 1024
+        try:
+            fallback_gpu_name, mem_used_mib = [p.strip() for p in first_line.split(",", maxsplit=1)]
+            mem_used_bytes = int(mem_used_mib) * 1024 * 1024
+        except (ValueError, IndexError):
+            self.gpu_query_note = "unavailable"
+            return gpu_name, None
+    
         self.gpu_vram_peak_bytes = max(self.gpu_vram_peak_bytes, mem_used_bytes)
-        return gpu_name, mem_used_bytes
-
+        self.gpu_query_note = "fallback_total_gpu"
+        return fallback_gpu_name, mem_used_bytes
+      
     def start_epoch(self, epoch: int, epoch_span: int = 1) -> None:
         self.current_epoch = epoch
         self.current_epoch_span = max(int(epoch_span), 1)
@@ -132,6 +192,7 @@ class TrainingMetricsTracker:
             throughput_samples_per_sec=throughput,
             cpu_ram_peak_gb=self.cpu_ram_peak_bytes / (1024**3),
             gpu_vram_peak_gb=(self.gpu_vram_peak_bytes / (1024**3)) if self.gpu_vram_peak_bytes > 0 else None,
+            gpu_query_note=self.gpu_query_note,
         )
         self.epoch_metrics.append(epoch_metric)
         return epoch_metric
@@ -198,9 +259,21 @@ class TrainingMetricsTracker:
         return summary
 
 
-def count_trainable_parameters(model: Any) -> int:
-    return int(sum(p.numel() for p in model.parameters() if p.requires_grad))
+def count_trainable_parameters(model: Any) -> Optional[int]:
+    """Best-effort trainable parameter count that never raises."""
+    if model is None:
+        return None
 
+    target = getattr(model, "net", model)
+    target = getattr(target, "module", target)
+    parameters = getattr(target, "parameters", None)
+    if not callable(parameters):
+        return None
+
+    try:
+        return int(sum(p.numel() for p in parameters() if getattr(p, "requires_grad", False)))
+    except Exception:
+        return None
 
 def directory_size_bytes(path: str | Path) -> int:
     p = Path(path).expanduser().resolve()
