@@ -285,7 +285,8 @@ def assemble_probs_per_dir(image_dir: str,
                            ext_interest: str = "_probs.npy",
                            aug_type: str = "original",
                            rgb_to_grey: str = "rgb",
-                           cutoff: Optional[int] = None):
+                           cutoff: Optional[int] = None,
+                           save_inst_maps: bool = False):
     '''
     args:
     image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
@@ -386,7 +387,9 @@ def assemble_probs_per_dir(image_dir: str,
                                                     med_cell_area=med_cell_area, 
                                                     ninety_five_perc_area=ninety_five_perc_area,
                                                     save_prob_maps = False,
-                                                    save_fps_dir = target_dir)
+                                                    save_inst_maps = save_inst_maps,
+                                                    save_fps_dir = target_dir,
+                                                    )
     if validation:
         term = "Validation Full-Image Metrics"
     else:

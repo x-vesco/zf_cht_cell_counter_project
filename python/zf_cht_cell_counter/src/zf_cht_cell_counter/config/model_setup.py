@@ -4,23 +4,23 @@ from typing import Any, Dict, Optional, Union, Literal, Tuple, Mapping
 import json
 
 KEYENCE_GLOBAL_DEFAULT = {
-  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/train_zebrafish_counter_01_18_2026.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/best_pick_red_original_01_18_2026_patches_originalX3e-4Xpick_red_weight_hspc.json",
-  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/train_zebrafish_counter_01_18_2026.json",
-  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/mip_keyence_loop_complete/originalX3e-4Xpick_red/best_pick_red_original_01_18_2026_full_img_split_weight_tail.json"
+  "manifest_hspc":  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/geom_config.json",
+  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/keyence/updated_hspc_aug_sweep_trainfxn/keyence__combo_006/best_Unet_hspc_pick_red_original_04102026.json",
+  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/geom_config.json",
+  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_sweep/cht_training/keyence/keyence_cht__combo_008/full_img_split/best_Unet_tail_pick_red_original_04062026.json"
 }
 
 CS_GLOBAL_DEFAULT = {
-  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/pick_redXoriginalX0.00003/train_zebrafish_counter_01_20_2026.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/pick_redXoriginalX0.00003/best_pick_red_original_01_20_2026_patches_pick_redXoriginalX0.00003_weight_hspc.json",
-  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/pick_redXoriginalX0.00003/train_zebrafish_counter_01_20_2026.json",
-  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/pick_redXoriginalX0.00003/best_pick_red_original_01_20_2026_full_img_split_weight_tail.json",
-  "model_cht_large": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/temporary_test_dir/chemscreen_loop_complete/pick_redXoriginalX0.00003/best_pick_red_original_01_20_2026_full_img_split_weight_tail.json"
+  "manifest_hspc":  "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json",
+  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/updated_hspc_aug_sweep/chem_screen__combo_001/best_Unet_hspc_pick_red_normalize_original_04142026.json",
+  "manifest_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json",
+  "model_cht": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/chem_screen/chem_screen_cht__combo_007/full_img_split/best_Unet_tail_pick_red_original_rotation_04072026.json",
+  "model_cht_large": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/cht_training/chem_screen/chem_screen_cht__combo_007/large_img_split/best_Unet_tail_pick_red_original_rotation_04072026.json"
 }
 
 COMBINED_GLOBAL_DEFAULT = {
-  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/output/normalize_original__stdgreyconv/test.json",
-  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/comb_all_stch/output/normalize_original__stdgreyconv/best_stdgreyconv_normalize_original_0.0003_01272026_patches_comb_all_stch_weight_hspc.json"
+  "manifest_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json",
+  "model_hspc": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json"
 }
 
 HF_ID_DEFAULT = "x-vesco"

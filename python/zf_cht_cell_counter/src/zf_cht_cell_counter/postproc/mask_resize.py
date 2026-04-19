@@ -100,6 +100,13 @@ def gen_original_dimension_mask_batchwise(
             if not os.path.exists(copied_img_path):
                 shutil.copy(path, copied_img_path)
 
+            ## keep paired *_seg.npy labels with split outputs so
+            ## downstream crop/rotate can process rotated labels too
+            seg_src = os.path.join(path_dir, f"{base}_seg.npy")
+            seg_dst = os.path.join(out_dir, f"{base}_seg.npy")
+            if os.path.exists(seg_src) and not os.path.exists(seg_dst):
+                shutil.copy(seg_src, seg_dst)
+
         # mask is always saved as _mask.png:
         mask_path = os.path.join(out_dir, f"{base}_mask.png")
         Image.fromarray(mask).save(mask_path)

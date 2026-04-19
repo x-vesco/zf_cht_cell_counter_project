@@ -124,7 +124,15 @@ def compute_runtime_adjustments(
 
 def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
     import pandas as pd
+    import shutil
 
+    large_root = inf_dir / "large"
+    if large_root.exists():
+        for mask_path in large_root.glob("*_mask.png"):
+            dst = inf_dir / mask_path.name
+            if not dst.exists():
+                shutil.copy2(mask_path, dst)
+    
     adj_cfd = rt["adj_cht_final_dim"]
     if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
         jobs = [

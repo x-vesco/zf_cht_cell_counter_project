@@ -15,6 +15,7 @@ from scipy.optimize import linear_sum_assignment
 # For reading ImageJ .roi files
 from zf_cht_cell_counter.eval.read_roi import read_roi_file
 from zf_cht_cell_counter.eval.metrics import average_precision
+from zf_cht_cell_counter.utils.viz import map_tp_fp_fn
 
 from zf_cht_cell_counter.utils.image_io  import path_to_np_rgbconv, _load_seg_mask
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
@@ -172,7 +173,8 @@ def compute_annot_agreement_hungarian(roi_dir: str,
                                       aug_type: str = "original",
                                       ground_truth: str = "roi_dir",
                                       save_dir: str = "roi_dir",
-                                      comp_ext: str = "_probs.npy"):
+                                      comp_ext: str = "_probs.npy",
+                                      ):
     '''
     arg:
     roi_dir (str): path to file directory with .roi for images of interest 
@@ -533,8 +535,9 @@ def compute_annot_agreement_two_seg_dirs(
     threshold: float = 0.5,
     first_suffix: str = "_seg.npy",
     second_suffix: str = "_seg.npy",
-    first_prefix: str = "",
-):
+    second_prefix: str = "",
+    save_overlap_img: bool = False,
+    ):
     """
     Compute inter-annotator agreement from two directories of ``*_seg.npy`` files.
 
@@ -587,13 +590,12 @@ def compute_annot_agreement_two_seg_dirs(
 
     first_files = _collect_files(
         root_dir=first_root_dir,
-        suffix=first_suffix,
-        prefix_to_strip=first_prefix,
+        suffix=first_suffix
     )
     second_files = _collect_files(
         root_dir=second_root_dir,
         suffix=second_suffix,
-        prefix_to_strip="",
+        prefix_to_strip=second_prefix,
     )
 
     shared_roots = sorted(set(first_files).intersection(second_files))
@@ -660,6 +662,19 @@ def compute_annot_agreement_two_seg_dirs(
         total_fn += fn
         total_count_one += count_first_annotator
         total_count_two += count_second_annotator
+
+
+        if save_overlap_img:
+            bg_path = first_root_dir / f"{root_name}.png"
+            map_tp_fp_fn(
+                gt_masks=first_seg,
+                pred_masks=second_seg,
+                iou_threshold=float(threshold),
+                roi_style="bbox",
+                alpha=0.6,
+                background=str(bg_path) if bg_path.exists() else None,
+                save_path=str(second_root_dir / f"{root_name}_overlap.png"),
+            )
 
     summary_precision = total_tp / (total_tp + total_fp) if (total_tp + total_fp) > 0 else 0.0
     summary_recall = total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else 0.0

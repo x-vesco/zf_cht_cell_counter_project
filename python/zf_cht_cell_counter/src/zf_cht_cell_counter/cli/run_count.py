@@ -112,6 +112,21 @@ def build_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='Save per-patch and stitched instance label maps as *_inst.npy (unique non-zero integer cell IDs).',
     )
+    parser.add_argument(
+        '--compare_inst_seg',
+        action='store_true',
+        help='In full mode, compare stitched *_inst.npy predictions vs stitched *_seg.npy labels and export agreement CSV.',
+    )
+    parser.add_argument(
+        '--save_inst_overlap',
+        action='store_true',
+        help='When --compare_inst_seg is enabled, also save TP/FP/FN overlap PNGs in stitched/overlap.',
+    )    
+    parser.add_argument(
+        '--keep_existing_cht_masks',
+        action='store_true',
+        help='Do not delete existing *_mask.png files in inf_dir before CHT inference.',
+    )    
     return parser
 
   ## the actual compiled commands
@@ -127,11 +142,17 @@ def cli(args: argparse.Namespace) -> int:
         run_cht_inference_cfg,
         run_hspc_splits,
         finalize_and_export_cellcounts,
+        compare_inst_seg_in_stitched,
+        clear_existing_cht_masks,
+        compare_inst_seg_in_stitched,
+        clear_existing_cht_masks,        
     )
     from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
 
     img_dir = Path(args.img_dir).expanduser().resolve()
-
+    if args.compare_inst_seg and not args.save_inst_npy:
+        raise ValueError("--compare_inst_seg requires --save_inst_npy so stitched *_inst.npy files exist.")
+      
     ## where images will be moved and then model ran 
     ## do not want to overwrite original images
     inf_dir = Path(args.inf_dir).expanduser().resolve()
@@ -209,10 +230,32 @@ def cli(args: argparse.Namespace) -> int:
                 if cfg.cht_large is not None else None
             ),
         )
-    
+
     tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(args, img_dir, inf_dir)
+    if not args.keep_existing_cht_masks:
+        removed_masks = clear_existing_cht_masks(inf_dir)
+        if removed_masks > 0:
+            print(f"Removed {removed_masks} existing *_mask.png files before CHT inference.")
+        remaining_masks = list(inf_dir.glob("*_mask.png"))
+        if remaining_masks:
+            raise AssertionError(
+                f"Expected no *_mask.png before CHT inference, found {len(remaining_masks)} in {inf_dir}."
+            )
     
     rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg)
+
+    if args.compare_inst_seg and img_dir.is_dir():
+        src_seg_files = sorted(img_dir.glob("*_seg.npy"))
+        if src_seg_files:
+            missing_seg = [
+                p.name for p in src_seg_files
+                if not (inf_dir / p.name).exists()
+            ]
+            if missing_seg:
+                raise AssertionError(
+                    f"Missing {len(missing_seg)} *_seg.npy files copied from source into inference dir. "
+                    f"First few: {missing_seg[:5]}"
+                )
     
     # run CHT segmentation
     run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
@@ -252,7 +295,15 @@ def cli(args: argparse.Namespace) -> int:
                 ground_truth="roi_dir",
                 save_dir="root_dir"
             )
-    
+
+        if args.compare_inst_seg:
+            compare_inst_seg_in_stitched(
+                stitched_dir=inf_dir / "stitched",
+                img_type=str(args.img_type),
+                threshold=float(0.50),
+                save_overlap_img=bool(args.save_inst_overlap),
+            )
+
     return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:

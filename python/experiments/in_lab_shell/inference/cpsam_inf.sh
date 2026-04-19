@@ -1,11 +1,11 @@
 #!/bin/bash
 #SBATCH --job-name=cp_inf
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=24
-#SBATCH --mem=140G
+#SBATCH --cpus-per-task=3
+#SBATCH --mem=10G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -38,4 +38,6 @@ conda run -n "$CONDA_ENV" python $PY_FILE \
   --no_cht $NO_CHT \
   --flow_threshold_grid "0.4" \
   --cellprob_threshold_grid "-0.5" \
-  --niter_grid "0"
+  --scale_grid 1.0 \
+  --niter_grid "0" \
+  --crop_to_cht_bbox

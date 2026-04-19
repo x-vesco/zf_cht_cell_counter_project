@@ -9,7 +9,7 @@ from typing import Any, Optional, Tuple, Dict, Iterable, Union, List
 
   ## loading in all functions to complete pipeline
 from zf_cht_cell_counter.preproc.splitting import png_train_test_part
-from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir
+from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir, assemble_prob_maps
 from zf_cht_cell_counter.deployed_loops.run import run_unet, run_split_cht_unet
 from zf_cht_cell_counter.utils.file_io import copy_new_dir, copy_new_dir_filewise
 from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
@@ -19,12 +19,32 @@ from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
 from zf_cht_cell_counter.cli.gen_config import read_image_index
 from zf_cht_cell_counter.cli.interactive_file_chooser import interactive_file_variable_chooser
 
+def clear_existing_cht_masks(root_dir: Path) -> int:
+    """
+    Remove pre-existing ``*_mask.png`` files so CHT inference always writes fresh
+    predicted masks for this run.
+
+    Returns number of deleted mask files.
+    """
+    root_dir = Path(root_dir).expanduser().resolve()
+    if not root_dir.exists():
+        return 0
+
+    removed = 0
+    for p in root_dir.rglob("*_mask.png"):
+        if p.is_file():
+            p.unlink()
+            removed += 1
+    return removed
+  
+
 def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
     ## default as None for functions
     parse_var_df = None
     tf_df = None
     config_df = None
     tf_dict = None
+    needed_exts = ("_seg.npy",) if getattr(args, "compare_inst_seg", False) else None
 
     if args.specify_images == "interactive":
         config, parse_var_df = interactive_file_variable_chooser(img_dir)
@@ -39,13 +59,16 @@ def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
         config_df = read_image_index(index_path=str(img_dir),
                                                 path_col_name="path",
                                                 target_dir=inf_dir)
-        copy_new_dir_filewise(tf_df=config_df, new_dir=inf_dir,
-                                    src_col="file_full", flag_col="useable")
+        copy_new_dir_filewise(tf_df=config_df, 
+                              new_dir=inf_dir,
+                              src_col="file_full", 
+                              flag_col="useable",
+                              needed_exts=needed_exts)
         config_df.to_csv(inf_dir / "config_matrix.csv", index=False)
     else:
         if not img_dir.exists() or not img_dir.is_dir():
             raise FileNotFoundError(f"The provided path '{img_dir}' is not a valid directory.")
-        copy_new_dir(img_dir, inf_dir, needed_exts=None, tf_dict=tf_dict)
+        copy_new_dir(img_dir, inf_dir, needed_exts=needed_exts, tf_dict=tf_dict)
 
     return tf_dict, parse_var_df, tf_df, config_df
 
@@ -145,6 +168,9 @@ def run_hspc_for_split(
         save_inst_maps=getattr(args, "save_inst_npy", False),        
     )
 
+    ## stitch full-image probability maps first; optional *_inst.npy is then derived
+    ## from those full maps in compare_instance_seg(save_inst_maps=True).
+    ext_interest = "_probs.npy"
     cellcounts_csv = assemble_probs_per_dir(
         image_dir=crop_dir,
         patch_dir=patches_dir,
@@ -155,8 +181,38 @@ def run_hspc_for_split(
         ninety_five_perc_area=rt["adj_p95_cell_area"],
         aug_type=cfg.hspc.aug_type,
         rgb_to_grey=cfg.hspc.rgb_to_grey,
-        ext_interest="_inst.npy" if getattr(args, "save_inst_npy", False) else "_probs.npy",        
+        ext_interest=ext_interest,
+        save_inst_maps=bool(getattr(args, "save_inst_npy", False)),
     )
+
+    ## optional: if stitched inst-vs-seg comparison is requested and patch _seg labels
+    ## exist, build stitched _seg.npy using the same patch→stitched geometry path.
+    if getattr(args, "compare_inst_seg", False):
+        seg_patch_files = list(Path(patches_dir).glob("*_seg.npy"))
+        if not seg_patch_files:
+            raise FileNotFoundError(
+                "Requested --compare_inst_seg, but no patch-level *_seg.npy files were found. "
+                "Patch labels are created during crop/rotation only when source *_seg.npy labels exist."
+            )
+        stitched_dir = Path(inf_dir) / "stitched"
+        stitched_dir.mkdir(parents=True, exist_ok=True)
+        for img_p in sorted(Path(crop_dir).glob("*.png")):
+            nm = img_p.name
+            if nm.endswith(("_mask.png", "_cellseg.png", "_croprot.png", "_full.png", "_overlap.png")):
+                continue
+            assemble_prob_maps(
+                large_img_filepath=nm,
+                large_img_dir=str(crop_dir),
+                patch_dir=str(patches_dir),
+                target_dir=str(stitched_dir),
+                cht_final_dim=int(cht_final_dim),
+                validation=True,
+                ext_interest=ext_interest,
+                rgb_to_grey=cfg.hspc.rgb_to_grey,
+                aug_type=cfg.hspc.aug_type,
+                cutoff=cfg.geometry.cutoff,
+            )
+            
     return Path(cellcounts_csv)
 
 def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
@@ -278,3 +334,37 @@ def finalize_and_export_cellcounts(
     # defaults to exporing as it
     combined_df.to_csv(out_path, index=False)
     return combined_df, exp_var
+
+def compare_inst_seg_in_stitched(
+    *,
+    stitched_dir: Path,
+    img_type: str = "stitched",
+    threshold: float = 0.5,
+    save_overlap_img: bool = False,    
+):
+    """
+    Compare ``*_inst.npy`` predictions against ``*_seg.npy`` labels within one
+    stitched directory and export per-image + summary AP/TP/FP/FN metrics.
+    """
+    from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_two_seg_dirs
+
+    stitched_dir = Path(stitched_dir).expanduser().resolve()
+    if not stitched_dir.is_dir():
+        raise FileNotFoundError(f"stitched_dir does not exist: {stitched_dir}")
+    if not any(stitched_dir.glob("*_inst.npy")):
+        raise FileNotFoundError(f"No *_inst.npy files found in stitched_dir: {stitched_dir}")
+    if not any(stitched_dir.glob("*_seg.npy")):
+        raise FileNotFoundError(f"No *_seg.npy files found in stitched_dir: {stitched_dir}")
+
+    return compute_annot_agreement_two_seg_dirs(
+        first_root_dir=stitched_dir,
+        second_root_dir=stitched_dir,
+        save_dir=stitched_dir,
+        img_type=img_type,
+        first_annotator_name="inst_pred",
+        second_annotator_name="seg_gt",
+        threshold=float(threshold),
+        first_suffix="_inst.npy",
+        second_suffix="_seg.npy",
+        save_overlap_img=bool(save_overlap_img),        
+    )

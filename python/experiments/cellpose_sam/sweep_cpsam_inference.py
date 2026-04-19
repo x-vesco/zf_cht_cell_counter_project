@@ -46,8 +46,8 @@ from benchmark_comp.benchmark_utils import (
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 
-def make_combo_tag(rgb_to_grey, goal_diam_frac, diameter_frac, flow_threshold, cellprob_threshold, niter):
-    return f"rgb_{rgb_to_grey}_gdf_{goal_diam_frac}_df_{diameter_frac}_ft_{flow_threshold}_ct_{cellprob_threshold}_ni_{niter}_preds"
+def make_combo_tag(rgb_to_grey, goal_diam, flow_threshold, cellprob_threshold, niter):
+    return f"rgb_{rgb_to_grey}_gdf_{goal_diam}_ft_{flow_threshold}_ct_{cellprob_threshold}_ni_{niter}_preds"
 
 def _parse_float_or_none_grid(raw: str) -> list[Optional[float]]:
     vals: list[Optional[float]] = []
@@ -150,7 +150,7 @@ def run_sweep(args: argparse.Namespace):
     model = models.CellposeModel(gpu=True)
 
     per_run_results: list[pd.DataFrame] = []
-    for diam_frac in args.diam_fracs:
+    for rel_scale in args.scale_grid:
 
         seg_paths = list_files_by_name_suffix(
             split_dir,
@@ -165,7 +165,7 @@ def run_sweep(args: argparse.Namespace):
             ninety_five_perc_area=None,
         )
         est_diam_px = 2.0 * sqrt(float(med_area) / pi)
-        used_diam = None if diam_frac is None else float(est_diam_px * diam_frac)            
+        used_diam = None if rel_scale is None else est_diam_px / rel_scale
         min_size = max(4, int(round(MINSIZE_FRAC_AREA * float(med_area))))
 
         data, labels, cht_masks, image_paths, og_hw = build_dir_lists(
@@ -179,6 +179,8 @@ def run_sweep(args: argparse.Namespace):
             return_cht_seg=True,
             return_img_paths=True,
             return_og_hw=True,
+            crop_to_cht_bbox_flag=args.crop_to_cht_bbox,
+            cht_bbox_halo=args.cht_bbox_halo,
         )
         
         chop_cht_masks = None if no_cht else cht_masks
@@ -194,8 +196,7 @@ def run_sweep(args: argparse.Namespace):
                 if pred_save_dir is None
                 else pred_save_dir / make_combo_tag(
                     args.rgb_to_grey,
-                    goal_diam_frac,
-                    diameter_frac,
+                    used_diam,
                     flow_threshold,
                     cellprob_threshold,
                     niter,
@@ -204,6 +205,7 @@ def run_sweep(args: argparse.Namespace):
             metric_extras = {
               "rgb_to_grey": args.rgb_to_grey,
               "diameter": used_diam, 
+              "rel_scale": rel_scale,
               "flow_threshold": flow_threshold,
               "cellprob_threshold": cellprob_threshold, 
               "niter": niter,
@@ -248,10 +250,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scale_factor", type=float, default=None)
     p.add_argument("--pred_save_dir", type=Path, default=None, help = "Save computed masks here with overlap figures")
     p.add_argument(
-        "--diam_fracs",
+        "--scale_grid",
         type=_parse_float_or_none_grid,
-        default=[None, 0.50, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0],
-        help='Comma list---multiplying the diameter for resizing by this factor, e.g. "None,0.50,0.75,1.0,1.5,2.0,3.0,5.0,10.0"',
+        default=[0.5, 0.75, 1.0, 1.25, 1.5, 2],
+        help='Relative scale grid around Cellpose average diameter (30 px), e.g. "0.75,1.0,1.25, 1.5, 2 (None: automatically detect)"',
     )
     p.add_argument(
         "--flow_threshold_grid",
@@ -284,13 +286,23 @@ def build_parser() -> argparse.ArgumentParser:
         default=1,
         help="1=True, 0=False"
     )    
+    p.add_argument(
+        "--crop_to_cht_bbox",
+        action="store_true",
+        help="Crop raw + labels to the CHT mask bounding box before resize transforms.",
+    )
+    p.add_argument(
+        "--cht_bbox_halo",
+        type=int,
+        default=5,
+        help="Halo (pixels) added on each side of the CHT bounding box crop.",
+    )
     return p
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     run_sweep(args)
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
