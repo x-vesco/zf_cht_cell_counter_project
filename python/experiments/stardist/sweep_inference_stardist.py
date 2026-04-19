@@ -79,6 +79,18 @@ def pad_image_to_min_edge(img: np.ndarray, min_edge: int = STARDIST_MIN_EDGE):
 def _parse_float_grid(raw: str) -> list[float]:
     return [float(x.strip()) for x in raw.split(",") if x.strip()]
 
+def _parse_float_or_none_grid(raw: str) -> list[Optional[float]]:
+    vals: list[Optional[float]] = []
+    for tok in raw.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if tok.lower() in {"none", "null"}:
+            vals.append(None)
+        else:
+            vals.append(float(tok))
+    return vals
+
 def _parse_str_grid(raw: str) -> list[str]:
     return [x.strip() for x in raw.split(",") if x.strip()]
 
@@ -250,8 +262,7 @@ def run_sweep(args: argparse.Namespace):
                     crop_to_cht_bbox_flag=bool(args.crop_to_cht_bbox),
                     cht_bbox_halo=args.cht_bbox_halo,
                 )
-
-            effective_scale = float(rel_scale * diam_to_stardist_scale)
+            effective_scale = 1 if rel_scale is None else rel_scale * diam_to_stardist_scale
             chop_cht_masks = None if no_cht else cht_masks
 
             spec_save_dir = None
@@ -341,8 +352,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--scale_grid",
-        type=_parse_float_grid,
-        default=[0.5, 0.75, 1.0, 1.25, 1.5, 2],
+        type=_parse_float_or_none_grid,
+        default=[None, 0.25, 0.5, 0.75, 1.0, 1.5],
         help='Relative scale grid around StarDist average diameter (22 px), e.g. "0.75,1.0,1.25"',
     )
     p.add_argument(

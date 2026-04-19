@@ -1,16 +1,20 @@
 import os
 import re
+import json
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Union, Tuple
-
+from typing import Optional, Union, Tuple, Dict, Any, List
 import numpy as np
 import pandas as pd
 from PIL import Image
 
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
-from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv
+from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask
 from zf_cht_cell_counter.preproc.cht_patching import find_img_strides
+from skimage.transform import rotate
+from skimage.measure import label, regionprops
+from skimage.filters import threshold_otsu, gaussian
+from skimage.morphology import area_closing, remove_small_objects
 
 def assemble_prob_maps(large_img_filepath: str, 
                        large_img_dir: str, 
@@ -400,3 +404,377 @@ def assemble_probs_per_dir(image_dir: str,
     ap_metrics_df.to_csv(metric_output_csv, index=False)
 
     return metric_output_csv 
+
+def rebuild_stitched_from_fullsize(
+    source_dir: Union[str, Path],
+    geom_config: Optional[Union[str, Path]] = None,
+    target_dir: Optional[Union[str, Path]] = None,
+    stitched_dict_name: str = "stitched_geom_rebuild.npy",
+    recreate_overlap: bool = True,
+    patch_height: Optional[Union[int, Tuple[int, int], List[int]]] = None,
+    cht_final_dim: Optional[Union[int, Tuple[int, int], List[int]]] = None,
+    rotation_marigin: Optional[float]= None,
+) -> Dict[str, Any]:
+    """
+    Recreate crop-and-rotated style outputs from full-size files using geometry metadata.
+
+    Expected source file stems:
+      - ``<root>.png`` (full image)
+      - ``<root>_mask.png`` (CHT mask; used for ROI + CHT restriction)
+      - optional ``<root>_inst.npy`` (instance predictions)
+      - optional ``<root>_seg.npy`` (instance labels / GT)
+
+    Geometry metadata is loaded from ``geom_config`` (if provided) and matched by
+    ``root_name``. If ``geom_config`` is omitted, geometry is inferred directly
+    from each ``_mask.png`` + image using mask centroid/orientation plus supplied
+    ``patch_height`` and ``cht_final_dim``.
+    The function applies flip/rotation + center crop/pad to generate ROI-aligned files
+    and writes outputs under ``source_dir.parent / "stitched"`` by default.
+    A summary dictionary is saved as ``stitched_dict_name`` in that folder.
+    """
+    source_dir = Path(source_dir).expanduser().resolve()
+    if target_dir is None:
+        target_dir = source_dir.parent / "stitched"
+    target_dir = Path(target_dir).expanduser().resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    if not source_dir.is_dir():
+        raise FileNotFoundError(f"source_dir does not exist: {source_dir}")
+
+    gdict: Dict[str, Any] = {}
+    geom_path: Optional[Path] = None
+    if geom_config is not None:
+        geom_path = Path(geom_config).expanduser().resolve()
+        if not geom_path.is_file():
+            raise FileNotFoundError(f"geom_config does not exist: {geom_path}")
+        with open(geom_path, "r", encoding="utf-8") as f:
+            gdict = json.load(f)
+    def _normalize_dim_spec(val: Any, name: str) -> Optional[Union[int, Tuple[int, int]]]:
+        """
+        Accept scalar int-like values or two-value list/tuple specs.
+        Two-value specs are interpreted as (<= cutoff, > cutoff).
+        """
+        if val is None:
+            return None
+        if isinstance(val, float) and pd.isna(val):
+            return None
+        if isinstance(val, np.ndarray):
+            val = val.tolist()
+        if isinstance(val, str):
+            sval = val.strip()
+            if sval == "":
+                return None
+            # allow strings like "(512, 768)" or "[512,768]" from CSVs
+            if (sval.startswith("(") and sval.endswith(")")) or (sval.startswith("[") and sval.endswith("]")):
+                sval = sval[1:-1]
+            parts = [p.strip() for p in sval.split(",") if p.strip() != ""]
+            if len(parts) == 1:
+                return int(float(parts[0]))
+            if len(parts) >= 2:
+                return (int(float(parts[0])), int(float(parts[1])))
+            return None
+        if isinstance(val, (list, tuple)):
+            if len(val) == 0:
+                return None
+            if len(val) == 1:
+                return int(val[0])
+            return (int(val[0]), int(val[1]))
+        return int(val)
+
+    if patch_height is not None:
+        gdict["patch_height"] = _normalize_dim_spec(patch_height, "patch_height")
+    if cht_final_dim is not None:
+        gdict["cht_final_dim"] = _normalize_dim_spec(cht_final_dim, "cht_final_dim")
+
+    def _to_rows(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+        for k in ("roi_meta_rows", "roi_meta", "images", "entries"):
+            val = cfg.get(k)
+            if isinstance(val, list) and len(val) > 0 and isinstance(val[0], dict):
+                return val
+        if isinstance(cfg.get("roi_meta"), dict):
+            rows: List[Dict[str, Any]] = []
+            for root_nm, spec in cfg["roi_meta"].items():
+                if isinstance(spec, dict):
+                    row = dict(spec)
+                    row.setdefault("root_name", root_nm)
+                    rows.append(row)
+            if rows:
+                return rows
+        roi_csv = cfg.get("roi_meta_csv") or cfg.get("roi_meta_path")
+        if roi_csv:
+            roi_csv_path = Path(roi_csv).expanduser()
+            if geom_path is not None and not roi_csv_path.is_absolute():
+                roi_csv_path = (geom_path.parent / roi_csv_path).resolve()
+            if roi_csv_path.is_file():
+                return pd.read_csv(roi_csv_path).to_dict(orient="records")
+        raise ValueError(
+            "Could not find roi metadata in geom_config. "
+            "Expected roi_meta_rows/list or roi_meta_csv/roi_meta_path."
+        )
+
+    if geom_config is not None:
+        try:
+            roi_rows = _to_rows(gdict)
+            by_root = {str(r["root_name"]): r for r in roi_rows if "root_name" in r}
+        except ValueError:
+            by_root = {}
+    else:
+        by_root = {}
+
+    def _rotate_like_preproc(arr: np.ndarray, row: Dict[str, Any], is_mask: bool = False) -> np.ndarray:
+        out = arr
+        if bool(row.get("flip_lr", False)):
+            out = np.fliplr(out)
+        ang = float(row.get("rot_angle_deg", row.get("rot_angle", 0.0)) or 0.0)
+        if abs(ang) > 1e-8:
+            order = 0 if is_mask else 1
+            out = rotate(
+                out,
+                ang,
+                center=(float(row.get("cx", row.get("x_mask"))), float(row.get("cy", row.get("y_mask")))),
+                resize=False,
+                order=order,
+                preserve_range=True,
+            ).astype(arr.dtype, copy=False)
+        return out
+
+    def _crop_pad(
+        arr: np.ndarray,
+        center_r: int,
+        center_c: int,
+        out_h: int,
+        out_w: int,
+        fill_value: int = 0,
+    ) -> np.ndarray:
+        h, w = arr.shape[:2]
+        half_h = int(out_h) // 2
+        half_w = int(out_w) // 2
+        bb_minr, bb_maxr = center_r - half_h, center_r + half_h
+        bb_minc, bb_maxc = center_c - half_w, center_c + half_w
+
+        pad_minr = max(0, -bb_minr)
+        pad_maxr = max(0, bb_maxr - h)
+        pad_minc = max(0, -bb_minc)
+        pad_maxc = max(0, bb_maxc - w)
+
+        bb_minr = max(0, bb_minr)
+        bb_maxr = min(h, bb_maxr)
+        bb_minc = max(0, bb_minc)
+        bb_maxc = min(w, bb_maxc)
+        crop = arr[bb_minr:bb_maxr, bb_minc:bb_maxc]
+
+        if arr.ndim == 2:
+            pads = ((pad_minr, pad_maxr), (pad_minc, pad_maxc))
+        else:
+            pads = ((pad_minr, pad_maxr), (pad_minc, pad_maxc), (0, 0))
+        return np.pad(crop, pads, mode="constant", constant_values=fill_value)
+
+    stitched_dict: Dict[str, Any] = {}
+    exclude_suffixes = ("_mask.png", "_cellseg.png", "_croprot.png", "_full.png", "_overlap.png")
+    candidate_img_paths = [
+        p for p in sorted(source_dir.glob("*.png"))
+        if not any(p.name.endswith(sfx) for sfx in exclude_suffixes)
+    ]
+
+    stitched_cutoff = gdict.get("stitch_cutoff", None)
+    if stitched_cutoff is not None:
+        stitched_cutoff = int(stitched_cutoff)
+    cfd_cfg = _normalize_dim_spec(gdict.get("cht_final_dim"), "cht_final_dim")
+    if (
+        stitched_cutoff is not None
+        and isinstance(cfd_cfg, (list, tuple))
+        and len(cfd_cfg) == 2
+    ):
+        low_bucket = []
+        high_bucket = []
+        for p in candidate_img_paths:
+            with Image.open(p) as im:
+                img_hw_max = max(im.size[0], im.size[1])
+            if img_hw_max > stitched_cutoff:
+                high_bucket.append(p)
+            else:
+                low_bucket.append(p)
+        iter_img_paths = low_bucket + high_bucket
+    else:
+        iter_img_paths = candidate_img_paths
+
+    for img_path in iter_img_paths:
+        root = img_path.stem
+        row = by_root.get(root)
+        if row is None:
+            row = {}
+
+        mask_path = source_dir / f"{root}_mask.png"
+        if not mask_path.is_file():
+            continue
+
+        img_np = np.array(Image.open(img_path))
+        if img_np.ndim == 2:
+            img_np = img_np[..., None]
+        mask_np = (np.array(Image.open(mask_path).convert("L")) > 0).astype(np.uint8)
+        
+        def _resolve_dim(val, default_val, img_hw_max: int):
+            if val is not None and pd.isna(val):
+                val = None
+            if default_val is not None and isinstance(default_val, float) and pd.isna(default_val):
+                default_val = None
+            chosen = _normalize_dim_spec(val if val is not None else default_val, "dim")
+            if isinstance(chosen, tuple):
+                cutoff = stitched_cutoff
+                # if two dims are provided but no cutoff, default to first (smaller-image) value
+                if cutoff is None:
+                    return int(chosen[0])
+                return int(chosen[1]) if int(img_hw_max) > int(cutoff) else int(chosen[0])
+            if chosen is None:
+                return None
+            return int(chosen)
+
+        patch_h = _resolve_dim(
+            row.get("patch_height"),
+            gdict.get("patch_height"),
+            img_hw_max=max(img_np.shape[:2]),
+        )
+        cht_w = _resolve_dim(
+            row.get("cht_final_dim"),
+            gdict.get("cht_final_dim"),
+            img_hw_max=max(img_np.shape[:2]),
+        )
+        if patch_h is None or cht_w is None:
+            raise ValueError(
+                f"Missing patch_height/cht_final_dim for {root}. "
+                "Define them in geom_config/roi_meta or pass patch_height and cht_final_dim."
+            )
+
+        if "center_r" in row and "center_c" in row and not pd.isna(row["center_r"]) and not pd.isna(row["center_c"]):
+            center_r = int(row["center_r"])
+            center_c = int(row["center_c"])
+        else:
+            ys, xs = np.nonzero(mask_np > 0)
+            if ys.size == 0 or xs.size == 0:
+                raise ValueError(f"Cannot infer center for {root}: _mask.png is empty and no center in geom_config")
+            center_r = int((int(ys.min()) + int(ys.max())) // 2)
+            center_c = int((int(xs.min()) + int(xs.max())) // 2)
+            row["center_r"] = center_r
+            row["center_c"] = center_c
+
+        if ("rot_angle_deg" not in row and "rot_angle" not in row) or pd.isna(row.get("rot_angle_deg", np.nan)):
+            mask_lbl = label(mask_np > 0)
+            regs = regionprops(mask_lbl)
+            if regs:
+                largest = max(regs, key=lambda r: r.area)
+                y_mask, x_mask = largest.centroid
+                orient = largest.orientation
+
+                if img_np.ndim == 3 and img_np.shape[2] >= 3:
+                    img_np_grey = (0.299 * img_np[..., 0] + 0.587 * img_np[..., 1] + 0.114 * img_np[..., 2]).astype(np.uint8)
+                elif img_np.ndim == 3 and img_np.shape[2] == 1:
+                    img_np_grey = img_np[..., 0].astype(np.uint8)
+                else:
+                    img_np_grey = img_np.squeeze().astype(np.uint8)
+
+                z = gaussian(img_np_grey, sigma=2)
+                x = threshold_otsu(z)
+                bw = z > x
+                bw = area_closing(bw, area_threshold=100)
+                bw = remove_small_objects(bw, min_size=20)
+                labels_fish = label(bw)
+                regions_fish = regionprops(labels_fish)
+                h, w = img_np_grey.shape[:2]
+                if len(regions_fish) == 0:
+                    y_fish, x_fish = (h / 2.0, w / 2.0)
+                else:
+                    poss_fish_body = max(regions_fish, key=lambda r: r.area)
+                    y_fish, x_fish = poss_fish_body.centroid
+
+                delta_centroid_y = y_mask - y_fish
+                if delta_centroid_y >= 0:
+                    rot_angle = 90 - np.degrees(orient)
+                else:
+                    rot_angle = 270 - np.degrees(orient)
+
+                flip_lr = (
+                    rotation_marigin is not None
+                    and (180 - rotation_marigin) < rot_angle < (180 + rotation_marigin)
+                )
+                row["cx"] = float(x_mask)
+                row["cy"] = float(y_mask)
+                row["flip_lr"] = bool(flip_lr)
+                row["rot_angle_deg"] = 0.0 if flip_lr else float(rot_angle)
+            else:
+                row["cx"] = float(center_c)
+                row["cy"] = float(center_r)
+                row["flip_lr"] = False
+                row["rot_angle_deg"] = 0.0
+
+        img_roi = _crop_pad(
+            _rotate_like_preproc(img_np, row, is_mask=False),
+            center_r,
+            center_c,
+            patch_h,
+            cht_w,
+            fill_value=0,
+        )
+        mask_roi = _crop_pad(
+            _rotate_like_preproc(mask_np, row, is_mask=True),
+            center_r,
+            center_c,
+            patch_h,
+            cht_w,
+            fill_value=0,
+        )
+        mask_roi = (mask_roi > 0).astype(np.uint8)
+
+        img_save = target_dir / f"{root}.png"
+        mask_save = target_dir / f"{root}_mask.png"
+        Image.fromarray(img_roi.squeeze().astype(np.uint8)).save(img_save)
+        Image.fromarray((mask_roi * 255).astype(np.uint8), mode="L").save(mask_save)
+
+        entry: Dict[str, Any] = {
+            "root_name": root,
+            "meta": row,
+            "output_png": str(img_save),
+            "output_mask_png": str(mask_save),
+        }
+
+        for ext in ("_inst.npy", "_seg.npy"):
+            src_npy = source_dir / f"{root}{ext}"
+            if not src_npy.is_file():
+                continue
+            arr =  _load_seg_mask(src_npy)
+            is_masky = ext in ("_inst.npy", "_seg.npy")            
+            arr_roi = _crop_pad(
+                _rotate_like_preproc(arr, row, is_mask=is_masky),
+                center_r,
+                center_c,
+                patch_h,
+                cht_w,
+                fill_value=0,
+            )
+            if ext in ("_inst.npy", "_seg.npy"):
+                arr_roi = arr_roi.astype(np.int32, copy=False)
+                arr_roi[mask_roi == 0] = 0
+            out_npy = target_dir / f"{root}{ext}"
+            np.save(out_npy, arr_roi)
+            entry[f"output{ext}"] = str(out_npy)
+
+        stitched_dict[root] = entry
+
+        if recreate_overlap and f"output_inst.npy" in entry and f"output_seg.npy" in entry:
+            compare_instance_seg(
+                y_pred=np.load(entry["output_inst.npy"], allow_pickle=True),
+                img=np.array(Image.open(img_save)),
+                mask=np.load(entry["output_seg.npy"], allow_pickle=True),
+                image_path=str(img_save),
+                cht_binary=np.array(Image.open(mask_save).convert("L")) > 0,
+                thresholds=[0.5],
+                epoch=0,
+                train_test="stitched",
+                save_prob_maps=False,
+                save_inst_maps=False,
+                save_fps_dir=str(target_dir),
+            )
+        print(f"Proccessed for root {root}")
+
+    dict_path = target_dir / stitched_dict_name
+    np.save(dict_path, stitched_dict, allow_pickle=True)
+    return {"stitched_dir": str(target_dir), "dict_path": str(dict_path), "n_images": len(stitched_dict)}

@@ -252,7 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--scale_grid",
         type=_parse_float_or_none_grid,
-        default=[0.5, 0.75, 1.0, 1.25, 1.5, 2],
+        default=[None, 0.25, 0.5, 0.75, 1.0, 1.5],
         help='Relative scale grid around Cellpose average diameter (30 px), e.g. "0.75,1.0,1.25, 1.5, 2 (None: automatically detect)"',
     )
     p.add_argument(
