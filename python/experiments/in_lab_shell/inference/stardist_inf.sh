@@ -5,7 +5,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
-#SBATCH --mem=20G
+#SBATCH --mem=50G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -41,8 +41,5 @@ for IMG_TYPE in keyence chem_screen; do
     --no_cht "$NO_CHT" \
     --pretrained_models 2D_versatile_fluo,2D_paper_dsb2018 \
     --rgb_to_grey_values pick_red \
-    --normalize_cutoffs 0.5:99 \
-    --nms_thresh_grid 0.4 \
-    --prob_thresh_grid 0.4 \
     --crop_to_cht_bbox 0
 done

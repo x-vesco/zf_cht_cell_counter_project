@@ -479,11 +479,11 @@ def map_tp_fp_fn(
     gt_masks: np.ndarray,
     pred_masks: np.ndarray,
     iou_threshold: float = 0.5,
-    tp_color=(0, 255, 0),
-    fp_color=(255, 0, 0),
-    fn_color=(0, 0, 255),
+    tp_color = (0, 255, 180),     # bright mint
+    fp_color = (255, 64, 200),    # bright magenta
+    fn_color = (80, 170, 255),    # lighter sky blue
+    alpha = 0.8,
     roi_style: str = "outline",
-    alpha: float = 0.6,
     background: np.ndarray | Image.Image | str | os.PathLike | None = None,
     save_path: str | os.PathLike | None = None,
 ):
@@ -654,28 +654,12 @@ def map_tp_fp_fn(
     f1 = 0.0 if (2 * summary["tp"] + summary["fp"] + summary["fn"]) == 0 else (
         2 * summary["tp"] / (2 * summary["tp"] + summary["fp"] + summary["fn"])
     )    
-
+    
     if save_path is not None:
         save_target = Path(save_path)
         save_target.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(overlay_uint8).save(save_target)
     
-        fig, ax = plt.subplots()
-        ax.imshow(overlay_uint8)
-        ax.axis("off")
-        
-        ax.text(
-            0.98, 0.98, f"F1={f1:.2f}",
-            transform=ax.transAxes,
-            ha="right", va="top",
-            fontsize=12,
-            color="white",
-            alpha=0.95,
-        )
-    
-        plt.savefig(save_target, format="png", dpi=300, bbox_inches="tight", pad_inches=0)
-        plt.close(fig)
-    
-
     return np.clip(overlay, 0, 255).astype(np.uint8), summary
 
 def save_stitched_seg_weight_panel(
@@ -753,50 +737,74 @@ def save_stitched_seg_weight_panel(
     seg_rgb = randomized_label_map(seg_view, seed=seed)
 
     fig = plt.figure(figsize=(12, 8), constrained_layout=False)
+    
     gs = fig.add_gridspec(
         nrows=3,
         ncols=2,
-        width_ratios=(1.0, 0.08),
-        height_ratios=(1.0, 1.0, 1.0),
-        wspace=0.0,
+        width_ratios=(1.0, 0.05),   # narrow colorbar
+        height_ratios=(1, 1, 1),
+        wspace=0.005,
         hspace=0.0,
     )
-
+    
     ax_img = fig.add_subplot(gs[0, 0])
     ax_seg = fig.add_subplot(gs[1, 0])
     ax_wgt = fig.add_subplot(gs[2, 0])
     cax = fig.add_subplot(gs[:, 1])
-
-    ax_img.imshow(raw_view, interpolation="none")
+    
+    imshow_kwargs = dict(
+        interpolation="nearest",
+        resample=False,
+    )
+    
+    ax_img.imshow(raw_view, **imshow_kwargs)
     ax_img.axis("off")
-
-    ax_seg.imshow(seg_rgb, interpolation="none")
+    
+    ax_seg.imshow(seg_rgb, **imshow_kwargs)
     ax_seg.axis("off")
-
-    w_im = ax_wgt.imshow(weight_view, cmap="inferno", interpolation="none")
+    
+    w_im = ax_wgt.imshow(
+        weight_view,
+        cmap="inferno",
+        **imshow_kwargs
+    )
     ax_wgt.axis("off")
-
+    
     cb = fig.colorbar(w_im, cax=cax)
-    cax.yaxis.set_ticks_position("right")
-    cax.yaxis.set_label_position("right")
-    cax.tick_params(
+    cb.ax.tick_params(
         axis="y",
         which="both",
+        labelsize=12,
         right=True,
         left=False,
-        labelright=True,
-        labelleft=False,
+        labelright=False,
+        labelleft=True,
         direction="out",
         length=2,
-        pad=1,
+        pad=0,
     )
+    cb.outline.set_linewidth(0.5)
+    
+    cax.yaxis.set_ticks_position("left")
+    cax.yaxis.set_label_position("left")
     cax.set_xticks([])
-
-    fig.subplots_adjust(left=0, right=1, bottom=0, top=1, wspace=0, hspace=0)
-
-    save_dir = Path(save_dir)
-    save_dir.mkdir(parents=True, exist_ok=True)
+    
+    # remove all outer whitespace
+    fig.subplots_adjust(
+        left=0,
+        right=1,
+        bottom=0,
+        top=1,
+        wspace=0.005,
+        hspace=0.0,
+    )
+    
     save_path = save_dir / f"{root_name}_seg_weight_panel.png"
-    fig.savefig(save_path, dpi=300, bbox_inches="tight", pad_inches=0)
+    
+    fig.savefig(
+        save_path,
+        dpi=300,
+        pad_inches=0,
+        bbox_inches=None,   # better for fixed tight layout
+    )
     plt.close(fig)
-    return str(save_path)

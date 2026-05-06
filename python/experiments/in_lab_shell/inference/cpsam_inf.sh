@@ -5,7 +5,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
-#SBATCH --mem=10G
+#SBATCH --mem=60G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -40,8 +40,5 @@ for IMG_TYPE in keyence chem_screen; do
     --input_dir "$INPUT_DIR" \
     --split "$SPLIT" \
     --output_dir "$OUTPUT_DIR" \
-    --no_cht "$NO_CHT" \
-    --flow_threshold_grid 0.4 \
-    --cellprob_threshold_grid -0.5 \
-    --niter_grid 0
+    --no_cht "$NO_CHT"
 done

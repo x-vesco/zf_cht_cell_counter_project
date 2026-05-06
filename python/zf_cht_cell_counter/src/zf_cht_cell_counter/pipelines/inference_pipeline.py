@@ -368,3 +368,87 @@ def compare_inst_seg_in_stitched(
         second_suffix="_seg.npy",
         save_overlap_img=bool(save_overlap_img),        
     )
+
+def create_inst_seg_from_probs_dir(
+    *,
+    target_dir: Union[str, Path],
+    hspc_best_json_path: Union[str, Path],
+    threshold: float = 0.5,
+    med_cell_area: float = 9.0,
+    ninety_five_perc_area: float = 14.0,
+    rgb_to_grey: str = "stdgreyconv",
+    probs_suffix: str = "_probs.npy",
+    mask_suffix: str = "_mask.png",
+    inst_suffix: str = "_inst.npy",
+    overwrite: bool = True,
+) -> list[Path]:
+    """
+    Create instance-label maps from ``*_probs.npy`` files in a directory using
+    threshold/size metadata from an HSPC best-json file.
+    """
+    import numpy as np
+    from PIL import Image
+    from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
+
+    target_dir = Path(target_dir).expanduser().resolve()
+    if not target_dir.is_dir():
+        raise FileNotFoundError(f"target_dir does not exist: {target_dir}")
+
+    model_json = Path(hspc_best_json_path).expanduser().resolve()
+    if not model_json.is_file():
+        raise FileNotFoundError(f"hspc_best_json_path does not exist: {model_json}")
+
+    with model_json.open("r", encoding="utf-8") as f:
+        meta = json.load(f)
+
+    use_threshold = float(meta.get("best_threshold", meta.get("cellprob_threshold", threshold)))
+    use_med = float(meta.get("med_cell_area", med_cell_area))
+    use_p95 = float(meta.get("ninety_five_perc_area", ninety_five_perc_area))
+    use_rgb = str(meta.get("rgb_to_grey", rgb_to_grey))
+    print(
+        f"[create_inst_seg_from_probs_dir] threshold={use_threshold} med={use_med} "
+        f"p95={use_p95} rgb_to_grey={use_rgb}"
+    )
+
+    probs_files = sorted(target_dir.glob(f"*{probs_suffix}"))
+    if not probs_files:
+        raise FileNotFoundError(f"No {probs_suffix} files found in {target_dir}")
+
+    saved_paths: list[Path] = []
+    for probs_path in probs_files:
+        stem = probs_path.name[: -len(probs_suffix)]
+        inst_path = target_dir / f"{stem}{inst_suffix}"
+        if inst_path.exists() and not overwrite:
+            saved_paths.append(inst_path)
+            continue
+
+        y_probs = np.asarray(np.load(probs_path, allow_pickle=True)).squeeze()
+        if y_probs.ndim != 2:
+            raise ValueError(f"{probs_path.name} must be 2D after squeeze, got shape {y_probs.shape}")
+
+        # prefer original image if present; fallback to probs map as intensity image
+        img_path = target_dir / f"{stem}.png"
+        if img_path.exists():
+            img_np = np.asarray(Image.open(img_path))
+            if img_np.ndim == 3 and img_np.shape[-1] == 4:
+                img_np = img_np[..., :3]
+        else:
+            img_np = y_probs.astype(np.float32, copy=False)
+
+        cht_binary_np = None
+        cht_mask_path = target_dir / f"{stem}{mask_suffix}"
+        if cht_mask_path.exists():
+            cht_binary_np = np.asarray(Image.open(cht_mask_path).convert("L")) > 0
+
+        _, _, fps_mask = segment_cells_watershed_from_probs_rel(
+            img_np=img_np,
+            y_probs=y_probs,
+            cell_prob=use_threshold,
+            med_cell_area=use_med,
+            ninety_five_perc_area=use_p95,
+            cht_binary_np=cht_binary_np,
+        )
+        np.save(inst_path, fps_mask.astype(np.int32, copy=False))
+        saved_paths.append(inst_path)
+
+    return saved_paths

@@ -49,6 +49,15 @@ from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 def make_combo_tag(rgb_to_grey, goal_diam, flow_threshold, cellprob_threshold, niter):
     return f"rgb_{rgb_to_grey}_gdf_{goal_diam}_ft_{flow_threshold}_ct_{cellprob_threshold}_ni_{niter}_preds"
 
+def _select_worker_slice(items: Sequence, num_workers: int, worker_idx: int):
+    if num_workers < 1:
+        raise ValueError("num_workers must be >= 1")
+    if not (0 <= worker_idx < num_workers):
+        raise ValueError(f"worker_idx must satisfy 0 <= worker_idx < num_workers (got {worker_idx}, {num_workers})")
+    if num_workers == 1:
+        return list(items)
+    return [item for i, item in enumerate(items) if i % num_workers == worker_idx]
+  
 def _parse_float_or_none_grid(raw: str) -> list[Optional[float]]:
     vals: list[Optional[float]] = []
     for tok in raw.split(","):
@@ -149,9 +158,28 @@ def run_sweep(args: argparse.Namespace):
 
     model = models.CellposeModel(gpu=True)
 
-    per_run_results: list[pd.DataFrame] = []
-    for rel_scale in args.scale_grid:
+    combo_grid = list(
+        itertools.product(
+            args.scale_grid,
+            args.flow_threshold_grid,
+            args.cellprob_threshold_grid,
+            args.niter_grid,
+        )
+    )
+    worker_combos = _select_worker_slice(
+        combo_grid,
+        num_workers=args.num_workers,
+        worker_idx=args.worker_idx,
+    )
+    if not worker_combos:
+        raise RuntimeError(
+            f"No parameter combinations assigned to worker {args.worker_idx}/{args.num_workers}."
+        )
+        
 
+    per_run_results: list[pd.DataFrame] = []
+    for rel_scale, flow_threshold, cellprob_threshold, niter in worker_combos:
+      
         seg_paths = list_files_by_name_suffix(
             split_dir,
             include_suffixes=("_seg.npy",),
@@ -184,60 +212,56 @@ def run_sweep(args: argparse.Namespace):
         )
         
         chop_cht_masks = None if no_cht else cht_masks
-        
-        for flow_threshold, cellprob_threshold, niter in itertools.product(
-            args.flow_threshold_grid,
-            args.cellprob_threshold_grid,
-            args.niter_grid,
-        ):
+        spec_save_dir = (
+            None
+            if pred_save_dir is None
+            else pred_save_dir / make_combo_tag(
+                args.rgb_to_grey,
+                used_diam,
+                flow_threshold,
+                cellprob_threshold,
+                niter,
+            )
+        )
+        metric_extras = {
+            "rgb_to_grey": args.rgb_to_grey,
+            "diameter": used_diam,
+            "rel_scale": rel_scale,
+            "flow_threshold": flow_threshold,
+            "cellprob_threshold": cellprob_threshold,
+            "niter": niter,
+            "num_workers": args.num_workers,
+            "worker_idx": args.worker_idx,
+        }
 
-            spec_save_dir = (
-                None
-                if pred_save_dir is None
-                else pred_save_dir / make_combo_tag(
-                    args.rgb_to_grey,
-                    used_diam,
-                    flow_threshold,
-                    cellprob_threshold,
-                    niter,
-                )
-            )
-            metric_extras = {
-              "rgb_to_grey": args.rgb_to_grey,
-              "diameter": used_diam, 
-              "rel_scale": rel_scale,
-              "flow_threshold": flow_threshold,
-              "cellprob_threshold": cellprob_threshold, 
-              "niter": niter,
-            }
-            
-            metric_df = _infer_split(
-                model=model,
-                data=data,
-                labels=labels,
-                cht_masks=chop_cht_masks,
-                image_paths=image_paths,
-                og_hw=og_hw,
-                flow_threshold=flow_threshold,
-                cellprob_threshold=cellprob_threshold,
-                niter=niter,
-                min_size=min_size,
-                diameter=used_diam,
-                iou_thresholds=args.iou_thresholds,
-                med_cell_area=med_area,
-                ninety_five_perc_area=p95_area,
-                metric_extras=metric_extras,
-                ap_region_mask=cht_masks,
-                spec_save_dir=spec_save_dir,
-            )
-            per_run_results.append(metric_df)
-            
+        metric_df = _infer_split(
+            model=model,
+            data=data,
+            labels=labels,
+            cht_masks=chop_cht_masks,
+            image_paths=image_paths,
+            og_hw=og_hw,
+            flow_threshold=flow_threshold,
+            cellprob_threshold=cellprob_threshold,
+            niter=niter,
+            min_size=min_size,
+            diameter=used_diam,
+            iou_thresholds=args.iou_thresholds,
+            med_cell_area=med_area,
+            ninety_five_perc_area=p95_area,
+            metric_extras=metric_extras,
+            ap_region_mask=cht_masks,
+            spec_save_dir=spec_save_dir,
+        )
+        per_run_results.append(metric_df)
+        
+
     if not per_run_results:
         raise RuntimeError("No results were produced. Check input split and parameter grids.")
 
     per_run_df = pd.concat(per_run_results, ignore_index=True)
     stamp = datetime.now().strftime("%m%d%Y_%H%M%S")    
-    csv_path = output_dir / f"cellpose_sam_oob_{args.split}_{stamp}.csv"
+    csv_path = output_dir / f"cellpose_sam_oob_{args.split}_w{args.worker_idx}of{args.num_workers}_{stamp}.csv"
     per_run_df.to_csv(csv_path, index=False)
             
 def build_parser() -> argparse.ArgumentParser:
@@ -297,6 +321,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=5,
         help="Halo (pixels) added on each side of the CHT bounding box crop.",
     )
+    p.add_argument(
+        "--num_workers",
+        type=int,
+        default=1,
+        help="Number of independent workers splitting parameter combinations.",
+    )
+    p.add_argument(
+        "--worker_idx",
+        type=int,
+        default=0,
+        help="Zero-based worker index in [0, num_workers).",
+    )    
     return p
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

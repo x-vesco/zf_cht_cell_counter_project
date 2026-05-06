@@ -663,18 +663,19 @@ def compute_annot_agreement_two_seg_dirs(
         total_count_one += count_first_annotator
         total_count_two += count_second_annotator
 
-
         if save_overlap_img:
             bg_path = first_root_dir / f"{root_name}.png"
-            map_tp_fp_fn(
-                gt_masks=first_seg,
-                pred_masks=second_seg,
-                iou_threshold=float(threshold),
-                roi_style="bbox",
-                alpha=0.6,
-                background=str(bg_path) if bg_path.exists() else None,
-                save_path=str(second_root_dir / f"{root_name}_overlap.png"),
-            )
+            bg_img = str(bg_path) if bg_path.exists() else None
+            # Save both visualization styles when overlap images are requested.
+            for roi_style in ("bbox", "outline"):
+                map_tp_fp_fn(
+                    gt_masks=first_seg,
+                    pred_masks=second_seg,
+                    iou_threshold=float(threshold),
+                    roi_style=roi_style,
+                    background=bg_img,
+                    save_path=str(second_root_dir / f"{root_name}_overlap_{roi_style}.png"),
+                )
 
     summary_precision = total_tp / (total_tp + total_fp) if (total_tp + total_fp) > 0 else 0.0
     summary_recall = total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else 0.0

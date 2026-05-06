@@ -956,23 +956,18 @@ def save_val_preds(
             np.save(out_inst, pred_og)
             
             if save_overlap == True:
-                base_img = Image.open(img_path)
-                if base_img.mode != "RGB":
-                    base_img = base_img.convert("RGB")
+                bg_img = str(img_path) if img_path.exists() else None
+                root_name = img_path.stem
                 use_gt_mask = _load_seg_npy(seg_p)
-
-                overlap_save_path = save_dir / f"{img_path.stem}_overlap.png"
-                map_tp_fp_fn(
-                    gt_masks=use_gt_mask,
-                    pred_masks=pred_og,
-                    iou_threshold=0.5,
-                    tp_color=(0, 158, 115),
-                    fp_color=(126, 32, 109),
-                    fn_color=(0, 114, 178),
-                    roi_style="bbox",
-                    alpha = 0.6,
-                    background = base_img,
-                    save_path = overlap_save_path
+                # Save both visualization styles when overlap images are requested.
+                for roi_style in ("bbox", "outline"):
+                    map_tp_fp_fn(
+                        gt_masks=use_gt_mask,
+                        pred_masks=pred,
+                        iou_threshold=float(0.5),
+                        roi_style=roi_style,
+                        background=bg_img,
+                        save_path=str(save_dir / f"{root_name}_overlap_{roi_style}.png"),
                     )
         ## OPTIONAL
         if mask_p.exists():

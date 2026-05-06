@@ -72,7 +72,7 @@ def rebuild_stitched_from_manifest(
             })
             continue
 
-        target_dir = source_dir.parent / "stitched"
+        target_dir = source_dir.parent / "stitched_alt"
         geom_config = None
         if pd.notna(geom_cfg) and str(geom_cfg).strip() != "":
             geom_config = Path(str(geom_cfg)).expanduser().resolve()
