@@ -15,6 +15,8 @@ BLOCKED_IMAGE_SUFFIXES = (
     "_cellseg.png",
     "_overlap.png",
     "_full.png",
+    "_probs.npy",
+    "_seg.npy",
 )
 
 

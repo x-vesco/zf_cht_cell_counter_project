@@ -1,6 +1,5 @@
 from __future__ import annotations
 """Parameter sweep for out-of-box micro-sam automatic instance segmentation.
-
 Supports both AMG and AIS post-processing sweeps while reusing pre-resized inputs.
 """
 
@@ -402,7 +401,7 @@ def run_sweep(args: argparse.Namespace):
     est_diam_px = 2.0 * sqrt(float(med_area_base) / pi)
 
     # Cache preprocessed data so resize/cropping runs only once per scale.
-    prep_cache: dict[float, tuple] = {}
+    prep_cache: dict[Optional[float], tuple] = {}
     for rel_scale in args.scale_grid:
         target_diam = None if rel_scale is None else MICRO_SAM_AVG_DIAMETER_PX * float(rel_scale)
         scale_factor = None if target_diam is None else  target_diam / max(est_diam_px, 1e-6)
@@ -428,18 +427,22 @@ def run_sweep(args: argparse.Namespace):
             mode_to_grid[mode] = rng.sample(grid, args.max_combos_per_mode)
 
     # Build deterministic unit-of-work list (mode, rel_scale, params).
-    work_items: list[tuple[str, float, dict[str, Any]]] = []
+    work_items: list[tuple[str, Optional[float], dict[str, Any]]] = []
     for mode, combo_grid in mode_to_grid.items():
         for rel_scale in args.scale_grid:
             for params in combo_grid:
                 work_items.append((mode, rel_scale, params))
     work_items = sorted(
         work_items,
-        key=lambda x: (x[0], x[1], json.dumps(x[2], sort_keys=True)),
+        key=lambda x: (
+            x[0],
+            -1.0 if x[1] is None else float(x[1]),
+            json.dumps(x[2], sort_keys=True),
+        ),
     )
 
     # Split work so users can launch multiple processes (one per rank).
-    sharded_work: list[tuple[str, float, dict[str, Any]]] = [
+    sharded_work: list[tuple[str, Optional[float], dict[str, Any]]] = [
         item for idx, item in enumerate(work_items)
         if (idx % args.num_workers) == args.worker_rank
     ]
@@ -584,14 +587,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stability_score_thresh", type=_parse_float_grid, default=[0.85, 0.9, 0.95])
     p.add_argument("--box_nms_thresh", type=_parse_float_grid, default=[0.5, 0.7])
     p.add_argument("--crop_nms_thresh", type=_parse_float_grid, default=[0.5, 0.7])
-
     # AIS params
     p.add_argument("--center_distance_threshold", type=_parse_float_grid, default=[0.3, 0.5, 0.7])
     p.add_argument("--boundary_distance_threshold", type=_parse_float_grid, default=[0.3, 0.5, 0.7])
     p.add_argument("--foreground_threshold", type=_parse_float_grid, default=[0.3, 0.5, 0.7])
     p.add_argument("--distance_smoothing", type=_parse_float_grid, default=[0.0, 0.5])
     p.add_argument("--foreground_smoothing", type=_parse_float_grid, default=[0.0, 0.5])
-
+    p.add_argument(
+        "--use_calculated_min_size_in_generate",
+        action="store_true",
+        help=(
+            "When mode=amg, pass calculated min_size via generate(min_mask_region_area) "
+            "instead of applying min-size post-filtering."
+        ),
+    )
     return p
   
 def main(argv: Optional[Sequence[str]] = None) -> int:

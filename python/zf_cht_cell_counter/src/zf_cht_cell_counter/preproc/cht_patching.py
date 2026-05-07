@@ -11,6 +11,24 @@ from skimage.filters import gaussian, threshold_otsu
 from skimage.morphology import area_closing, remove_small_objects
 from skimage.transform import rotate
 
+## gpu alternatives from cucim
+try:
+    import cupy as cp
+    from cucim.skimage.measure import label as cu_label
+    from cucim.skimage.filters import gaussian as cu_gaussian, threshold_otsu as cu_threshold_otsu
+    from cucim.skimage.morphology import area_closing as cu_area_closing, remove_small_objects as cu_remove_small_objects
+    from cucim.skimage.transform import rotate as cu_rotate
+    HAS_GPU_STACK = True
+except Exception:
+    cp = None
+    cu_label = None
+    cu_gaussian = None
+    cu_threshold_otsu = None
+    cu_area_closing = None
+    cu_remove_small_objects = None
+    cu_rotate = None
+    HAS_GPU_STACK = False
+    
 from torchvision.io import decode_image, ImageReadMode
 
 from zf_cht_cell_counter.utils.image_io import (
@@ -43,6 +61,32 @@ IMG_ALPHA = 0.8
 BDR_ALPHA = 0.6
 BDR_FRAC = 1/16
 
+def _to_cpu(arr):
+    if HAS_GPU_STACK and isinstance(arr, cp.ndarray):
+        return cp.asnumpy(arr)
+    return arr
+
+
+def _should_use_gpu_for_full_image(
+    *,
+    gpu_enabled,
+    height: int,
+    width: int,
+    expensive_ops: bool = True,
+) -> bool:
+    """
+    guardrail
+      - GPU for large full images + expensive chained ops, CPU for small images
+    """
+    if not HAS_GPU_STACK:
+        return False
+    if isinstance(gpu_enabled, str):
+        if gpu_enabled.lower() == "auto":
+            px = int(height) * int(width)
+            return expensive_ops and px >= (1024 * 1024)
+        return gpu_enabled.lower() in {"1", "true", "yes", "y", "gpu"}
+    return bool(gpu_enabled)
+  
 def find_img_strides(img_width,
                     patch_height,
                     min_prop_overlap = None,
@@ -80,7 +124,9 @@ def create_crops(img,
                  label_bw_viz_dir: Optional[str] = None,
                  rgb_border_viz_dir: Optional[str] = None,
                  excluded_patch_hex_colors = EXCLUDED_COLS,
-                 cmap_name: str = PATCH_CMAP, 
+                 cmap_name: str = PATCH_CMAP,
+                 write_patch_files: bool = True,
+                 output_mode: str = "png",                 
                  ):
 
     half_cht_dim = cht_final_dim // 2
@@ -188,9 +234,10 @@ def create_crops(img,
             patch_seg_npy =  crop_and_pad_cell_seg[:, p[0]:p[1]]
             if stride_patch_dc > 0: ## adding to right for these images also 
                 patch_seg_npy = np.pad(patch_seg_npy, ((0, 0), (0, stride_patch_dc)), mode='constant')
-            new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
-            np.save(new_seg_npy_path, patch_seg_npy)
-            
+            if write_patch_files:
+                new_seg_npy_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_seg.npy")
+                np.save(new_seg_npy_path, patch_seg_npy)
+                
         # save normalized patch too (CHT-global normalization)
         if normalize_crop_pad_img is not None:
             if normalize_crop_pad_img.ndim == 2:
@@ -208,16 +255,26 @@ def create_crops(img,
 
         new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
         new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
-
-        patch_img_uint8 = to_uint8_for_pil(patch_img) 
-        patch_mask_uint8 = to_uint8_for_pil(patch_mask) 
-        patch_img_png = Image.fromarray(patch_img_uint8)
-        patch_mask_png = Image.fromarray(patch_mask_uint8, mode="L")
-        patch_img_png.save(new_image_path)
-        patch_mask_png.save(new_mask_path)
         
+        if write_patch_files:
+            if output_mode == "png":
+                new_mask_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}_mask.png")
+                new_image_path = os.path.join(patch_dir,f"{root_name}{patch_suffix}.png")
+                patch_img_uint8 = to_uint8_for_pil(patch_img)                 
+                patch_mask_uint8 = to_uint8_for_pil(patch_mask) 
+                patch_img_png = Image.fromarray(patch_img_uint8)
+                patch_mask_png = Image.fromarray(patch_mask_uint8, mode="L")
+                patch_img_png.save(new_image_path)
+                patch_mask_png.save(new_mask_path)
+            elif output_mode == "npy":
+                np.save(os.path.join(patch_dir, f"{root_name}{patch_suffix}.npy"), patch_img)
+                np.save(os.path.join(patch_dir, f"{root_name}{patch_suffix}_mask.npy"), patch_mask)
+            else:
+                raise ValueError(f"Unsupported output_mode={output_mode}. Use 'png' or 'npy'.")
+              
         if patch_label_viz_dir is not None:
             viz_panel_path = os.path.join(patch_label_viz_dir,f"{root_name}{patch_suffix}.png")
+            patch_img_uint8 = to_uint8_for_pil(patch_img)            
             save_raw_gt_panel_png(raw_patch=patch_img_uint8, 
                                   gt_labels=patch_seg_npy,     
                                   save_path=viz_panel_path,
@@ -250,6 +307,7 @@ def create_crops(img,
                             
         if rgb_border_viz_dir is not None:
             viz_rgb_border_path = os.path.join(rgb_border_viz_dir, f"{root_name}{patch_suffix}.png")
+            patch_img_uint8 = to_uint8_for_pil(patch_img)             
             save_rgb_png(rgb_img=patch_img_uint8,
                         save_path=viz_rgb_border_path,
                         border_color=patch_colors[idx],
@@ -276,6 +334,9 @@ def dir_image_proc_cht(root_dir,
                       rgb_border_viz_dir: Optional[str] = None,
                       excluded_patch_hex_colors = EXCLUDED_COLS,
                       cmap_name: str = PATCH_CMAP, 
+                      gpu_enabled = "auto",
+                      write_patch_files: bool = True,
+                      output_mode: str = "png",                      
                       ):
   """
   root_dir (str):
@@ -339,8 +400,18 @@ def dir_image_proc_cht(root_dir,
               cell_seg = _load_seg_mask(seg_cell_path)
           # label connected components in the binary image
           mask_image = imread(cht_mask_path, as_gray=True)
-          labels = label(mask_image)
-        
+          use_gpu_full = _should_use_gpu_for_full_image(
+              gpu_enabled=gpu_enabled,
+              height=int(mask_image.shape[0]),
+              width=int(mask_image.shape[1]),
+              expensive_ops=True,
+          )
+          if use_gpu_full:
+              labels = cu_label(cp.asarray(mask_image))
+              labels = cp.asnumpy(labels)
+          else:
+              labels = label(mask_image)
+              
           # compute region properties for each object using regionprops
           regions = regionprops(labels)
         
@@ -350,13 +421,22 @@ def dir_image_proc_cht(root_dir,
             img_np_grey = (0.299*img_np[...,0] + 0.587*img_np[...,1] + 0.114*img_np[...,2]).astype(np.uint8)
 
             ## basically, here we are first smoothing out image 
-            z = gaussian(img_np_grey, sigma = 2) 
-            x = threshold_otsu(z) ## applying thresholding
-            bw = z > x ## creating binary mask
-            bw = area_closing(bw, area_threshold = 100) ## closing
-            bw = remove_small_objects(bw, min_size = 20) ## removing any small images
-            labels_fish = label(bw)
-            
+            if use_gpu_full:
+                img_np_grey_gpu = cp.asarray(img_np_grey)
+                z = cu_gaussian(img_np_grey_gpu, sigma=2)
+                x = cu_threshold_otsu(z)
+                bw = z > x
+                bw = cu_area_closing(bw, area_threshold=100)
+                bw = cu_remove_small_objects(bw, min_size=20)
+                labels_fish = cp.asnumpy(cu_label(bw))
+            else:
+                z = gaussian(img_np_grey, sigma = 2) 
+                x = threshold_otsu(z) ## applying thresholding
+                bw = z > x ## creating binary mask
+                bw = area_closing(bw, area_threshold = 100) ## closing
+                bw = remove_small_objects(bw, min_size = 20) ## removing any small images
+                labels_fish = label(bw)
+                
             ## to calculate centoid to rotate w/ fish comparision
             regions_fish = regionprops(labels_fish)
             h, w = img_np_grey.shape[:2]
@@ -414,12 +494,19 @@ def dir_image_proc_cht(root_dir,
                     else:
                         cell_seg_rot = None
                 else:    
-                    img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
-                    mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
+                    if use_gpu_full:
+                        img_np_rot = _to_cpu(cu_rotate(cp.asarray(img_np), rot_angle, center=(x_mask, y_mask), resize=False))
+                        mask_image_rot = _to_cpu(cu_rotate(cp.asarray(mask_image), rot_angle, center=(x_mask, y_mask), resize=False, order=0, preserve_range=True)).astype(mask_image.dtype)
+                    else:
+                        img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
+                        mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)                  
                     ## make sure still have same integers as before for labelling
                     assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
                     if os.path.exists(seg_cell_path):
-                        cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
+                        if use_gpu_full:
+                            cell_seg_rot = _to_cpu(cu_rotate(cp.asarray(cell_seg), rot_angle, center=(x_mask, y_mask), resize=False, order=0, preserve_range=True)).astype(cell_seg.dtype)
+                        else:
+                            cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
                         orig_vals = set(np.unique(cell_seg))
                         rot_vals  = set(np.unique(cell_seg_rot))
                         diff = orig_vals.symmetric_difference(rot_vals)
@@ -427,12 +514,19 @@ def dir_image_proc_cht(root_dir,
                     else:
                         cell_seg_rot = None
             else:
-                img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
-                mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
+                if use_gpu_full:
+                    img_np_rot = _to_cpu(cu_rotate(cp.asarray(img_np), rot_angle, center=(x_mask, y_mask), resize=False))
+                    mask_image_rot = _to_cpu(cu_rotate(cp.asarray(mask_image), rot_angle, center=(x_mask, y_mask), resize=False, order=0, preserve_range=True)).astype(mask_image.dtype)
+                else:
+                    img_np_rot = rotate(img_np, rot_angle, center = (x_mask, y_mask), resize=False)
+                    mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
                 ## make sure still have same integers as before for labelling
                 assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
                 if os.path.exists(seg_cell_path):
-                    cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
+                    if use_gpu_full:
+                        cell_seg_rot = _to_cpu(cu_rotate(cp.asarray(cell_seg), rot_angle, center=(x_mask, y_mask), resize=False, order=0, preserve_range=True)).astype(cell_seg.dtype)
+                    else:
+                        cell_seg_rot = rotate(cell_seg, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(cell_seg.dtype)
                     orig_vals = set(np.unique(cell_seg))
                     rot_vals  = set(np.unique(cell_seg_rot))
                     diff = orig_vals.symmetric_difference(rot_vals)
@@ -534,6 +628,8 @@ def dir_image_proc_cht(root_dir,
                       label_color_viz_dir=label_color_viz_dir,
                       label_bw_viz_dir=label_bw_viz_dir,
                       rgb_border_viz_dir=rgb_border_viz_dir,
+                      write_patch_files=write_patch_files,
+                      output_mode=output_mode,                      
                       )
   
       ## getting height and width for rotated image
@@ -711,15 +807,16 @@ def dir_image_proc_cht(root_dir,
   print("All patches and image patches have been produced")
   
   if create_weight_maps and patch_dir is not None:
-      chosen_weight = compute_pos_weight(patch_dir, 
-                                              mask_type = "hspc", 
-                                              mask_suffix = "_seg.npy", 
-                                              squareroot = True)
+    
+      chosen_weight = compute_pos_weight(dir = patch_dir, 
+                                         mask_type = "hspc", 
+                                         mask_suffix = "_seg.npy", 
+                                         )
       avg_diam, ratio = calc_average_cell_diameter(patch_dir,
                                                          cell_ext = "_seg.npy") 
       make_and_save_weights(patch_dir,  
                             sigma=avg_diam, 
-                            maximum=chosen_weight, 
+                            maximum=chosen_weight.detach().cpu().numpy(), 
                             print_img=False, 
                             cell_ext = "_seg.npy", 
                             new_ext = "_weight.npy")

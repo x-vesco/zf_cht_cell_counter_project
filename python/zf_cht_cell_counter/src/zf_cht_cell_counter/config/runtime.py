@@ -91,15 +91,23 @@ def compute_runtime_adjustments(
     input_files = sorted(
         p for p in inf_dir.rglob("*")
         if p.is_file()
-        and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+        and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".npy"}
         and not is_blocked_model_input_name(p.name)        
-        and not p.name.lower().endswith(("_mask.png", "_full.png", "_cellseg.png"))
-    )
+        and not p.name.lower().endswith(("_mask.png", "_mask.npy", "_full.png", "_cellseg.png", "_seg.npy", "_weight.npy", "_norm.npy"))
+        )
 
     for p in input_files:
         try:
-            with Image.open(p) as im:
-                widths.append(max(im.size))
+            if p.suffix.lower() == ".npy":
+                arr = np.load(p, mmap_mode="r")
+                if arr.ndim == 2:
+                    h, w = arr.shape
+                else:
+                    h, w = arr.shape[:2]
+                widths.append(max(int(h), int(w)))
+            else:
+                with Image.open(p) as im:
+                    widths.append(max(im.size))
         except Exception:
             continue
 
@@ -125,10 +133,19 @@ def compute_runtime_adjustments(
 def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
     import pandas as pd
     import shutil
-
+    gpu_mode = getattr(args, "cht_gpu_mode", "auto")
+    if gpu_mode == "cpu":
+        gpu_enabled = False
+    elif gpu_mode == "gpu":
+        gpu_enabled = True
+    else:
+        gpu_enabled = "auto"
+    output_mode = getattr(args, "patch_output_mode", "png")
+    write_patch_files = bool(getattr(args, "patch_write_files", False))
+    
     large_root = inf_dir / "large"
     if large_root.exists():
-        for mask_path in large_root.glob("*_mask.png"):
+        for mask_path in list(large_root.glob("*_mask.png")) + list(large_root.glob("*_mask.npy")):     
             dst = inf_dir / mask_path.name
             if not dst.exists():
                 shutil.copy2(mask_path, dst)
@@ -159,6 +176,9 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,
             rgb_to_grey=cfg.hspc.rgb_to_grey,
+            gpu_enabled=gpu_enabled,
+            write_patch_files=write_patch_files,
+            output_mode=output_mode,            
         )
         
     roi_dfs = [df for df in roi_dfs if df is not None and len(df) > 0]

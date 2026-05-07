@@ -35,7 +35,7 @@ def png_train_test_part(root_dir,
         root_names = list({
             (f[:-len("_mask.png")] if f.lower().endswith("_mask.png") else os.path.splitext(f)[0])
             for f in all_files
-            if f.lower().endswith(("_mask.png", ".json", ".tif", ".tiff"))
+            if f.lower().endswith(("_mask.png", "_mask.npy", ".json", ".tif", ".tiff", ".png", ".npy"))
             and not is_blocked_model_input_name(f)            
         })
 
@@ -47,7 +47,8 @@ def png_train_test_part(root_dir,
         tif_check = os.path.join(root_dir,root_name+'.tif')
         tiff_check = os.path.join(root_dir,root_name+'.tiff')
         png_check = os.path.join(root_dir,root_name+'.png')
-  
+        npy_check = os.path.join(root_dir,root_name+'.npy')
+        
         if nd2_chan is not None:
               if os.path.exists(os.path.join(root_dir,root_name+'.nd2')):
                   checked_root_names.append(root_name)
@@ -58,13 +59,18 @@ def png_train_test_part(root_dir,
                 fp_check = tiff_check
             elif os.path.exists(png_check):
                 fp_check = png_check
+            elif os.path.exists(npy_check):
+                import numpy as np
+                arr = np.load(npy_check, mmap_mode="r")
+                check_h, check_w = arr.shape[:2]
+                fp_check = None                
             else:
                 print(f"Cannot check image dimensions for {root_name} (no .png/.tif/.tiff found)")
                 continue
 
-            with Image.open(fp_check) as im:
-                check_w, check_h = im.size
-            print(f"THE DIMENSIONS {check_w}, {check_h}")
+            if fp_check is not None:
+                with Image.open(fp_check) as im:
+                    check_w, check_h = im.size
             if isinstance(max_dim, int):
                 if check_h <= max_dim and check_w <= max_dim:
                     checked_root_names.append(root_name)
@@ -156,8 +162,10 @@ def png_train_test_part(root_dir,
             mask_path = os.path.join(root_dir,i+'_mask.png')
             json_path = os.path.join(root_dir,i+'.json')
             png_path = os.path.join(root_dir,i+'.png')
+            npy_path = os.path.join(root_dir,i+'.npy')            
             seg_npy_path = os.path.join(root_dir,i+'_seg.npy')
             weight_npy_path = os.path.join(root_dir,i+'_weight.npy')
+            mask_npy_path = os.path.join(root_dir,i+'_mask.npy')            
             nd2_path = os.path.join(root_dir,i+'.nd2')
   
             if nd2_chan is not None: ## copy to training directory!
@@ -174,10 +182,14 @@ def png_train_test_part(root_dir,
                     png_image.save(png_path)
                 if os.path.exists(png_path):
                     shutil.copy2(png_path, os.path.join(new_dir,i+'.png'))
-      
+                elif os.path.exists(npy_path):
+                    shutil.copy2(npy_path, os.path.join(new_dir,i+'.npy'))
+                    
             # ensure all have masks 
             if os.path.exists(mask_path):
                 shutil.copy2(mask_path, os.path.join(new_dir,i+'_mask.png'))
+            elif os.path.exists(mask_npy_path):
+                shutil.copy2(mask_npy_path, os.path.join(new_dir,i+'_mask.npy'))                
             if os.path.exists(seg_npy_path):
                 shutil.copy2(seg_npy_path, os.path.join(new_dir,i+'_seg.npy'))
             if os.path.exists(weight_npy_path):

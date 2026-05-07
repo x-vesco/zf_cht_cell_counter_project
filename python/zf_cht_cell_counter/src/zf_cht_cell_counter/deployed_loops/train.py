@@ -18,11 +18,12 @@ from typing import Optional, Union, Literal
 from zf_cht_cell_counter.preproc.datasets import TailDataset
 import zf_cht_cell_counter.training.model_arch as model_arch
 from zf_cht_cell_counter.training.optomizers import AdamS
+from zf_cht_cell_counter.training.weight_adj_area import compute_pos_weight
 
 from zf_cht_cell_counter.training.losses import (
   resolve_loss_var_conflict, 
   custom_criterion_loader
-)
+  )
 
 from zf_cht_cell_counter.eval.metrics import (
   dice_by_threshold, 
@@ -49,34 +50,6 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
 
-    ## function for CHT class chosen_weight
-def calc_chosen_weight(loader, squareroot: bool=True, device="cuda") -> torch.Tensor:
-    pos = 0
-    neg = 0
-    for batch in loader:
-        # unpack like your loop
-        img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map = batch
-        m = (mask > 0).to(torch.long)  # [B,1,H,W] or [B,H,W]
-        if m.ndim == 4 and m.shape[1] == 1:
-            m = m[:, 0]
-        batch_pos = int(m.sum().item())
-        batch_total = int(m.numel())
-        batch_neg = batch_total - batch_pos
-        pos += batch_pos
-        neg += batch_neg
-    
-    if pos <= 0:
-        pos_weight = 1.0  # fallback: no reweighting
-        flag = "No positive pixels found; using pos_weight=1.0"
-    else:
-        ratio = neg / (pos + 1e-12)
-        pos_weight = sqrt(ratio) if squareroot else ratio
-        flag = "Using sqrt(Nneg/Npos)" if squareroot else "Using (Nneg/Npos)"
-
-    chosen_weight = torch.tensor([pos_weight], dtype=torch.float32, device=device)
-    print(f"{flag} {pos_weight} pix weight")
-    return chosen_weight
-  
 ##---------------------TRAIN UNET FUNCTION START -------------------------------
 def train_unet(root_dir,
                model_path,
@@ -240,14 +213,13 @@ def train_unet(root_dir,
                     loss_cht_only=loss_cht_only,
                     loss_weightmap_use=loss_weightmap_use,
                     loader=test_loader,
-                    calc_chosen_weight=calc_chosen_weight
+                    compute_pos_weight=compute_pos_weight
                     )
     ## hard to get from criterion calculation                
     chosen_weight = None
     if weighted_BCEWithLogitsLoss and mask_type == "tail":
-        chosen_weight = calc_chosen_weight(stat_loader, device=device)
+        chosen_weight = compute_pos_weight(loader=stat_loader, device=device)
                     
-
     ## saving training image dimensions for model reloading
     dims = []
     for k in range(min(10, len(train_dataset))):
@@ -681,9 +653,10 @@ def train_unet(root_dir,
         train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".nd2")})
         test_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".nd2")})
     else:
-        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png"))})
-        test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".png") and not (f.lower().endswith("_mask.png") or f.lower().endswith("_full.png") or f.lower().endswith("_cellseg.png"))})
-
+        blocked = ("_mask.png", "_mask.npy", "_full.png", "_cellseg.png", "_seg.npy", "_weight.npy", "_norm.npy")
+        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith((".png", ".npy")) and not f.lower().endswith(blocked)})
+        test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith((".png", ".npy")) and not f.lower().endswith(blocked)})
+        
     save_dict = {
         # run info
         "date":  mdy, 

@@ -2,8 +2,9 @@ import torch
 import torch.nn as nn
 from typing import Optional, Union
 import os
+from zf_cht_cell_counter.training.weight_adj_area import compute_pos_weight
 
-weight_mode = os.getenv("ALT_VAL_WEIGHTMAP", "sqrt").strip().lower()
+weight_mode = os.getenv("ALT_VAL_WEIGHTMAP", "sqrt_ratio").strip().lower()
 
 try:
     from monai.losses import DiceLoss, TverskyLoss, DiceCELoss
@@ -111,7 +112,7 @@ def custom_criterion_loader(
     loss_weightmap_use: bool,
     device: Optional[torch.device] = None,
     loader=None,          
-    calc_chosen_weight=None,
+    compute_pos_weight=None,
     dice_smooth: float = 1e-5,
     tversky_alpha: float = 0.3,
     tversky_beta: float = 0.7,
@@ -152,11 +153,11 @@ def custom_criterion_loader(
 
     if loss_function == "weighted_bce":
         if mask_type == "tail":
-            if calc_chosen_weight is None or loader is None:
-                raise ValueError("tail + BCE requires calc_chosen_weight and loader to build pos_weight") 
+            if compute_pos_weight is None or loader is None:
+                raise ValueError("tail + BCE requires compute_pos_weight and loader to build pos_weight") 
             if device is None: 
                 device = torch.device("cuda" if torch.cuda.is_available() else "cpu") 
-            pos_w = calc_chosen_weight(loader=loader, 
+            pos_w = compute_pos_weight(loader=loader, 
                                        weight_mode=weight_mode, 
                                        device=device
                                        )

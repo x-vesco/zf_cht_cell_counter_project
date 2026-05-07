@@ -9,7 +9,12 @@ from typing import Any, Optional, Tuple, Dict, Iterable, Union, List
 
   ## loading in all functions to complete pipeline
 from zf_cht_cell_counter.preproc.splitting import png_train_test_part
-from zf_cht_cell_counter.postproc.assemble import assemble_probs_per_dir, assemble_prob_maps
+from zf_cht_cell_counter.postproc.assemble import (
+    assemble_probs_per_dir,
+    assemble_prob_maps,
+    rebuild_stitched_from_fullsize,
+)
+
 from zf_cht_cell_counter.deployed_loops.run import run_unet, run_split_cht_unet
 from zf_cht_cell_counter.utils.file_io import copy_new_dir, copy_new_dir_filewise
 from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
@@ -21,7 +26,7 @@ from zf_cht_cell_counter.cli.interactive_file_chooser import interactive_file_va
 
 def clear_existing_cht_masks(root_dir: Path) -> int:
     """
-    Remove pre-existing ``*_mask.png`` files so CHT inference always writes fresh
+    Remove pre-existing ``*_mask.png`` / ``*_mask.npy`` files so CHT inference always writes fresh
     predicted masks for this run.
 
     Returns number of deleted mask files.
@@ -31,10 +36,11 @@ def clear_existing_cht_masks(root_dir: Path) -> int:
         return 0
 
     removed = 0
-    for p in root_dir.rglob("*_mask.png"):
-        if p.is_file():
-            p.unlink()
-            removed += 1
+    for pat in ("*_mask.png", "*_mask.npy"):
+        for p in root_dir.rglob(pat):
+            if p.is_file():
+                p.unlink()
+                removed += 1
     return removed
   
 
@@ -147,8 +153,27 @@ def run_hspc_for_split(
     if not patches_dir.is_dir():
         raise FileNotFoundError(f"Missing patches dir for {split_name}: {patches_dir}")
     if not crop_dir.is_dir():
-        raise FileNotFoundError(f"Missing crop_and_rotated dir for {split_name}: {crop_dir}")
-
+        if "normalize" in str(cfg.hspc.aug_type).lower():
+            raise FileNotFoundError(
+                f"Missing crop_and_rotated dir for {split_name}: {crop_dir}. "
+                "Auto-rebuild fallback is disabled for normalize aug_type because "
+                "normalized crops must come from preprocessing intermediates."
+            )
+        # Refactor support: if crop_and_rotated imds were skipped, ROI-aligned full images from source metadata/masks on demand.
+        rebuilt = rebuild_stitched_from_fullsize(
+            source_dir=split_root,
+            target_dir=crop_dir,
+            geom_config=None,
+            recreate_overlap=False,
+            patch_height=int(rt["adj_patch_height"]),
+            cht_final_dim=int(cht_final_dim),
+        )
+        if not crop_dir.is_dir() or not any(crop_dir.iterdir()):
+            raise FileNotFoundError(
+                f"Missing crop_and_rotated dir for {split_name}: {crop_dir}. "
+                f"Auto-rebuild output keys: {list(rebuilt.keys())[:5]}"
+            )
+            
     run_unet(
         model_path=cfg.hspc.checkpoint_path,
         root_dir=patches_dir,

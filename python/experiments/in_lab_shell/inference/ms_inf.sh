@@ -1,10 +1,10 @@
 #!/bin/bash
 #SBATCH --job-name=ms_inf
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=20
+#SBATCH --cpus-per-task=16
 #SBATCH --mem=120G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
@@ -22,11 +22,10 @@ export SPLIT="test"
 # Number of worker processes to shard parameter combinations.
 # Set at submit-time, e.g. NUM_WORKERS=4 sbatch ms_inf.sh
 NUM_WORKERS="${NUM_WORKERS:-4}"
-
-# Optional quick sweep cap per mode (unset for full grid)
 MAX_COMBOS_PER_MODE="${MAX_COMBOS_PER_MODE:-}"
 
 PY_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/micro_sam/sweep_ms_inference.py"
+MODE="ais"
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg
@@ -48,7 +47,7 @@ run_worker() {
     --input_dir "$input_dir"
     --split "$SPLIT"
     --output_dir "$output_dir"
-    --mode ais
+    --mode "$MODE"
     --num_workers "$NUM_WORKERS"
     --worker_rank "$rank"
     --resume
@@ -64,7 +63,15 @@ run_worker() {
 }
 
 for IMG_TYPE in keyence chem_screen; do
-  INPUT_DIR="$BASE_DIR/shared_splits/${IMG_TYPE}/all_img_split"
+
+  if [[ "$IMG_TYPE" == "keyence" ]]; then
+      PREPROC_TYPE="all_img_split"
+  else
+      PREPROC_TYPE="crop_by_cht"
+  fi
+  echo "PREPROC_TYPE=${PREPROC_TYPE}"
+
+  INPUT_DIR="$BASE_DIR/shared_splits/${IMG_TYPE}/${PREPROC_TYPE}"
   OUTPUT_DIR="$BASE_DIR/gen_swp/inference/micro_sam/${IMG_TYPE}"
 
   mkdir -p "$OUTPUT_DIR"

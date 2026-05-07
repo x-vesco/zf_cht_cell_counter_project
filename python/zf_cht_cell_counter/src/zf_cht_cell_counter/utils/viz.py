@@ -4,6 +4,15 @@ import numpy as np
 from typing import Optional, Dict, Any, List, Tuple, Sequence
 import os
 
+def _load_image_or_npy(path: str | Path) -> np.ndarray:
+    p = Path(path)
+    if p.suffix.lower() == ".npy":
+        arr = np.asarray(np.load(p, allow_pickle=False))
+        if arr.ndim == 3 and arr.shape[0] in (1, 3) and arr.shape[-1] not in (1, 3):
+            arr = np.transpose(arr, (1, 2, 0))
+        return arr
+    return np.asarray(Image.open(p))
+  
 ## from Codex -- 
 def _hex_to_rgb01(hex_color: str) -> np.ndarray:
     c = hex_color.strip().lstrip("#")
@@ -145,9 +154,8 @@ def create_stack_img(img_png_path, down_path="stitched", cell_seg_ext="_cellseg.
     if not cell_seg_path.exists():
         raise FileNotFoundError(f"Cell-seg image not found: {cell_seg_path}")
 
-    full_img = Image.open(p).convert("RGB")
-    cell_seg = Image.open(cell_seg_path).convert("RGB")
-
+    full_img = Image.fromarray(_load_image_or_npy(p).astype(np.uint8)).convert("RGB")
+    cell_seg = Image.fromarray(_load_image_or_npy(cell_seg_path).astype(np.uint8)).convert("RGB")
     w1, h1 = full_img.size
     w2, h2 = cell_seg.size
     
@@ -371,7 +379,7 @@ def save_raw_gt_panel_png(
     """
     Save single PNG: [raw_patch][gap_px][random-colored GT]
     """
-    raw = np.asarray(raw_patch)
+    raw = _load_image_or_npy(raw_path)
     if raw.ndim == 2:
         raw_rgb = np.stack([raw, raw, raw], axis=-1)
     elif raw.ndim == 3 and raw.shape[2] == 3:

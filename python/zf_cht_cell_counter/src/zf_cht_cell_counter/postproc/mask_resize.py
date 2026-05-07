@@ -63,6 +63,7 @@ def gen_original_dimension_mask_batchwise(
     wh_og_dim, 
     cellprob_threshold=0.5,
     down_path=None,
+    mask_output_mode: str = "auto",    
 ):
     """
     y_pred (Tensor[B,...]): model outputs for B images
@@ -111,6 +112,18 @@ def gen_original_dimension_mask_batchwise(
         mask_path = os.path.join(out_dir, f"{base}_mask.png")
         Image.fromarray(mask).save(mask_path)
 
+        if mask_output_mode not in {"auto", "png", "npy"}:
+            raise ValueError(f"mask_output_mode must be one of auto/png/npy, got {mask_output_mode}")
+        inferred_mode = "npy" if os.path.splitext(filename)[1].lower() == ".npy" else "png"
+        save_mode = inferred_mode if mask_output_mode == "auto" else mask_output_mode
+        if save_mode == "npy":
+            mask_path = os.path.join(out_dir, f"{base}_mask.npy")
+            np.save(mask_path, mask.astype(np.uint8, copy=False))
+        else:
+            mask_path = os.path.join(out_dir, f"{base}_mask.png")
+            Image.fromarray(mask).save(mask_path)
+            
         # print if mask has valid dims and was saved
         if np.max(mask) > 254 and os.path.exists(mask_path):
             print(f"Successfully saved mask for {filename}")
+            

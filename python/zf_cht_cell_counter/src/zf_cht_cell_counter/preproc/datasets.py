@@ -66,6 +66,7 @@ class InferenceDataset(Dataset):
                 direction = "below",
                 nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
                 nd2_rgb_index: Optional[str] = "GR",
+                output_mode: str = "png",                
                 rgb_to_grey: str = "rgb"):
       
         self.image_dir = image_dir
@@ -96,6 +97,14 @@ class InferenceDataset(Dataset):
                 nd2 = _require_nd2()
                 arr = nd2.imread(path_str)   
                 h, w = arr.shape[-2:]     
+            elif path_str.lower().endswith(".npy"):
+                arr = np.load(path_str, mmap_mode="r")
+                if arr.ndim == 2:
+                    h, w = arr.shape
+                elif arr.ndim == 3:
+                    h, w = arr.shape[:2] if arr.shape[-1] in (1, 3) else arr.shape[-2:]
+                else:
+                    raise ValueError(f"Unsupported NPY inference image shape for {path_str}: {arr.shape}")                
             else:
                 with Image.open(path_str) as img:
                     w, h = img.size
@@ -194,13 +203,25 @@ class InferenceDataset(Dataset):
                 if fname.lower().endswith(".nd2")
             )
             return image_paths
-        ## sorting for all other file types    
+        ## sorting for all other file types 
+        blocked_npy_suffixes = (
+            "_mask.npy",
+            "_seg.npy",
+            "_weight.npy",
+            "_norm.npy",
+            "_probs.npy",
+            "_inst.npy",
+        )        
         for fname in files:
-            if fname.endswith("_mask.png") or is_blocked_model_input_name(fname):
+            if (
+                fname.endswith("_mask.png")
+                or fname.endswith(blocked_npy_suffixes)
+                or is_blocked_model_input_name(fname)
+            ):
                 continue
             base, ext = os.path.splitext(fname)
             ext = ext.lower()
-            if ext not in ['.png', '.tif', '.tiff', '.jpeg']:
+            if ext not in ['.png', '.tif', '.tiff', '.jpeg', '.npy']:
                 continue
             if base not in base_to_ext or ext == '.png':
                 base_to_ext[base] = ext
@@ -217,8 +238,23 @@ class InferenceDataset(Dataset):
     def __getitem__(self, idx):
   
       img_path = str(self.image_paths[idx])
-  
-      img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+
+      if img_path.lower().endswith(".npy"):
+          img_np = np.load(img_path, allow_pickle=False).astype(np.float32)
+          if img_np.ndim == 2:
+              img_t = torch.from_numpy(img_np).unsqueeze(0)
+          elif img_np.ndim == 3:
+              if img_np.shape[-1] in (1, 3):
+                  img_t = torch.from_numpy(np.transpose(img_np, (2, 0, 1)))
+              else:
+                  img_t = torch.from_numpy(img_np)
+          else:
+              raise ValueError(f"Unsupported NPY inference image shape: {img_np.shape}")
+          if float(img_t.max().item()) > 1.0:
+              img_t = img_t / 255.0
+      else:
+          img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+          
       img_base = str(Path(img_path).with_suffix(""))
         
       img, padding, wh_og_dim = self.segmentation_transform(img_t)
@@ -246,7 +282,8 @@ class TailDataset(Dataset):
                 rgb_to_grey:str="rgb",
                 train_aug_multiply=5,
                 nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
-                nd2_rgb_index: Optional[str] = "GB",
+                nd2_rgb_index: Optional[str] = "GR",
+                output_mode: str = "png",
                 ):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
@@ -275,6 +312,7 @@ class TailDataset(Dataset):
         self.train_aug_multiply = train_aug_multiply
         self.nd2_chan = nd2_chan
         self.nd2_rgb_index = nd2_rgb_index
+        self.output_mode = output_mode        
         self.rgb_to_grey = rgb_to_grey
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
@@ -296,7 +334,15 @@ class TailDataset(Dataset):
             if self.nd2_chan is not None and self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
                 nd2 = _require_nd2()
                 arr = nd2.imread(img_path)   
-                h, w = arr.shape[-2:]     
+                h, w = arr.shape[-2:] 
+            elif self.output_mode == "npy" and img_path.lower().endswith(".npy"):
+                arr = np.load(img_path, mmap_mode="r")
+                if arr.ndim == 2:
+                    h, w = arr.shape
+                elif arr.ndim == 3:
+                    h, w = arr.shape[:2] if arr.shape[-1] in (1, 3) else arr.shape[-2:]
+                else:
+                    raise ValueError(f"Unsupported NPY image shape for {img_path}: {arr.shape}")                
             else:
                 with Image.open(img_path) as img:
                     w, h = img.size
@@ -344,17 +390,19 @@ class TailDataset(Dataset):
         if self.nd2_chan is not None and self.nd2_rgb_index is not None and nd2_files:
             input_files = nd2_files
         else:
+            allowed_exts = (".png",) if self.output_mode == "png" else (".npy",)          
             input_files = sorted(
                 f for f in all_files
-                if f.lower().endswith(".png")
+                if f.lower().endswith(allowed_exts)
+                and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
                 and not is_blocked_model_input_name(f)
             )
     
         if mask_type == "tail":
             mask_files = {
                 f for f in all_files
-                if f.lower().endswith("_mask.png")
-            }
+                if f.lower().endswith("_mask.png") or f.lower().endswith("_mask.npy")
+                }
         elif mask_type == "hspc":
             mask_files = {
                 f for f in all_files
@@ -369,7 +417,7 @@ class TailDataset(Dataset):
         for input_file in input_files:
             base, ext = os.path.splitext(input_file)
             if mask_type == "tail":
-                mask_file = f"{base}_mask.png"
+                mask_file = f"{base}_mask.png" if self.output_mode == "png" else f"{base}_mask.npy"
             else:  # mask_type == "hspc"
                 mask_file = f"{base}_seg.npy"
     
@@ -640,12 +688,31 @@ class TailDataset(Dataset):
         img_path, mask_path = self.file_pairs[original_idx]
         mask_type = self.mask_type ## getting mask_type from class
         
-        img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
         img_base = str(Path(img_path).with_suffix(""))
-
+        if self.output_mode == "npy" and img_path.lower().endswith(".npy"):
+            img_np = np.load(img_path).astype(np.float32)
+            if img_np.ndim == 2:
+                img_t = torch.from_numpy(img_np).unsqueeze(0)
+            elif img_np.ndim == 3:
+                if img_np.shape[-1] in (1, 3):
+                    img_t = torch.from_numpy(np.transpose(img_np, (2, 0, 1)))
+                else:
+                    img_t = torch.from_numpy(img_np)
+            else:
+                raise ValueError(f"Unsupported NPY image shape: {img_np.shape}")
+            if img_t.max() > 1.0:
+                img_t = img_t / 255.0
+        else:
+            img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+            
         if mask_type == "tail":
-            mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
-            mask = (mask > 0).long()
+            if self.output_mode == "npy" and mask_path.lower().endswith(".npy"):
+                mask_np = np.load(mask_path)
+                mask = torch.from_numpy(mask_np).unsqueeze(0) if mask_np.ndim == 2 else torch.from_numpy(mask_np)
+                mask = (mask > 0).long()
+            else:
+                mask = decode_image(mask_path, mode=ImageReadMode.GRAY)
+                mask = (mask > 0).long()          
             cht_binary = torch.zeros_like(mask, dtype=torch.float32)
         elif mask_type == "hspc":
             mask_np = _load_seg_mask(mask_path)

@@ -52,8 +52,8 @@ def assemble_prob_maps(large_img_filepath: str,
     os.makedirs(target_dir, exist_ok = True)
     
     patches = sorted(os.listdir(patch_dir))
-    large_img_rootname = large_img_filepath.replace(".png", "")
-
+    large_img_rootname = Path(large_img_filepath).stem
+    
     def _patch_idx_for_root(name: str, root: str):
         m = re.fullmatch(rf"{re.escape(root)}_p(\d+)" + re.escape(ext_interest), name)
         if m is None:
@@ -98,16 +98,36 @@ def assemble_prob_maps(large_img_filepath: str,
     for pth in patches:
         if pth.startswith(large_img_rootname) and pth.endswith(ext_interest):
             patch_paths.append(pth)
-            img_pth = pth.replace(ext_interest, ".png")
+            img_pth_png = pth.replace(ext_interest, ".png")
+            img_pth_npy = pth.replace(ext_interest, ".npy")
             patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)
             
-            img_np = np.array(Image.open(os.path.join(patch_dir, img_pth)))
-            cht_seg_pth = pth.replace(ext_interest, "_mask.png")
-            cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth)).convert("L"))
+
+            img_path_png = os.path.join(patch_dir, img_pth_png)
+            img_path_npy = os.path.join(patch_dir, img_pth_npy)
+            if os.path.exists(img_path_png):
+                img_np = np.array(Image.open(img_path_png))
+                img_for_norm = img_path_png
+            elif os.path.exists(img_path_npy):
+                img_np = np.load(img_path_npy, allow_pickle=False)
+                if img_np.ndim == 3 and img_np.shape[0] in (1, 3) and img_np.shape[-1] not in (1, 3):
+                    img_np = np.transpose(img_np, (1, 2, 0))
+                img_for_norm = img_path_npy
+            else:
+                raise FileNotFoundError(f"Missing patch image for {pth}: expected {img_pth_png} or {img_pth_npy}")
+
+            cht_seg_pth_png = pth.replace(ext_interest, "_mask.png")
+            cht_seg_pth_npy = pth.replace(ext_interest, "_mask.npy")
+            if os.path.exists(os.path.join(patch_dir, cht_seg_pth_png)):
+                cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth_png)).convert("L"))
+            elif os.path.exists(os.path.join(patch_dir, cht_seg_pth_npy)):
+                cht_seg_np = np.load(os.path.join(patch_dir, cht_seg_pth_npy), allow_pickle=False)
+            else:
+                raise FileNotFoundError(f"Missing patch mask for {pth}: expected {cht_seg_pth_png} or {cht_seg_pth_npy}")
             cht_seg_np = (cht_seg_np >= 128).astype(np.uint8)
             
-            ## image that is normalized according to model's augmentations
-            img_norm = path_to_np_rgbconv(path=os.path.join(patch_dir, img_pth), 
+            ## image normalized according to model's augmentations
+            img_norm = path_to_np_rgbconv(path=img_for_norm,
                                           rgb_to_grey=rgb_to_grey, 
                                           aug_type=aug_type)
             
@@ -251,7 +271,13 @@ def assemble_prob_maps(large_img_filepath: str,
         print(f"reconfig_img_norm_map must be 2D or 3D, got {reconfig_img_norm_map.ndim=} {reconfig_img_norm_map.shape=}")
 
     ## saving images
-    img_uint8 = (np.clip(reconfig_img_map, 0, 255)).astype(np.uint8).squeeze() # clamp and convert
+    img_disp = np.asarray(reconfig_img_map)
+    # If patch images are float-normalized [0,1], scale to display range before uint8 cast.
+    if np.issubdtype(img_disp.dtype, np.floating):
+        finite_max = float(np.nanmax(img_disp)) if img_disp.size else 0.0
+        if finite_max <= 1.0:
+            img_disp = img_disp * 255.0
+    img_uint8 = np.clip(img_disp, 0, 255).astype(np.uint8).squeeze()
     Image.fromarray(img_uint8).save(os.path.join(target_dir, f"{large_img_rootname}.png"))
     ## saving nps
     np.save(os.path.join(target_dir, f"{large_img_rootname}{ext_interest}"), reconfig_probs_map)

@@ -20,9 +20,9 @@ def count_imgs(d, ext: str):
 
 def list_images(
     path: Union[str, Path],
-    extensions: Iterable[str] = (".png",),
-    mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full"),
-) -> List[str]:
+    extensions: Iterable[str] = (".png", ".npy"),
+    mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full", "_seg", "_weight", "_norm"),
+    ) -> List[str]:
     """
     Return a sorted list of full filepaths.
       - If `path` is a dir: list files with specified extensions (non-recursive),
@@ -63,8 +63,18 @@ def build_parser():
     parser.add_argument('--img_dir', metavar='image_directory', type=str, default=".",
                         help='Image directory: All images in this directory will be evaluated')
     parser.add_argument('--inf_dir', metavar='inference_directory', type=str, default=(Path.cwd() / "inference"),
-                        help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png) annotations
+                        help='''Inference directory: All images will be coppied to here that have HSPC(_seg.npy) and CHT(_mask.png/_mask.npy) annotations
                                 - cell counts will be found at this directory''')
+    parser.add_argument('--patch_output_mode', type=str, choices=["png", "npy"], default="png",
+                        help='Patch output format used during CHT->HSPC preprocessing.')
+    parser.add_argument(
+        '--no_patch_write_files',
+        action='store_false',
+        dest='patch_write_files',
+        help='Do not write patch artifacts to disk.',
+    )
+    parser.add_argument('--cht_gpu_mode', type=str, choices=["auto", "cpu", "gpu"], default="auto",
+                        help='GPU usage mode for CHT full-image preprocessing.')                                
     parser.add_argument('--model_dir', metavar='model_directory', type=str, default=Path.cwd() / "models",
                         help='''Model directory: Where state-path of fine-tuned model will be saved alongside the associated .json for each model
                                 - If you are looking to reuse this model, the paths of these models will need to reflect this .json

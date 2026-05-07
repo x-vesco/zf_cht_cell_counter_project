@@ -27,7 +27,8 @@ from zf_cht_cell_counter.eval.metrics import (
 
 from zf_cht_cell_counter.postproc.mask_resize import gen_original_dimension_mask_batchwise
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
-from zf_cht_cell_counter.deployed_loops.train import  calc_chosen_weight, dice_coefficient
+from zf_cht_cell_counter.training.losses import compute_pos_weight
+from zf_cht_cell_counter.deployed_loops.train import dice_coefficient
 
 from zf_cht_cell_counter.utils.measure_compute import (
     start_inference_record,
@@ -175,7 +176,7 @@ def test_unet(model_path,
                     loss_cht_only=loss_cht_only,
                     loss_weightmap_use=loss_weightmap_use,
                     loader=test_loader,
-                    calc_chosen_weight=calc_chosen_weight
+                    compute_pos_weight=compute_pos_weight
                     )
 
     # using Adam optomizer 
@@ -587,7 +588,7 @@ def run_unet(model_path,
                                   save_inst_maps = save_inst_maps,                                  
                                   save_fps_dir = None,
                                   )
-            ap_dfs.append(ap_metrics_df)   
+            ap_dfs.append(ap_metrics_df)
         metrics_df = pd.concat(ap_dfs)    
         metrics_df.to_csv(metric_output_csv, index=False)
         

@@ -125,8 +125,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--keep_existing_cht_masks',
         action='store_true',
-        help='Do not delete existing *_mask.png files in inf_dir before CHT inference.',
-    )    
+        help='Do not delete existing *_mask.png / *_mask.npy files in inf_dir before CHT inference.',
+    )
+    parser.add_argument(
+        '--patch_output_mode',
+        type=str,
+        choices=["png", "npy"],
+        default="png",
+        help='Patch file output format used during CHT->HSPC preprocessing.',
+    )
+    parser.add_argument(
+        '--no_patch_write_files',
+        action='store_false',
+        dest='patch_write_files',
+        help='Do not write patch artifacts to disk.',
+    )
+    parser.add_argument(
+        '--cht_gpu_mode',
+        type=str,
+        choices=["auto", "cpu", "gpu"],
+        default="auto",
+        help='GPU usage mode for CHT full-image preprocessing.',
+    )
     return parser
 
   ## the actual compiled commands
@@ -235,12 +255,12 @@ def cli(args: argparse.Namespace) -> int:
     if not args.keep_existing_cht_masks:
         removed_masks = clear_existing_cht_masks(inf_dir)
         if removed_masks > 0:
-            print(f"Removed {removed_masks} existing *_mask.png files before CHT inference.")
-        remaining_masks = list(inf_dir.glob("*_mask.png"))
+            print(f"Removed {removed_masks} existing *_mask.png/*_mask.npy files before CHT inference.")
+        remaining_masks = list(inf_dir.glob("*_mask.png")) + list(inf_dir.glob("*_mask.npy"))
         if remaining_masks:
             raise AssertionError(
-                f"Expected no *_mask.png before CHT inference, found {len(remaining_masks)} in {inf_dir}."
-            )
+                f"Expected no *_mask.png/*_mask.npy before CHT inference, found {len(remaining_masks)} in {inf_dir}."            
+                )
     
     rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg)
 

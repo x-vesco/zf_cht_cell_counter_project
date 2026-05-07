@@ -22,9 +22,9 @@ def count_imgs(d, ext: str):
 
 def list_images(
     path: Union[str, Path],
-    extensions: Iterable[str] = (".png",),
-    mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full"),
-) -> List[str]:
+    extensions: Iterable[str] = (".png", ".npy"),
+    mask_suffixes: Iterable[str] = ("_mask", "_cellseg", "_full", "_seg", "_weight", "_norm"),
+    ) -> List[str]:
     """
     Return a sorted list of full filepaths.
       - If `path` is a dir: list files with specified extensions (non-recursive),

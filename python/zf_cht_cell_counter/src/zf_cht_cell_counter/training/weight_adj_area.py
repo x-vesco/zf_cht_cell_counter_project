@@ -1,5 +1,5 @@
 import os
-import math
+from math import sqrt
 from pathlib import Path
 from typing import Optional, Union, Sequence
 
@@ -15,108 +15,100 @@ from skimage.segmentation import relabel_sequential
 ## better way to load segmentation masks
 from zf_cht_cell_counter.utils.image_io import _load_seg_mask
 
-
 def compute_pos_weight(
-    dir,
-    mask_type="hspc",
-    mask_suffix="_seg.npy",
-    weight_mode: str = "sqrt",
+    loader=None,
+    dir: Optional[str] = None,
+    mask_type: str = "hspc",
+    mask_suffix: str = "_seg.npy",
+    weight_mode: str = "sqrt_ratio",
     threshold: int = 124,
-):
+    device: str = "cuda",
+) -> torch.Tensor:
     """
-    Computes a positive class weight for imbalanced segmentation.
+    Compute positive class weight from either a dataloader or a directory.
 
-    For HSPC:
-      - If a corresponding CHT mask exists (*_mask.png), negatives are computed within the CHT region.
-      - Otherwise negatives are computed over the whole image/mask array.
-
-    Returns:
-      float pos_weight (>= 1.0)
+    weight_mode:
+      - "sqrt_ratio"          -> sqrt(neg / pos)
+      - "three_quarter_ratio" -> (neg / pos) ** 0.75
+      - "raw_ratio"           -> neg / pos
     """
-    dir = Path(os.path.expanduser(str(dir)))
-    if not dir.exists():
-        raise FileNotFoundError(f"Directory not found: {dir}")
-    if not dir.is_dir():
-        raise NotADirectoryError(f"Not a directory: {dir}")
+    if (loader is None) == (dir is None):
+        raise ValueError("Provide exactly one of `loader` or `dir`.")
 
-    pos_pix_count = 0
-    neg_pix_count = 0
-    n_masks = 0
+    pos, neg = 0, 0
 
-    for p in dir.iterdir():
-        if not p.name.endswith(mask_suffix):
-            continue
+    if loader is not None:
+        for batch in loader:
+            img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map = batch
 
-        cht_region_path = Path(str(p).replace("_seg.npy", "_mask.png"))
+            m = (mask > 0).to(torch.long)
+            if m.ndim == 4 and m.shape[1] == 1:
+                m = m[:, 0]
 
-        # --- tail masks stored as images ---
-        if mask_type == "tail":
-            mask = Image.open(p).convert("L")
-            mask_array = np.array(mask)
-            mask_np_binary = (mask_array > threshold).astype(np.uint8)
+            batch_pos = int(m.sum().item())
+            batch_neg = int(m.numel() - batch_pos)
 
-            pos_pixels = int(np.count_nonzero(mask_np_binary))
-            neg_pixels = int(mask_np_binary.size - pos_pixels)
+            pos += batch_pos
+            neg += batch_neg
 
-        # --- hspc masks stored as npy ---
-        elif mask_type == "hspc":
-            hspc_np = np.load(p, allow_pickle=True)
-
-            # unwrap { "masks": ... } if present
-            if isinstance(hspc_np, np.ndarray) and hspc_np.dtype == object and hspc_np.size == 1:
-                hspc_np = hspc_np.item()
-            if isinstance(hspc_np, dict):
-                hspc_np = hspc_np["masks"]
-
-            hspc_np_binary = (hspc_np > 0).astype(np.uint8)
-            pos_pixels = int(np.count_nonzero(hspc_np_binary))
-
-            if cht_region_path.exists():
-                cht = Image.open(cht_region_path).convert("L")
-                cht_np_binary = (np.array(cht) > 0).astype(np.uint8)
-                cht_pos = int(np.count_nonzero(cht_np_binary))
-
-                neg_pixels = max(cht_pos - pos_pixels, 0)
-            else:
-                neg_pixels = int(hspc_np_binary.size - pos_pixels)
-
-        else:
-            raise ValueError(f'mask_type must be "tail" or "hspc", got: {mask_type!r}')
-
-        # skip empty/unreadable cases
-        if pos_pixels < 0 or neg_pixels < 0:
-            continue
-
-        pos_pix_count += pos_pixels
-        neg_pix_count += neg_pixels
-        n_masks += 1
-
-    if n_masks == 0:
-        print("No masks found — using pos_weight = 1.0")
-        return 1.0
-
-    if pos_pix_count < 1 or neg_pix_count < 1:
-        print(f"pos pix count: {pos_pix_count} neg pix count: {neg_pix_count} — using pos_weight = 1.0")
-        return 1.0
-
-    chosen_weight = neg_pix_count / pos_pix_count
-
-    form_str = "Neg/Pos"
-    if weight_mode == "sqrt":
-        chosen_weight = math.sqrt(max(chosen_weight, 1e-12))
-        form_str = f"sqrt({form_str})"
-    elif weight_mode == "three_quarter_root":
-        chosen_weight = max(chosen_weight, 1e-12) ** 0.75
-    elif weight_mode == "linear":
-        chosen_weight = max(1e-12, chosen_weight)
     else:
-      raise ValueError(f"{chosen_weight}: chosen_weight must be sqrt, three_quarter_root, linear")
-    
-    print(f"Positive Weight Calculated as {form_str} = {chosen_weight} "
-          f"(pos={pos_pix_count}, neg={neg_pix_count}, n_masks={n_masks})")
-          
-    return float(chosen_weight)
+        dir = Path(os.path.expanduser(str(dir)))
+        if not dir.is_dir():
+            raise FileNotFoundError(f"Directory not found: {dir}")
 
+        for p in dir.iterdir():
+            if not p.name.endswith(mask_suffix):
+                continue
+
+            if mask_type == "tail":
+                mask = np.array(Image.open(p).convert("L"))
+                binary = (mask > threshold).astype(np.uint8)
+                pos_pixels = int(binary.sum())
+                neg_pixels = int(binary.size - pos_pixels)
+
+            elif mask_type == "hspc":
+                arr = np.load(p, allow_pickle=True)
+                if isinstance(arr, np.ndarray) and arr.dtype == object and arr.size == 1:
+                    arr = arr.item()
+                if isinstance(arr, dict):
+                    arr = arr["masks"]
+                binary = (arr > 0).astype(np.uint8)
+                pos_pixels = int(binary.sum())
+                cht_path = Path(str(p).replace("_seg.npy", "_mask.png"))
+                if cht_path.exists():
+                    cht = (np.array(Image.open(cht_path).convert("L")) > 0).astype(np.uint8)
+                    neg_pixels = max(int(cht.sum()) - pos_pixels, 0)
+                else:
+                    neg_pixels = int(binary.size - pos_pixels)
+
+            else:
+                raise ValueError(f"mask_type must be 'tail' or 'hspc', got {mask_type!r}")
+
+            pos += pos_pixels
+            neg += neg_pixels
+
+    if pos <= 0:
+        pos_weight = 1.0
+        msg = "No positive pixels found; using pos_weight=1.0"
+    else:
+        ratio = neg / (pos + 1e-12)
+
+        if weight_mode == "sqrt_ratio":
+            pos_weight = sqrt(ratio)
+        elif weight_mode == "three_quarter_ratio":
+            pos_weight = ratio ** 0.75
+        elif weight_mode == "raw_ratio":
+            pos_weight = ratio
+        else:
+            raise ValueError(
+                f"Unsupported weight_mode={weight_mode!r}. "
+                "Use 'sqrt_ratio', 'three_quarter_ratio', or 'raw_ratio'."
+            )
+
+        msg = f"Using {weight_mode}: {pos_weight}"
+
+    print(f"{msg} (pos={pos}, neg={neg})")
+    return torch.tensor([pos_weight], dtype=torch.float32, device=device)
 
 def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
     '''
@@ -270,7 +262,7 @@ def resize_patch_height_by_cell(
     if not np.isfinite(comp_area) or not np.isfinite(original_cell_area) or comp_area <= 0 or original_cell_area <= 0:
         return original_ph
 
-    linear_scale = round(math.sqrt(comp_area / original_cell_area))
+    linear_scale = round(sqrt(comp_area / original_cell_area))
     if linear_scale == 1:
         print(f"Patches keep original dimension {original_ph}x{original_ph}")
         return original_ph

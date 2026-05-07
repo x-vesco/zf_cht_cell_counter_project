@@ -155,6 +155,23 @@ def path_to_np_rgbconv(
             out_mode="float01",
         )
         img_tensor = TF.to_tensor(img_np)
+    elif path.lower().endswith(".npy"):
+        arr = np.load(path, allow_pickle=False)
+        arr = np.asarray(arr)
+        if arr.ndim == 2:
+            img_tensor = torch.from_numpy(arr.astype(np.float32)).unsqueeze(0)
+        elif arr.ndim == 3:
+            if arr.shape[-1] in (1, 3):
+                arr_chw = np.transpose(arr, (2, 0, 1))
+            elif arr.shape[0] in (1, 3):
+                arr_chw = arr
+            else:
+                raise ValueError(f"Unsupported NPY image shape for rgb conversion: {arr.shape}")
+            img_tensor = torch.from_numpy(arr_chw.astype(np.float32))
+        else:
+            raise ValueError(f"Unsupported NPY image ndim={arr.ndim} for {path}")
+        if float(img_tensor.max().item()) > 1.0:
+            img_tensor = img_tensor / 255.0        
     else:
         img_tensor = decode_image(str(path), mode=ImageReadMode.RGB) # CHW, uint8
         img_tensor = TF.convert_image_dtype(img_tensor, torch.float32) # CHW, float32 in [0,1]
