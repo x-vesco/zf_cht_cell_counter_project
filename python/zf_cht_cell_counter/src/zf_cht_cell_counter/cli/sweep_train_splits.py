@@ -26,6 +26,9 @@ NON_SWEEP_KEYS = {
     "all_img_split_dir",
     "full_img_split_dir",
     "geom_config",
+    "model_variants",
+    "patch_dir",
+    "hspc_patch_dir",    
 }
 
 TRAIN_DEFAULTS = {
@@ -134,6 +137,57 @@ def _iter_combos(exp: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     for combo_vals in itertools.product(*values):
         yield dict(zip(keys, combo_vals))
 
+def _normalize_stem(path_like: str) -> str:
+    n = Path(path_like).name
+    for suf in ("_mask.png", "_seg.npy", "_weight.npy"):
+        if n.endswith(suf):
+            return n[: -len(suf)]
+    return Path(n).stem
+
+def _materialize_filtered_split(root_dir: Path, exclude_rootnames: List[str], *, run_tag: str) -> tuple[Path, Any]:
+    if not exclude_rootnames:
+        return root_dir, nullcontext(None)
+    exclude_stems = {_normalize_stem(p) for p in exclude_rootnames}
+    temp_ctx = tempfile.TemporaryDirectory(prefix=f"filtered_split_{run_tag}_")
+    tmp_root = Path(temp_ctx.name)
+    for split_name in ("train", "test", "validation"):
+        src = root_dir / split_name
+        if not src.is_dir():
+            continue
+        dest = tmp_root / split_name
+        dest.mkdir(parents=True, exist_ok=True)
+        for fp in src.iterdir():
+            if not fp.is_file():
+                continue
+            if _normalize_stem(fp.name) in exclude_stems:
+                continue
+            shutil.copy2(fp, dest / fp.name)
+    return tmp_root, temp_ctx
+
+def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
+    merged = dict(exp)
+    merged.update(combo)
+    variants = merged.get("model_variants")
+    if not variants:
+        yield {
+            "variant_name": "default",
+            "starting_model": merged.get("starting_model"),
+            "exclude_rootnames": merged.get("exclude_rootnames", []),
+            "mask_type": merged.get("mask_type", TRAIN_DEFAULTS["mask_type"]),
+        }
+        return
+    if not isinstance(variants, list):
+        raise TypeError("model_variants must be a list of objects.")
+    for idx, variant in enumerate(variants):
+        if not isinstance(variant, dict):
+            raise TypeError("Each model_variants entry must be an object.")
+        yield {
+            "variant_name": str(variant.get("name", f"variant_{idx:02d}")),
+            "starting_model": variant.get("starting_model", merged.get("starting_model")),
+            "exclude_rootnames": variant.get("exclude_rootnames", []),
+            "mask_type": variant.get("mask_type", merged.get("mask_type", TRAIN_DEFAULTS["mask_type"])),
+        }
+
 def _default_train_kwargs(exp: Dict[str, Any], 
                           combo: Dict[str, Any], 
                           *, 
@@ -146,7 +200,16 @@ def _default_train_kwargs(exp: Dict[str, Any],
     merged.update(combo)
     
     root_dir = Path(_required(exp, "root_dir")).expanduser().resolve()
-    
+    mask_type = str(merged.get("mask_type", TRAIN_DEFAULTS["mask_type"])).lower()
+    if mask_type == "hspc":
+        explicit_patch_dir = merged.get("patch_dir", merged.get("hspc_patch_dir"))
+        if explicit_patch_dir is not None:
+            root_dir = Path(explicit_patch_dir).expanduser().resolve()
+        else:
+            auto_patch_dir = root_dir / "patches"
+            if auto_patch_dir.is_dir():
+                root_dir = auto_patch_dir
+                
     model_root = Path(_required(exp, "model_dir")).expanduser().resolve()
     output_root = Path(merged.get("output_dir", model_root)).expanduser().resolve()
     model_path = model_root / run_tag
@@ -179,6 +242,16 @@ def _default_train_kwargs(exp: Dict[str, Any],
 def _read_run_json(model_ckpt: Path) -> Dict[str, Any]:
     run_json = model_ckpt.with_suffix("").as_posix().removesuffix("_ckpt") + ".json"
     return _load_json(Path(run_json))
+
+def _read_starting_model_defaults(starting_model: Any) -> Dict[str, Any]:
+    if starting_model in (None, ""):
+        return {}
+    mpath = Path(str(starting_model)).expanduser().resolve()
+    if not mpath.exists():
+        return {}
+    run_meta = _read_run_json(mpath)
+    load_keys = set(TRAIN_DEFAULTS.keys()) | {"mask_type"}
+    return {k: v for k, v in run_meta.items() if k in load_keys and v is not None}
 
 def _run_validation_workspace(
     *,
@@ -286,6 +359,7 @@ def _run_tail_combo(
 ) -> Dict[str, Any]:
     merged = dict(exp)
     merged.update(combo)
+    exclude_stems = {_normalize_stem(p) for p in _as_list(merged.get("exclude_rootnames", []))}    
     split_cutoff = None
     original_split_cutoff = None
     
@@ -360,6 +434,8 @@ def _run_tail_combo(
 
     temp_ctx = tempfile.TemporaryDirectory(prefix=f"tail_split_{run_tag}_") if use_temp_split else nullcontext(None)
     with temp_ctx as tmp_dir:
+        split_ctx = nullcontext(None)
+        large_ctx = nullcontext(None)      
         if use_temp_split:
             tmp_root = Path(tmp_dir)
             full_split_dir = tmp_root / "full_img_split"
@@ -388,6 +464,8 @@ def _run_tail_combo(
                     for stem in stems:
                         if stem in seen_stems:
                             continue
+                        if stem in exclude_stems:
+                            continue                          
                         img_p = _find_image(stem, src)
                         if img_p is None:
                             continue
@@ -407,88 +485,99 @@ def _run_tail_combo(
             large_split_dir = large_split_root if large_split_root.is_dir() else None
             has_large = bool(large_split_dir is not None and run_large_finetune)
 
-        common_train_kwargs = {
-            "aug_type": merged.get("aug_type", "original"),
-            "rgb_to_grey": merged.get("rgb_to_grey", "stdgreyconv"),
-            "train_aug_multiply": int(merged.get("train_aug_multiply", 3)),
-            "epochs": int(merged.get("epochs", 500)),
-            "fract_cell_threshold": float(merged.get("fract_cell_threshold", 0.7)),
-            "needs_interpol": _to_bool(merged.get("needs_interpol", False)),
-            "mask_type": "tail",
-            "implementation": merged.get("implementation", "Unet"),
-            "weighted_BCEWithLogitsLoss": _to_bool(merged.get("weighted_BCEWithLogitsLoss", True)),
-            "loss_function": merged.get("loss_function", TRAIN_DEFAULTS["loss_function"]),
-            "loss_cht_only": _to_bool(merged.get("loss_cht_only", TRAIN_DEFAULTS["loss_cht_only"])),
-            "loss_weightmap_use": _to_bool(merged.get("loss_weightmap_use", TRAIN_DEFAULTS["loss_weightmap_use"])),
-            "optimizer": merged.get("optimizer", TRAIN_DEFAULTS["optimizer"]),
-            "nd2_chan": merged.get("nd2_chan", None),
-            "nd2_rgb_index": merged.get("nd2_rgb_index", None),
-        }
+            if exclude_stems:
+                full_split_dir, split_ctx = _materialize_filtered_split(full_split_dir, list(exclude_stems), run_tag=run_tag)
+                if large_split_dir is not None:
+                    large_split_dir, large_ctx = _materialize_filtered_split(large_split_dir, list(exclude_stems), run_tag=f"{run_tag}_large")
+                else:
+                    large_ctx = nullcontext(None)
+            else:
+                split_ctx = nullcontext(None)
+                large_ctx = nullcontext(None)
 
-        full_model_dir = model_root / "full_img_split"
-        full_output_dir = output_root / "full_img_split"
-        full_model_dir.mkdir(parents=True, exist_ok=True)
-        full_output_dir.mkdir(parents=True, exist_ok=True)
+        with split_ctx, large_ctx:
+            common_train_kwargs = {
+                "aug_type": merged.get("aug_type", "original"),
+                "rgb_to_grey": merged.get("rgb_to_grey", "stdgreyconv"),
+                "train_aug_multiply": int(merged.get("train_aug_multiply", 3)),
+                "epochs": int(merged.get("epochs", 500)),
+                "fract_cell_threshold": float(merged.get("fract_cell_threshold", 0.7)),
+                "needs_interpol": _to_bool(merged.get("needs_interpol", False)),
+                "mask_type": "tail",
+                "implementation": merged.get("implementation", "Unet"),
+                "weighted_BCEWithLogitsLoss": _to_bool(merged.get("weighted_BCEWithLogitsLoss", True)),
+                "loss_function": merged.get("loss_function", TRAIN_DEFAULTS["loss_function"]),
+                "loss_cht_only": _to_bool(merged.get("loss_cht_only", TRAIN_DEFAULTS["loss_cht_only"])),
+                "loss_weightmap_use": _to_bool(merged.get("loss_weightmap_use", TRAIN_DEFAULTS["loss_weightmap_use"])),
+                "optimizer": merged.get("optimizer", TRAIN_DEFAULTS["optimizer"]),
+                "nd2_chan": merged.get("nd2_chan", None),
+                "nd2_rgb_index": merged.get("nd2_rgb_index", None),
+            }
 
-        full_model = train_unet(
-            root_dir=str(full_split_dir),
-            model_path=str(full_model_dir),
-            output_path=str(full_output_dir),
-            batch_size=batch_size,
-            learning_rate=learning_rate,
-            number_non_improve=non_improve,
-            starting_model=merged.get("starting_model", None),
-            **common_train_kwargs,
-        )
-        best_t = test_unet(
-            model_path=full_model,
-            root_dir=str(full_split_dir),
-            output_path=str(full_output_dir),
-            aug_type=common_train_kwargs["aug_type"],
-            rgb_to_grey=common_train_kwargs["rgb_to_grey"],
-            batch_size=batch_size,
-            mask_type="tail",
-            implementation=common_train_kwargs["implementation"],
-            cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
-            validation=False,
-            post_proc_rescale=merged.get("post_proc_rescale", None),
-        )
-
-        best_model_path = Path(full_model).resolve()
-        best_threshold = best_t
-
-        if has_large and large_split_dir is not None:
-            ft_model_dir = model_root / "large_img_split"
-            ft_output_dir = output_root / "large_img_split"
-            ft_model_dir.mkdir(parents=True, exist_ok=True)
-            ft_output_dir.mkdir(parents=True, exist_ok=True)
-
-            ft_model = train_unet(
-                root_dir=str(large_split_dir),
-                model_path=str(ft_model_dir),
-                output_path=str(ft_output_dir),
-                batch_size=ft_batch_size,
-                learning_rate=finetune_lr,
-                number_non_improve=ft_non_improve,
-                starting_model=str(best_model_path),
+            full_model_dir = model_root / "full_img_split"
+            full_output_dir = output_root / "full_img_split"
+            full_model_dir.mkdir(parents=True, exist_ok=True)
+            full_output_dir.mkdir(parents=True, exist_ok=True)
+            full_model = train_unet(
+                root_dir=str(full_split_dir),
+                model_path=str(full_model_dir),
+                output_path=str(full_output_dir),
+                batch_size=batch_size,
+                learning_rate=learning_rate,
+                number_non_improve=non_improve,
+                starting_model=merged.get("starting_model", None),
                 **common_train_kwargs,
             )
-            ft_best_t = test_unet(
-                model_path=ft_model,
-                root_dir=str(large_split_dir),
-                output_path=str(ft_output_dir),
+            
+            best_t = test_unet(
+                model_path=full_model,
+                root_dir=str(full_split_dir),
+                output_path=str(full_output_dir),
                 aug_type=common_train_kwargs["aug_type"],
                 rgb_to_grey=common_train_kwargs["rgb_to_grey"],
                 batch_size=batch_size,
                 mask_type="tail",
                 implementation=common_train_kwargs["implementation"],
                 cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
-                validation=True,
                 post_proc_rescale=merged.get("post_proc_rescale", None),
+                validation=False,
             )
-            best_model_path = Path(ft_model).resolve()
-            best_threshold = ft_best_t
+                
+            best_model_path = Path(full_model).resolve()
+            best_threshold = best_t
 
+            if has_large and large_split_dir is not None:
+                ft_model_dir = model_root / "large_img_split"
+                ft_output_dir = output_root / "large_img_split"
+                ft_model_dir.mkdir(parents=True, exist_ok=True)
+                ft_output_dir.mkdir(parents=True, exist_ok=True)
+
+                ft_model = train_unet(
+                    root_dir=str(large_split_dir),
+                    model_path=str(ft_model_dir),
+                    output_path=str(ft_output_dir),
+                    batch_size=ft_batch_size,
+                    learning_rate=finetune_lr,
+                    number_non_improve=ft_non_improve,
+                    starting_model=str(best_model_path),
+                    **common_train_kwargs,
+                )
+                ft_best_t = test_unet(
+                    model_path=ft_model,
+                    root_dir=str(large_split_dir),
+                    output_path=str(ft_output_dir),
+                    aug_type=common_train_kwargs["aug_type"],
+                    rgb_to_grey=common_train_kwargs["rgb_to_grey"],
+                    batch_size=batch_size,
+                    mask_type="tail",
+                    implementation=common_train_kwargs["implementation"],
+                    cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
+                    validation=True,
+                    post_proc_rescale=merged.get("post_proc_rescale", None),
+                )
+                best_model_path = Path(ft_model).resolve()
+                best_threshold = ft_best_t                
+                      
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.synchronize()
@@ -513,71 +602,38 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
 
     rows: List[Dict[str, Any]] = []
     exp_name = exp.get("dataset", "experiment")
-    mask_type = str(exp.get("mask_type", TRAIN_DEFAULTS["mask_type"])).lower()    
-    
+
     for combo_idx, combo in enumerate(_iter_combos(exp)):
-        run_tag = f"{exp_name}__combo_{combo_idx:03d}"
-        print(f"\\n[{run_tag}] running with combo={combo}")
+        for variant in _iter_model_variants(exp, combo):
+            variant_name = variant["variant_name"]
+            run_tag = f"{exp_name}__combo_{combo_idx:03d}__{variant_name}"
+            print(f"\\n[{run_tag}] running with combo={combo}")
+            mask_type = str(variant["mask_type"]).lower()
+            variant_defaults = _read_starting_model_defaults(variant["starting_model"])
+            variant_exp = dict(variant_defaults)
+            variant_exp.update(exp)
+            variant_exp["mask_type"] = mask_type
+            variant_exp["starting_model"] = variant["starting_model"]
 
-        if mask_type == "tail":
-            tail_result = _run_tail_combo(exp=exp, combo=combo, run_tag=run_tag, dry_run=dry_run)
-            result = {
-                "exp_name": exp_name,
-                "combo_idx": combo_idx,
-                **combo,
-                **tail_result,
-            }
-            rows.append(result)
-            continue
+            if mask_type == "tail":
+                tail_result = _run_tail_combo(exp=variant_exp, combo=combo, run_tag=run_tag, dry_run=dry_run)
+                result = {"exp_name": exp_name, "combo_idx": combo_idx, "variant_name": variant_name, **combo, **tail_result}
+                rows.append(result)
+                continue
 
-        if dry_run:
-            result = {
-                "exp_name": exp_name,
-                "combo_idx": combo_idx,
-                **combo,
-                "best_model_path": None,
-                "best_test_loss": None,
-                "best_score": None,
-                "best_threshold": None,
-            }
-            rows.append(result)
-            continue
+            if dry_run:
+                result = {
+                    "exp_name": exp_name,
+                    "combo_idx": combo_idx,
+                    "variant_name": variant_name,
+                    **combo,
+                    "best_model_path": None,
+                    "best_test_loss": None,
+                    "best_score": None,
+                    "best_threshold": None,
+                }
+                rows.append(result)
 
-        from zf_cht_cell_counter.deployed_loops.train import train_unet
-        kwargs = _default_train_kwargs(exp, combo, run_tag=run_tag, create_dirs=True)
-        
-        if not kwargs["root_dir"].is_dir():
-            raise FileNotFoundError(
-                f"Expected existing split root_dir with train/test folders, got: {kwargs['root_dir']}"
-            )
-
-        best_model = Path(train_unet(**kwargs)).resolve()
-        run_meta = _read_run_json(best_model)
-        val_meta = None
-        if kwargs["mask_type"] == "hspc":
-            val_meta = _run_validation_workspace(
-                exp=exp,
-                run_tag=run_tag,
-                best_model=best_model,
-                run_meta=run_meta,
-                train_kwargs=kwargs,
-            )
-
-        result = {
-            "exp_name": exp_name,
-            "combo_idx": combo_idx,
-            **combo,
-            "best_model_path": str(best_model),
-            "metric_csv": run_meta.get("metric_csv"),
-            "best_test_loss": run_meta.get("best_test_loss"),
-            "best_score": run_meta.get("best_score"),
-            "best_threshold": run_meta.get("best_threshold"),
-            "mask_type": kwargs["mask_type"],
-            "root_dir": str(kwargs["root_dir"]),
-            **(val_meta if val_meta is not None else {}),
-        }
-        rows.append(result)
-        
     df = pd.DataFrame(rows)
     summary_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(summary_csv, index=False)

@@ -2,7 +2,7 @@ import os
 import math
 import random
 from pathlib import Path
-from typing import Optional, Literal
+from typing import Optional, Literal, Sequence
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -284,6 +284,7 @@ class TailDataset(Dataset):
                 nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
                 nd2_rgb_index: Optional[str] = "GR",
                 output_mode: str = "png",
+                exclude_rootnames: Optional[Sequence[str]] = None,                
                 ):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
@@ -312,7 +313,8 @@ class TailDataset(Dataset):
         self.train_aug_multiply = train_aug_multiply
         self.nd2_chan = nd2_chan
         self.nd2_rgb_index = nd2_rgb_index
-        self.output_mode = output_mode        
+        self.output_mode = output_mode       
+        self.exclude_root_names = set(exclude_rootnames or [])        
         self.rgb_to_grey = rgb_to_grey
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
@@ -396,6 +398,7 @@ class TailDataset(Dataset):
                 if f.lower().endswith(allowed_exts)
                 and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
                 and not is_blocked_model_input_name(f)
+                and os.path.splitext(f)[0] not in self.exclude_root_names                
             )
     
         if mask_type == "tail":

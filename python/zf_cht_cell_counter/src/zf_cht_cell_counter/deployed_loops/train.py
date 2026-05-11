@@ -73,8 +73,9 @@ def train_unet(root_dir,
                implementation = "Unet",
                nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
                nd2_rgb_index: Optional[str] = "GR",
-               post_proc_rescale: Optional[int] = None, 
-):
+               post_proc_rescale: Optional[int] = None,
+               exclude_rootnames: Optional[list[str]] = None,
+               ):
 
     """
     Function to load in datasets created by Torchvision transformations,
@@ -156,7 +157,8 @@ def train_unet(root_dir,
         train_aug_multiply=train_aug_multiply,   # Multiply dataset size with augmentations
         rgb_to_grey=rgb_to_grey,
         nd2_chan=nd2_chan,
-        nd2_rgb_index=nd2_rgb_index
+        nd2_rgb_index=nd2_rgb_index,
+        exclude_rootnames=exclude_rootnames,
         )
 
     # init dataset for testing
@@ -168,7 +170,8 @@ def train_unet(root_dir,
         train_transform=False, # No augmentations for test set
         rgb_to_grey=rgb_to_grey,
         nd2_chan=nd2_chan,
-        nd2_rgb_index=nd2_rgb_index
+        nd2_rgb_index=nd2_rgb_index,
+        exclude_rootnames=exclude_rootnames,        
     )
 
     # Create DataLoaders for data loading -- using 8 workers 
