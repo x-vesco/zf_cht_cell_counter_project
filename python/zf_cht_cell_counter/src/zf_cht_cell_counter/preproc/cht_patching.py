@@ -53,6 +53,7 @@ from zf_cht_cell_counter.utils.viz import (
     save_rgb_png
 )
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+from zf_cht_cell_counter.utils.nd2 import nd2_chan_to_idx, max_project_channel
 
 ## plotting hyperperams 
 PATCH_CMAP = "tab20"
@@ -126,7 +127,10 @@ def create_crops(img,
                  excluded_patch_hex_colors = EXCLUDED_COLS,
                  cmap_name: str = PATCH_CMAP,
                  write_patch_files: bool = True,
-                 output_mode: str = "png",                 
+                 output_mode: str = "png",
+                 nd2_rgb_index: Optional[str] = None,
+                 cht_nd2_chan: Optional[str] = None,
+                 hspc_nd2_chan: Optional[str] = None,                 
                  ):
 
     half_cht_dim = cht_final_dim // 2
@@ -336,7 +340,11 @@ def dir_image_proc_cht(root_dir,
                       cmap_name: str = PATCH_CMAP, 
                       gpu_enabled = "auto",
                       write_patch_files: bool = True,
-                      output_mode: str = "png",                      
+                      output_mode: str = "png",
+                      write_crop_and_rotated: bool = True,                      
+                      nd2_rgb_index: Optional[str] = None,
+                      cht_nd2_chan: Optional[str] = None,
+                      hspc_nd2_chan: Optional[str] = None,
                       ):
   """
   root_dir (str):
@@ -376,6 +384,10 @@ def dir_image_proc_cht(root_dir,
       root_dir = os.path.expanduser(root_dir)
       
   all_files = os.listdir(root_dir)
+  use_nd2 = nd2_rgb_index is not None and hspc_nd2_chan is not None
+  if use_nd2:
+      output_mode = "npy"
+      
   root_names = list(set(
       f.split("_mask.png")[0] if f.endswith("_mask.png") 
       else f.split(".json")[0] if f.endswith(".json") 
@@ -391,11 +403,12 @@ def dir_image_proc_cht(root_dir,
 
   for root_name in root_names:
       img_path  = os.path.join(root_dir, f"{root_name}.png")
+      nd2_path = os.path.join(root_dir, f"{root_name}.nd2")      
       cht_mask_path = os.path.join(root_dir, f"{root_name}_mask.png")
       seg_cell_path = os.path.join(root_dir, f"{root_name}_seg.npy")
 
-      if os.path.exists(img_path) and os.path.exists(cht_mask_path): 
-        
+      if (os.path.exists(img_path) or os.path.exists(nd2_path)) and os.path.exists(cht_mask_path): 
+      
           if os.path.exists(seg_cell_path):
               cell_seg = _load_seg_mask(seg_cell_path)
           # label connected components in the binary image
@@ -414,13 +427,39 @@ def dir_image_proc_cht(root_dir,
               
           # compute region properties for each object using regionprops
           regions = regionprops(labels)
-        
-          if regions:
-            img_t = decode_image(img_path, mode=ImageReadMode.RGB)
-            img_np = img_t.cpu().detach().permute(1, 2, 0).numpy()
-            img_np_grey = (0.299*img_np[...,0] + 0.587*img_np[...,1] + 0.114*img_np[...,2]).astype(np.uint8)
 
-            ## basically, here we are first smoothing out image 
+          if regions:
+            if use_nd2 and os.path.exists(nd2_path):
+                hspc_idx = nd2_chan_to_idx(
+                    nd2_chan=hspc_nd2_chan,
+                    nd2_rgb_index=nd2_rgb_index,
+                )
+                cht_idx = (
+                    nd2_chan_to_idx(
+                        nd2_chan=cht_nd2_chan,
+                        nd2_rgb_index=nd2_rgb_index,
+                    )
+                    if cht_nd2_chan is not None
+                    else hspc_idx
+                )
+                img_np = max_project_channel(
+                    nd2_path=nd2_path,
+                    channel_idx=hspc_idx,
+                    normalize=True,
+                    as_uint8=False,
+                )
+                img_np_grey = max_project_channel(
+                    nd2_path=nd2_path,
+                    channel_idx=cht_idx,
+                    normalize=True,
+                    as_uint8=True,
+                )              
+            else:
+                img_t = decode_image(img_path, mode=ImageReadMode.RGB)
+                img_np = img_t.cpu().detach().permute(1, 2, 0).numpy()
+                img_np_grey = (0.299*img_np[...,0] + 0.587*img_np[...,1] + 0.114*img_np[...,2]).astype(np.uint8)
+
+            ## smoothing out image 
             if use_gpu_full:
                 img_np_grey_gpu = cp.asarray(img_np_grey)
                 z = cu_gaussian(img_np_grey_gpu, sigma=2)
@@ -709,15 +748,20 @@ def dir_image_proc_cht(root_dir,
 
       new_mask_path = os.path.join(cht_train_dir,root_name+'_mask.png')
       new_image_path = os.path.join(cht_train_dir,root_name+'.png')
-  
-      ## saving mask, image, and seg_npy to new, specified directory
-      crop_and_pad_img_uint8 = to_uint8_for_pil(crop_and_pad_img) 
-      crop_and_pad_mask_uint8 = to_uint8_for_pil(crop_and_pad_mask) 
-      
-      new_image_png = Image.fromarray(crop_and_pad_img_uint8)
-      new_mask_png = Image.fromarray(crop_and_pad_mask_uint8, mode="L")
-      new_image_png.save(new_image_path)
-      new_mask_png.save(new_image_path.replace(".png", "_mask.png"))
+
+      if write_crop_and_rotated:  
+          ## saving mask, image, and seg_npy to new, specified directory
+          crop_and_pad_mask_uint8 = to_uint8_for_pil(crop_and_pad_mask) 
+          new_mask_png = Image.fromarray(crop_and_pad_mask_uint8, mode="L")
+          new_mask_png.save(new_image_path.replace(".png", "_mask.png"))
+          if use_nd2:
+              crop_np = np.asarray(crop_and_pad_img, dtype=np.float32)
+              crop_np = np.clip(crop_np, 0.0, 1.0)
+              np.save(os.path.join(cht_train_dir, root_name + ".npy"), crop_np, allow_pickle=False)
+          else:
+              crop_and_pad_img_uint8 = to_uint8_for_pil(crop_and_pad_img)
+              new_image_png = Image.fromarray(crop_and_pad_img_uint8)
+              new_image_png.save(new_image_path)
 
       export_unrotated_bbox_svg(
           bbox_svg_dir=crop_rot_bbox_svg_dir,

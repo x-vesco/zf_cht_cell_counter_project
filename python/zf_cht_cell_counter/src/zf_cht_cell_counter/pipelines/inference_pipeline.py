@@ -143,7 +143,8 @@ def run_hspc_for_split(
     inf_dir: Path,
     cfg,
     rt: dict[str, Any],
-    args
+    roi_meta_df: Optional[pd.DataFrame],
+    args,
     ) -> Path:
     patches_dir = split_root / "patches"
     crop_dir = split_root / "crop_and_rotated"
@@ -208,6 +209,7 @@ def run_hspc_for_split(
         rgb_to_grey=cfg.hspc.rgb_to_grey,
         ext_interest=ext_interest,
         save_inst_maps=bool(getattr(args, "save_inst_npy", False)),
+        roi_meta_df=roi_meta_df,
     )
 
     ## optional: if stitched inst-vs-seg comparison is requested and patch _seg labels
@@ -236,11 +238,19 @@ def run_hspc_for_split(
                 rgb_to_grey=cfg.hspc.rgb_to_grey,
                 aug_type=cfg.hspc.aug_type,
                 cutoff=cfg.geometry.cutoff,
-            )
+                ninety_five_perc_area = use_cell_p95,
+                roi_meta_df=val_roi_meta
+                )
             
     return Path(cellcounts_csv)
 
-def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
+def run_hspc_splits(*, 
+                    args, 
+                    inf_dir: Path, 
+                    cfg, 
+                    rt: dict[str, Any],
+                    roi_meta_df: Optional[pd.DataFrame],
+                    ):
 
     (inf_dir / "stitched").mkdir(parents=True, exist_ok=True)
 
@@ -258,7 +268,6 @@ def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
     dfs = []
     for split_name, final_dim in split_jobs:
         split_root = inf_dir if split_name == "" else (inf_dir / split_name)
-
         cellcounts_csv = run_hspc_for_split(
             split_root=split_root,
             split_name=split_name or "root",
@@ -266,7 +275,8 @@ def run_hspc_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             inf_dir=inf_dir,
             cfg=cfg,
             rt=rt,
-            args=args
+            args=args,
+            roi_meta_df=roi_meta_df,
             )
 
         stitched_src = Path(split_root / "stitched")

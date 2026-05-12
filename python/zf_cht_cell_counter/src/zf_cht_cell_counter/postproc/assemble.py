@@ -7,7 +7,7 @@ from typing import Optional, Union, Tuple, Dict, Any, List
 import numpy as np
 import pandas as pd
 from PIL import Image
-
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask
 from zf_cht_cell_counter.preproc.cht_patching import find_img_strides
@@ -16,16 +16,22 @@ from skimage.measure import label, regionprops
 from skimage.filters import threshold_otsu, gaussian
 from skimage.morphology import area_closing, remove_small_objects
 
-def assemble_prob_maps(large_img_filepath: str, 
-                       large_img_dir: str, 
-                       target_dir: str,
-                       cht_final_dim: Union[int, Tuple[int, int]],
-                       patch_dir = None, 
-                       validation = True,
-                       ext_interest: str = "_probs.npy",
-                       rgb_to_grey: str = "stdgreyconv",
-                       aug_type: str = "original",
-                       cutoff: Optional[int] = None):
+def assemble_prob_maps(
+    large_img_filepath: Optional[str], 
+    large_img_dir: Optional[str], 
+    target_dir: str,
+    cht_final_dim: Union[int, Tuple[int, int]],
+    patch_dir = None, 
+    validation = True,
+    ext_interest: str = "_probs.npy",
+    rgb_to_grey: str = "stdgreyconv",
+    aug_type: str = "original",
+    cutoff: Optional[int] = None,
+    roi_meta: Optional[Dict[str, Any]] = None,
+    ):
+                         
+    if large_img_filepath is None and roi_meta is None:
+        raise ValueError(f"large_img_filepath or roi_meta must be declared")
 
     if patch_dir is None:
         raise ValueError("patch_dir must be provided")
@@ -52,8 +58,14 @@ def assemble_prob_maps(large_img_filepath: str,
     os.makedirs(target_dir, exist_ok = True)
     
     patches = sorted(os.listdir(patch_dir))
-    large_img_rootname = Path(large_img_filepath).stem
-    
+
+    if large_img_filepath is not None:
+        large_img_rootname = Path(large_img_filepath).stem
+    elif roi_meta is not None and "root_name" in roi_meta:
+        large_img_rootname = str(roi_meta["root_name"])
+    else:
+        raise ValueError("Need either large_img_filepath or roi_meta['root_name'] for assemble_prob_maps")
+
     def _patch_idx_for_root(name: str, root: str):
         m = re.fullmatch(rf"{re.escape(root)}_p(\d+)" + re.escape(ext_interest), name)
         if m is None:
@@ -65,13 +77,21 @@ def assemble_prob_maps(large_img_filepath: str,
         if _patch_idx_for_root(nm, large_img_rootname) is not None
     ]
     patches.sort(key=lambda nm: _patch_idx_for_root(nm, large_img_rootname))
+
+    if roi_meta is None:
+        ## loads as inference
+        large_img_np = path_to_np_rgbconv(path=os.path.join(large_img_dir, large_img_filepath), rgb_to_grey=rgb_to_grey, aug_type=aug_type)
+        ## getting height and width depending on arrangement
+        H_l, W_l = (large_img_np.shape[:2] if large_img_np.ndim == 2 or large_img_np.shape[0] not in (1,3)
+                    else large_img_np.shape[1:3])
+    else:
+        H_l = int(roi_meta.get("full_height", roi_meta.get("patch_height", roi_meta.get("cht_final_dim", 0))))
+        W_l = int(roi_meta.get("full_width", roi_meta.get("cht_final_dim", 0)))
+        if H_l <= 0:
+            H_l = int(roi_meta.get("cht_final_dim", 512))
+        if W_l <= 0:
+            W_l = int(roi_meta.get("cht_final_dim", 512))
     
-    ## loads in as the Inference should
-    large_img_np = path_to_np_rgbconv(path=os.path.join(large_img_dir, large_img_filepath), rgb_to_grey=rgb_to_grey, aug_type=aug_type)
-    ## getting height and width depending on arrangement
-    H_l, W_l = (large_img_np.shape[:2] if large_img_np.ndim == 2 or large_img_np.shape[0] not in (1,3)
-                else large_img_np.shape[1:3])
-        
     def _resolve_final_width(cht_final_dim, cutoff, H, W) -> int:
         # int -> fixed width
         if isinstance(cht_final_dim, int):
@@ -101,10 +121,9 @@ def assemble_prob_maps(large_img_filepath: str,
             img_pth_png = pth.replace(ext_interest, ".png")
             img_pth_npy = pth.replace(ext_interest, ".npy")
             patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)
-            
-
             img_path_png = os.path.join(patch_dir, img_pth_png)
             img_path_npy = os.path.join(patch_dir, img_pth_npy)
+            
             if os.path.exists(img_path_png):
                 img_np = np.array(Image.open(img_path_png))
                 img_for_norm = img_path_png
@@ -301,7 +320,7 @@ def assemble_prob_maps(large_img_filepath: str,
                 os.path.join(target_dir, f"{large_img_rootname}.png"),
                 reconfig_cht_seg_map)
 
-def assemble_probs_per_dir(image_dir: str, 
+def assemble_probs_per_dir(image_dir: Optional[str], 
                            patch_dir : str,
                            cht_final_dim: Union[int, Tuple[int, int]],
                            target_dir: Optional[str] = None, 
@@ -316,10 +335,11 @@ def assemble_probs_per_dir(image_dir: str,
                            aug_type: str = "original",
                            rgb_to_grey: str = "rgb",
                            cutoff: Optional[int] = None,
-                           save_inst_maps: bool = False):
+                           save_inst_maps: bool = False,
+                           roi_meta_df: Optional[Union[str, Path, pd.DataFrame]] = None):
     '''
     args:
-    image_dir (str) : path to a directory with all full-size images ((should be rotated and cropped))
+    image_dir (str) : path to a crop_and_rotated directory with all full-size images
     patch_dir (str): path to a directory with all crops, including _probs.npy for each image
     ext_interest (str): default "_probs.npy" -- the segmentation that we are mapping together 
                                 "_inst.npy" for froundational models that have own instance seg methods
@@ -328,24 +348,28 @@ def assemble_probs_per_dir(image_dir: str,
     '''
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
-    image_dir = str(image_dir)
+    if image_dir is not None and not os.path.isdir(image_dir):
+            os.path.expanduser(image_dir)
+        
     patch_dir = str(patch_dir)
 
-    if not os.path.isdir(image_dir):
-        os.path.expanduser(image_dir)
     if not os.path.isdir(patch_dir):
         os.path.expanduser(patch_dir)
-        
+
     if target_dir is None:
-        target_dir = image_dir.replace(os.path.basename(image_dir), "stitched")
+        second_target_root = image_dir if image_dir is not None else patch_dir
+        if second_target_root is None:
+            raise ValueError("Either image_dir or patch_dir must be provided when target_dir is None.")
+        target_dir = Path(second_target_root).parent / "stitched"
         if target_sub_dir is not None:
-            target_dir = os.path.join(target_dir, target_sub_dir)
+            target_dir = target_dir / target_sub_dir
+        target_dir = str(target_dir)        
 
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok = True)
 
     root_samples_name = os.path.basename(os.path.dirname(image_dir))
-    if image_dir.endswith("validation") or image_dir.endswith("crop_and_rotated"):
+    if str(second_target_root).endswith(("validation", "crop_and_rotated", "patches")):
         if metric_save_name is None:
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         else:
@@ -356,32 +380,57 @@ def assemble_probs_per_dir(image_dir: str,
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         metric_output_csv = os.path.join(target_dir, metric_save_name)
           
-    ## get images
-    EXCLUDE_SUFFIXES = ("_mask.png", "_cellseg.png", "_croprot.png", "_full.png", "_overlap.png")
-    
-    images = [
-        p.name
-        for p in Path(image_dir).iterdir()
-        if p.is_file()
-        and p.suffix.lower() == ".png"
-        and not any(p.name.endswith(s) for s in EXCLUDE_SUFFIXES)
-    ]    
+    if roi_meta_df is not None:
+        if isinstance(roi_meta_df, (str, Path)):
+            roi_df = pd.read_csv(roi_meta_df)
+        elif isinstance(roi_meta_df, pd.DataFrame):
+            roi_df = roi_meta_df.copy()
+        else:
+            raise TypeError("roi_meta_df must be path or pandas DataFrame")
+        if "root_name" not in roi_df.columns:
+            raise ValueError("roi_meta_df must include 'root_name' column")
+        iterator = []
+        for _, row in roi_df.iterrows():
+            root_name = str(row["root_name"])
+            img = image_lookup.get(root_name)
+            if img is None:
+                raise FileNotFoundError(
+                    f"ROI metadata has root_name={root_name!r}, but no matching image was found."
+                )
+            iterator.append((root_name, img, dict(row)))
+    else:
+        images = sorted(
+            f for f in os.listdir(image_dir)
+            if f.lower().endswith((".nd2", ".png", ".npy"))
+              and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
+            and not is_blocked_model_input_name(f)
+            and os.path.splitext(f)[0] not in self.exclude_root_names                
+        )      
+        iterator = [
+            (Path(img).stem, img, None)
+            for img in images
+        ]
+
     all_probs = []
     all_imgs = []
     all_hspcs = []
     all_img_paths = []
     all_cht_masks = []
-    for img in images:
-        output = assemble_prob_maps(large_img_filepath = img, 
-                                       large_img_dir = image_dir,
-                                       patch_dir = patch_dir,
-                                       target_dir = target_dir,
-                                       cht_final_dim = cht_final_dim,
-                                       validation = validation,
-                                       ext_interest = ext_interest,
-                                       rgb_to_grey = rgb_to_grey,
-                                       aug_type = aug_type,
-                                       cutoff = cutoff)
+    ## these are root_names for roi_meta_df
+    for root_name, img, roi_meta in iterator:
+        output = assemble_prob_maps(
+            large_img_filepath=img,
+            large_img_dir=image_dir,
+            patch_dir=patch_dir,
+            target_dir=target_dir,
+            cht_final_dim=cht_final_dim,
+            validation=validation,
+            ext_interest=ext_interest,
+            rgb_to_grey=rgb_to_grey,
+            aug_type=aug_type,
+            cutoff=cutoff,
+            roi_meta=roi_meta,
+        )                        
         if output is None:
             print(f"No patches for {img}")
         elif len(output) == 5:

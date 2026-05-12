@@ -74,6 +74,10 @@ class InferenceDataset(Dataset):
         self.nd2_rgb_index = nd2_rgb_index
         self.rgb_to_grey = rgb_to_grey
         self.aug_type = aug_type ## adding in augmentation type 
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None:
+            output_mode = "npy"
+            if self.rgb_to_grey == "rgb":
+                self.rgb_to_grey = "none"
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
 
@@ -313,9 +317,13 @@ class TailDataset(Dataset):
         self.train_aug_multiply = train_aug_multiply
         self.nd2_chan = nd2_chan
         self.nd2_rgb_index = nd2_rgb_index
-        self.output_mode = output_mode       
-        self.exclude_root_names = set(exclude_rootnames or [])        
+        self.output_mode = output_mode
+        if self.nd2_chan is not None and self.nd2_rgb_index is not None:
+            output_mode = "npy"        
+        self.exclude_root_names = set(exclude_rootnames or [])
         self.rgb_to_grey = rgb_to_grey
+        if self.mask_type == "hspc" and self.rgb_to_grey == "rgb":
+            self.rgb_to_grey = "none"        
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
         self.debug_weightmap = os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
@@ -348,7 +356,6 @@ class TailDataset(Dataset):
             else:
                 with Image.open(img_path) as img:
                     w, h = img.size
-              
             self.max_width  = max(self.max_width,  w)
             self.max_height = max(self.max_height, h)
 
@@ -387,6 +394,7 @@ class TailDataset(Dataset):
         nd2_files = sorted(
             f for f in all_files
             if f.lower().endswith(".nd2")
+            and os.path.splitext(f)[0] not in self.exclude_root_names
         )
     
         if self.nd2_chan is not None and self.nd2_rgb_index is not None and nd2_files:

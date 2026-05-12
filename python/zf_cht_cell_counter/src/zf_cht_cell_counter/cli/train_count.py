@@ -67,6 +67,8 @@ def build_parser():
                                 - cell counts will be found at this directory''')
     parser.add_argument('--patch_output_mode', type=str, choices=["png", "npy"], default="png",
                         help='Patch output format used during CHT->HSPC preprocessing.')
+    parser.add_argument('--write_crop_and_rotated', action='store_true', default=False,
+                        help='Write crop_and_rotated intermediate files (default: off).')                        
     parser.add_argument(
         '--no_patch_write_files',
         action='store_false',
@@ -204,7 +206,8 @@ def build_parser():
             "String length should match the number of ND2 channels in the file. "
             "Default: 'GR' means ND2 ch0->Green, ch1->Red. "
         ),
-    )                        
+    )
+    
     return parser
   
 ## may just have people install the app for labelme https://labelme.io/docs/install-labelme-app

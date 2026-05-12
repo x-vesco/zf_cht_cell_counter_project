@@ -289,7 +289,7 @@ def cli(args):
     comp_area = None
     p95_area = None
     patch_height_local = patch_height
-    
+    roi_meta_frames = []
     for t in ("train", "test", "validation"):
         if t == "train" and cfg.hspc.checkpoint_path is not None and med_cell_area is not None:
             resize_output = resize_patch_height_by_cell(
@@ -312,7 +312,7 @@ def cli(args):
     
         print(f"PH cfg:{patch_height} now:{patch_height_local}, cht_final_dim={use_cht_dim}")
     
-        patch_height_local, cht_final_dim_local, _ = dir_image_proc_cht(
+        patch_height_local, cht_final_dim_local, roi_meta_df = dir_image_proc_cht(
             root_dir=inf_dir / "full_img_split" / t,
             cht_train_dir=inf_dir / "crop_and_rotated" / t,
             patch_dir=inf_dir / "patches" / t,
@@ -322,9 +322,12 @@ def cli(args):
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,
             rgb_to_grey=cfg.hspc.rgb_to_grey,
+            write_crop_and_rotated=bool(getattr(args, "write_crop_and_rotated", False)),            
         )
-        print("Now retraining HSPC image directory")  
-    
+        if roi_meta_df is not None and len(roi_meta_df) > 0:
+            roi_meta_frames.append(roi_meta_df)
+    print("Now retraining HSPC image directory")  
+        
     ## model must run on original dimensions
     if patch_height is not None and patch_height_local is not None and patch_height_local != patch_height:
         hspc_post_proc_rescale = int(patch_height)
@@ -402,15 +405,21 @@ def cli(args):
                   post_proc_rescale = hspc_post_proc_rescale)
                   
     cht_dim_for_assembly = int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max)
-    validation_met_path = assemble_probs_per_dir( image_dir =  inf_dir / "crop_and_rotated" / "validation", 
-                                                           patch_dir =  inf_dir / "patches" / "validation", 
-                                                           cht_final_dim = cht_dim_for_assembly,                           
-                                                           validation = True,
-                                                           cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
-                                                           med_cell_area = use_cell_med,
-                                                           rgb_to_grey = cfg.hspc.rgb_to_grey,
-                                                           aug_type = cfg.hspc.aug_type,
-                                                           ninety_five_perc_area = use_cell_p95)
+    val_roi_meta = None
+    if roi_meta_frames:
+        all_roi_meta = pd.concat(roi_meta_frames, ignore_index=True)
+        val_roi_meta = all_roi_meta[all_roi_meta.get("root_name").notna()].copy()
+    validation_met_path = assemble_probs_per_dir(image_dir =inf_dir / "crop_and_rotated" / "validation", 
+                                                             patch_dir =  inf_dir / "patches" / "validation", 
+                                                             cht_final_dim = cht_dim_for_assembly,                           
+                                                             validation = True,
+                                                             cellprob_thresholds = [hspc_high_threshold], ## using best threshold found in test data
+                                                             med_cell_area = use_cell_med,
+                                                             rgb_to_grey = cfg.hspc.rgb_to_grey,
+                                                             aug_type = cfg.hspc.aug_type,
+                                                             ninety_five_perc_area = use_cell_p95,
+                                                             roi_meta_df=val_roi_meta,
+                                                           )
 
     ## infer extension used for "full img" listing
     cht_ext = ".nd2" if args.cht_nd2_chan is not None else ".png"

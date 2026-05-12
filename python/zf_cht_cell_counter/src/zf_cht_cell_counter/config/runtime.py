@@ -3,6 +3,8 @@ from pathlib import Path
 from typing import Any, List
 import numpy as np
 from PIL import Image
+import pandas as pd
+import shutil
 
 from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
 from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
@@ -131,8 +133,6 @@ def compute_runtime_adjustments(
     return rt
 
 def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
-    import pandas as pd
-    import shutil
     gpu_mode = getattr(args, "cht_gpu_mode", "auto")
     if gpu_mode == "cpu":
         gpu_enabled = False
@@ -178,7 +178,11 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             rgb_to_grey=cfg.hspc.rgb_to_grey,
             gpu_enabled=gpu_enabled,
             write_patch_files=write_patch_files,
-            output_mode=output_mode,            
+            output_mode=output_mode,  
+            write_crop_and_rotated=bool(getattr(args, "write_crop_and_rotated", False)),
+            nd2_rgb_index=getattr(args, "nd2_rgb_index", None),
+            cht_nd2_chan=getattr(args, "cht_nd2_chan", None),
+            hspc_nd2_chan=getattr(args, "hspc_nd2_chan", None),            
         )
         
     roi_dfs = [df for df in roi_dfs if df is not None and len(df) > 0]

@@ -27,6 +27,6 @@ if ! command -v conda >/dev/null 2>&1; then
 fi
 
 JSON=/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_dirs/treatment_sweep_config_gpu0.json
-CSV=/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/treatment_sweep
+CSV=/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/treatment_sweep/summary_csvs
 cd "$SRC"
 python -m zf_cht_cell_counter.cli.sweep_train_splits   --config $JSON --summary_csv $CSV

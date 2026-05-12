@@ -215,10 +215,12 @@ def _default_train_kwargs(exp: Dict[str, Any],
         if explicit_patch_dir is not None:
             root_dir = Path(explicit_patch_dir).expanduser().resolve()
         else:
+            has_split_dirs = all((root_dir / split).is_dir() for split in ("train", "test"))
             auto_patch_dir = root_dir / "patches"
             if auto_patch_dir.is_dir():
+            if (not has_split_dirs) and auto_patch_dir.is_dir():
                 root_dir = auto_patch_dir
-                
+
     model_root = Path(_required(exp, "model_dir")).expanduser().resolve()
     output_root = Path(merged.get("output_dir", model_root)).expanduser().resolve()
     model_path = model_root / run_tag

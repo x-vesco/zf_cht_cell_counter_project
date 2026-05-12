@@ -19,6 +19,54 @@ def _require_nd2():
             "    pip install nd2"
         ) from e
     return nd2
+  
+def nd2_chan_to_idx(
+    nd2_chan: str,
+    nd2_rgb_index: str,
+) -> int:
+    """
+    Convert a channel label like 'R', 'G', 'B', or 'GREY' into
+    the corresponding channel index in an ND2 array shaped (Z, C, Y, X).
+    i.e: nd2_rgb_index = "GR" G -> 0 R -> 1
+    """
+    nd2_rgb_index = str(nd2_rgb_index).upper()
+    nd2_chan = str(nd2_chan).upper()
+    if nd2_chan == "GREY":
+        return 0
+    if nd2_chan not in nd2_rgb_index:
+        raise ValueError(
+            f"Channel {nd2_chan} not present in nd2_rgb_index={nd2_rgb_index}"
+        )
+
+    return nd2_rgb_index.index(nd2_chan)
+
+def max_project_channel(
+    nd2_path: Union[str, Path],
+    channel_idx: int,
+    normalize: bool = True,
+    as_uint8: bool = False,
+) -> np.ndarray:
+    """
+    Extract one channel from an ND2 array and max-project over Z.
+    Returns:
+    """
+    nd2 = _require_nd2()
+    nd2_arr = nd2.imread(str(nd2_path)) # (Z, C, Y, X)
+
+    if nd2_arr.ndim != 4:
+        raise ValueError(f"Expected nd2_arr shape (Z, C, Y, X), got {nd2_arr.shape}")
+    if channel_idx < 0 or channel_idx >= nd2_arr.shape[1]:
+        raise ValueError(
+            f"channel_idx={channel_idx} is out of bounds for C={nd2_arr.shape[1]}"
+        )
+    img = np.max(nd2_arr[:, channel_idx, :, :], axis=0).astype(np.float32)
+    if normalize:
+        max_val = np.max(img)
+        if max_val > 0:
+            img = img / float(max_val)
+    if as_uint8:
+        img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
+    return img
 
 def resolve_nd2_rgb_to_grey(
     nd2_chan: Optional[Literal["R", "G", "B", "GREY"]],

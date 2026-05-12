@@ -66,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help=("ND2 channel-to-RGB mapping (R/G/B). String length must equal ND2 channel count. "
                         "Typical 2-channel Nikon: 'GR' means GFP (ch0)→Green and mCherry (ch1)→Red."
                         ))
+    parser.add_argument('--write_crop_and_rotated', action='store_true', default=False,
+                        help='Write crop_and_rotated intermediate files (default: off).')                        
     parser.add_argument('--auto_rescale_cell_area', type=float, default=None,
                         help='Auto-rescale of patches and CHT region to reflect this provided median cell area')
     parser.add_argument(
@@ -283,7 +285,7 @@ def cli(args: argparse.Namespace) -> int:
     if args.mode == "full":
         roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
     
-        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
+        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df)
     
         combined_df, exp_var = finalize_and_export_cellcounts(
             combined_df=combined_df,
