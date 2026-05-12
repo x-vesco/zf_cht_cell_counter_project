@@ -131,4 +131,13 @@ def export_nd2_channel_mips(
     new_cht_final_dim = int(np.percentile(widths, 95)) if widths else 0
     print(f"Changing CHT final dimension to {new_cht_final_dim} reflecting directory")
     return new_cht_final_dim
+  
+def _first_hw_from_nd2(file):
+    nd2 = _require_nd2()
+    arr = nd2.imread(str(file))
 
+    if arr.ndim != 4:
+        raise ValueError(f"Expected (Z, C, Y, X), got shape {arr.shape}")
+
+    H, W = arr.shape[-2], arr.shape[-1]
+    return H, W

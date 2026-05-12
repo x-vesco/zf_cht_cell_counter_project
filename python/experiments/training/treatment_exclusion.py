@@ -13,9 +13,7 @@ cs_root_dir = str(base_dir / "shared_splits" / "chem_screen")
 output_dir = base_dir / "output" / "own_lab_sweep" / "chem_screen" / "treatment_sweep"
 
 hspc_json = Path(CS_GLOBAL_DEFAULT["model_hspc"]).expanduser().resolve()
-hspc_ckpt = str(hspc_json.parent / f"{hspc_json.stem}_ckpt.pth")
 cht_json = Path(CS_GLOBAL_DEFAULT["model_cht"]).expanduser().resolve()
-cht_ckpt = str(cht_json.parent / f"{cht_json.stem}_ckpt.pth")
 
 def make_config_for_treatments(treatment_list, run_name):
     matched_df_filt = matched_df[
@@ -41,14 +39,16 @@ def make_config_for_treatments(treatment_list, run_name):
         model_variants.append({
             "name": f"{treatment}_cht",
             "mask_type": "tail",
-            "starting_model": cht_ckpt,
+            "starting_model": str(cht_json),
+            "starting_model_hparams_only": True,
             "exclude_rootnames": excluded,
         })
 
         model_variants.append({
             "name": f"{treatment}_hspc",
             "mask_type": "hspc",
-            "starting_model": hspc_ckpt,
+            "starting_model": str(hspc_json),
+            "starting_model_hparams_only": True,
             "exclude_rootnames": excluded,
         })
 
@@ -59,9 +59,6 @@ def make_config_for_treatments(treatment_list, run_name):
         "root_dir": str(cs_root_dir),
         "output_dir": str(output_dir_i),
         "model_dir": str(output_dir_i),
-
-        "learning_rate": [1e-4, 3e-4],
-        "batch_size": [4, 32],
         "epochs": 200,
 
         "model_variants": model_variants,

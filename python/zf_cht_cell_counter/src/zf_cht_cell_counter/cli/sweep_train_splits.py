@@ -52,9 +52,16 @@ TRAIN_DEFAULTS = {
     "nd2_rgb_index": "GR",
     "post_proc_rescale": None,
     "implementation": "Unet",
+    "starting_model_hparams_only": False,    
 }
 
-TRAIN_BOOL_KEYS = {"needs_interpol", "loss_cht_only", "loss_weightmap_use", "weighted_BCEWithLogitsLoss"}
+TRAIN_BOOL_KEYS = {
+  "needs_interpol", 
+  "loss_cht_only", 
+  "loss_weightmap_use", 
+  "weighted_BCEWithLogitsLoss",
+  "starting_model_hparams_only"
+}
 
 def _as_list(v: Any) -> List[Any]:
     if isinstance(v, list):
@@ -172,6 +179,7 @@ def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable
         yield {
             "variant_name": "default",
             "starting_model": merged.get("starting_model"),
+            "starting_model_hparams_only": variant.get("starting_model_hparams_only", merged.get("starting_model_hparams_only", TRAIN_DEFAULTS["starting_model_hparams_only"])),
             "exclude_rootnames": merged.get("exclude_rootnames", []),
             "mask_type": merged.get("mask_type", TRAIN_DEFAULTS["mask_type"]),
         }
@@ -184,6 +192,7 @@ def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable
         yield {
             "variant_name": str(variant.get("name", f"variant_{idx:02d}")),
             "starting_model": variant.get("starting_model", merged.get("starting_model")),
+            "starting_model_hparams_only": variant.get("starting_model_hparams_only", merged.get("starting_model_hparams_only", TRAIN_DEFAULTS["starting_model_hparams_only"])),            
             "exclude_rootnames": variant.get("exclude_rootnames", []),
             "mask_type": variant.get("mask_type", merged.get("mask_type", TRAIN_DEFAULTS["mask_type"])),
         }
@@ -239,15 +248,28 @@ def _default_train_kwargs(exp: Dict[str, Any],
 
     return kwargs
 
-def _read_run_json(model_ckpt: Path) -> Dict[str, Any]:
-    run_json = model_ckpt.with_suffix("").as_posix().removesuffix("_ckpt") + ".json"
-    return _load_json(Path(run_json))
+def _resolve_model_meta_path(model_ref: Path) -> Path:
+    if model_ref.suffix.lower() == ".json":
+        return model_ref
+    return Path(model_ref.with_suffix("").as_posix().removesuffix("_ckpt") + ".json")
+
+def _read_run_json(model_ref: Path) -> Dict[str, Any]:
+    return _load_json(_resolve_model_meta_path(model_ref))
+
+def _coerce_starting_model_weight_path(starting_model: Any) -> Any:
+    if starting_model in (None, ""):
+        return None
+    mpath = Path(str(starting_model)).expanduser().resolve()
+    if mpath.suffix.lower() == ".json":
+        return None
+    return str(mpath)
 
 def _read_starting_model_defaults(starting_model: Any) -> Dict[str, Any]:
     if starting_model in (None, ""):
         return {}
-    mpath = Path(str(starting_model)).expanduser().resolve()
-    if not mpath.exists():
+    mpath = Path(str(starting_model)).expanduser().resolve()      
+    meta_path = _resolve_model_meta_path(mpath)
+    if not meta_path.exists():
         return {}
     run_meta = _read_run_json(mpath)
     load_keys = set(TRAIN_DEFAULTS.keys()) | {"mask_type"}
@@ -513,6 +535,8 @@ def _run_tail_combo(
                 "nd2_chan": merged.get("nd2_chan", None),
                 "nd2_rgb_index": merged.get("nd2_rgb_index", None),
             }
+            if _to_bool(merged.get("starting_model_hparams_only", False)):
+                merged["starting_model"] = None            
 
             full_model_dir = model_root / "full_img_split"
             full_output_dir = output_root / "full_img_split"
@@ -525,7 +549,7 @@ def _run_tail_combo(
                 batch_size=batch_size,
                 learning_rate=learning_rate,
                 number_non_improve=non_improve,
-                starting_model=merged.get("starting_model", None),
+                starting_model=_coerce_starting_model_weight_path(merged.get("starting_model", None)),
                 **common_train_kwargs,
             )
             
@@ -609,13 +633,23 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
             run_tag = f"{exp_name}__combo_{combo_idx:03d}__{variant_name}"
             print(f"\\n[{run_tag}] running with combo={combo}")
             mask_type = str(variant["mask_type"]).lower()
-            variant_defaults = _read_starting_model_defaults(variant["starting_model"])
+            source_model_ref = variant["starting_model"]
+            variant_defaults = _read_starting_model_defaults(source_model_ref)
             variant_exp = dict(variant_defaults)
             variant_exp.update(exp)
             variant_exp["mask_type"] = mask_type
             variant_exp["starting_model"] = variant["starting_model"]
-
+            variant_exp["starting_model_hparams_only"] = _to_bool(variant.get("starting_model_hparams_only", False))
+            variant_exp["starting_model"] = None if variant_exp["starting_model_hparams_only"] else source_model_ref
             if mask_type == "tail":
+                print(
+                    "DEBUG variant:",
+                    variant_name,
+                    "hparams_only=",
+                    variant_exp["starting_model_hparams_only"],
+                    "starting_model=",
+                    variant_exp["starting_model"]
+                )              
                 tail_result = _run_tail_combo(exp=variant_exp, combo=combo, run_tag=run_tag, dry_run=dry_run)
                 result = {"exp_name": exp_name, "combo_idx": combo_idx, "variant_name": variant_name, **combo, **tail_result}
                 rows.append(result)
