@@ -19,6 +19,7 @@ from zf_cht_cell_counter.preproc.datasets import TailDataset
 import zf_cht_cell_counter.training.model_arch as model_arch
 from zf_cht_cell_counter.training.optomizers import AdamS
 from zf_cht_cell_counter.training.weight_adj_area import compute_pos_weight
+from zf_cht_cell_counter.deployed_loops.helper_fxn import run_model_with_postproc_rescale
 
 from zf_cht_cell_counter.training.losses import (
   resolve_loss_var_conflict, 
@@ -75,8 +76,9 @@ def train_unet(root_dir,
                nd2_rgb_index: Optional[str] = "GR",
                post_proc_rescale: Optional[int] = None,
                exclude_rootnames: Optional[list[str]] = None,
+               output_mode: str = "png",
+               f1_inst_seg_type: str = "fps",               
                ):
-
     """
     Function to load in datasets created by Torchvision transformations,
     Run UNET model until a given number of Epochs and output metrics
@@ -121,7 +123,6 @@ def train_unet(root_dir,
         best_thresh_per_epoch = []
         best_f1_per_epoch = []
   
-    
     # creating name, and filepaths for .pth(actual model), .csv(model metrics)
     root_base = os.path.basename(root_dir)
     if root_base == "crop_and_rotated" or root_base == "validation" or root_base == "stitched" or root_base == "patches":
@@ -159,6 +160,7 @@ def train_unet(root_dir,
         nd2_chan=nd2_chan,
         nd2_rgb_index=nd2_rgb_index,
         exclude_rootnames=exclude_rootnames,
+        output_mode=output_mode
         )
 
     # init dataset for testing
@@ -171,7 +173,8 @@ def train_unet(root_dir,
         rgb_to_grey=rgb_to_grey,
         nd2_chan=nd2_chan,
         nd2_rgb_index=nd2_rgb_index,
-        exclude_rootnames=exclude_rootnames,        
+        exclude_rootnames=exclude_rootnames,
+        output_mode=output_mode
     )
 
     # Create DataLoaders for data loading -- using 8 workers 
@@ -191,8 +194,6 @@ def train_unet(root_dir,
                             shuffle=False,
                             num_workers=0,   
                             pin_memory=False)
-
-                             
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -312,7 +313,12 @@ def train_unet(root_dir,
             ## start of step!
             step_start = time.perf_counter()          
             img = img.float().to(device)
-            
+            y_pred = run_model_with_postproc_rescale(
+                            model=model,
+                            img=img,
+                            post_proc_rescale=post_proc_rescale,
+                        )
+
             if mask_type == "hspc":
                 mask_int = mask
                 mask = mask.to(torch.float32)
@@ -321,35 +327,7 @@ def train_unet(root_dir,
                 mask = mask.float().to(device)
             else:
                 print(f"Mask type: {mask_type} must be hspc or tail")
-
-            B, C, H_before, W_before = img.shape ## getting old dimensions
-            assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
-      
-            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                assert isinstance(post_proc_rescale, int)
-
-                img_in = F.interpolate(
-                    img,
-                    size=(post_proc_rescale, post_proc_rescale),    # (H_model, W_model)
-                    mode="bilinear",
-                    align_corners=False,
-                )
-            else:
-                img_in = img
-        
-            y_pred_small = model(img_in)  ## run model on "small"
             
-            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                ## bilinear bc logits probs
-                y_pred = F.interpolate(
-                    y_pred_small,
-                    size=(H_before, W_before),
-                    mode="bilinear",
-                    align_corners=False,
-                )
-            else:
-                y_pred = y_pred_small
-                
             if mask_type == "hspc":
                 cht_binary = cht_binary.float().to(device)
                 wgt_map = wgt_map.float().to(device)
@@ -384,7 +362,6 @@ def train_unet(root_dir,
                 loss = criterion(y_pred, mask)
 
             dc = dice_coefficient(y_pred, mask)
-
             if mask_type == "hspc":
                 ap_metrics_df, _, _ = compare_instance_seg(y_pred=y_pred, 
                                       img=img, 
@@ -435,35 +412,13 @@ def train_unet(root_dir,
                     mask = mask.float().to(device)
                 else:
                     print(f"Mask type: {mask_type} must be hspc or tail")
-    
-                B, C, H_before, W_before = img.shape ## getting old dimensions
-                assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
-          
-                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                    assert isinstance(post_proc_rescale, int)
-
-                    img_in = F.interpolate(
-                        img,
-                        size=(post_proc_rescale, post_proc_rescale),    # (H_model, W_model)
-                        mode="bilinear",
-                        align_corners=False,
-                    )
-                else:
-                    img_in = img
-            
-                y_pred_small = model(img_in)  ## run model on "small"
-                
-                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                    ## bilinear bc logits probs
-                    y_pred = F.interpolate(
-                        y_pred_small,
-                        size=(H_before, W_before),
-                        mode="bilinear",
-                        align_corners=False,
-                    )
-                else:
-                    y_pred = y_pred_small
                     
+                y_pred = run_model_with_postproc_rescale(
+                                model=model,
+                                img=img,
+                                post_proc_rescale=post_proc_rescale,
+                            )
+
                 if mask_type == "hspc":
                     cht_binary = cht_binary.float().to(device)
                     wgt_map = wgt_map.float().to(device)
@@ -503,8 +458,7 @@ def train_unet(root_dir,
                         rows = ap_metrics_df.loc[
                             (ap_metrics_df["cellprob_threshold"] == t) &
                             (np.isclose(ap_metrics_df["threshold"], 0.5)) &
-                            (ap_metrics_df["inst_seg_type"] == "fps"),
-                            :
+                            (ap_metrics_df["inst_seg_type"] == f1_inst_seg_type),                            :
                         ]
                         # be robust to column name casing
                         tp_col = "tp" if "tp" in rows.columns else ("tp" if "tp" in rows.columns else None)

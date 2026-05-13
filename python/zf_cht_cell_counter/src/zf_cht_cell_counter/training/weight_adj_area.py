@@ -276,7 +276,6 @@ def resize_patch_height_by_cell(
     print(f"Patches will be {new_ph}x{new_ph}: New cell area {comp_area} pix compared to {original_cell_area} pix")
     return new_ph, comp_area, p95_area
 
-  
 ### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
 def make_and_save_weights(dir,  
                           sigma=4.1, 

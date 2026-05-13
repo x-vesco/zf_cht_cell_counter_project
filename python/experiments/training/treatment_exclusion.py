@@ -10,7 +10,7 @@ matched_csv = cs_dir.parent / "cs_drug_map.csv"
 matched_df = pd.read_csv(matched_csv)
 
 cs_root_dir = str(base_dir / "shared_splits" / "chem_screen")
-output_dir = base_dir / "output" / "own_lab_sweep" / "chem_screen" / "treatment_sweep"
+output_dir = base_dir / "output" / "own_lab_sweep" / "chem_screen" / "treatment_sweep_upd"
 
 hspc_json = Path(CS_GLOBAL_DEFAULT["model_hspc"]).expanduser().resolve()
 cht_json = Path(CS_GLOBAL_DEFAULT["model_cht"]).expanduser().resolve()

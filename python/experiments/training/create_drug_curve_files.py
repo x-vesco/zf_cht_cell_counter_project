@@ -2,7 +2,6 @@ import pandas as pd
 from pathlib import Path
 import re
 
-
 def strip_known_suffixes(filename: str) -> str:
     for suf in ["_seg.npy", "_weight.npy", "_mask.png", ".json", ".roi", ".tif", ".tiff", ".png", ".npy"]:
         if filename.endswith(suf):
@@ -73,21 +72,34 @@ def match_two_plates(plate_df_12092025, plate_df_08292025, search_dir):
     return matched_all, treatment_lists_all, not_found_all
 
 
-cs_dir = Path(
-    "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_dirs/chem_screen_upd"
-).expanduser().resolve()
-
 base_dir = Path(
     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images"
 ).expanduser().resolve()
 
-plate_df_12092025 = pd.read_csv(
-    base_dir / "12092025_images_and_analysis" / "12092025_analysis.csv"
-)
-plate_df_08292025 = pd.read_csv(
-    base_dir / "08292025_images_and_analysis" / "08282025_analysis.csv"
-)
+cs_dir = base_dir / "combined_dirs"/ "chem_screen_upd"
+drug_found_map = cs_dir.parent / "cs_drug_map.csv"
+drug_no_map = cs_dir.parent / "cs_drug_not_found.csv"
 
+csv_08292025 =  base_dir / "08292025_images_and_analysis" / "08282025_analysis.csv"
+csv_12092025 = base_dir / "08292025_images_and_analysis" / "08282025_analysis.csv
+
+def create_ex(path: Path) -> Path:
+    path = Path(path)
+
+    if path.is_dir():
+        return path.parent / f"{path.name}_ex"
+    else:
+        return path.parent / f"{path.stem}_ex{path.suffix}"
+
+if EXAMPLE:
+    cs_dir = create_ex(cs_dir)
+    drug_found_map = create_ex(drug_found_map)
+    drug_no_map = create_ex(drug_no_map)
+    csv_08292025 = create_ex(csv_08292025)
+    csv_12092025 = create_ex(csv_12092025)
+  
+plate_df_12092025 = pd.read_csv(csv_12092025)
+plate_df_08292025 = pd.read_csv(csv_08292025)
 matched_all, treatment_lists, not_found_df = match_two_plates(
     plate_df_12092025,
     plate_df_08292025,
@@ -95,5 +107,5 @@ matched_all, treatment_lists, not_found_df = match_two_plates(
 )
 
 print(matched_all)
-matched_all.to_csv(cs_dir.parent / "cs_drug_map.csv", index=False)
-not_found_df.to_csv(cs_dir.parent / "cs_drug_not_found.csv", index=False)
+matched_all.to_csv(drug_found_map, index=False)
+not_found_df.to_csv(drug_no_map, index=False)

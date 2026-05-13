@@ -110,6 +110,13 @@ def build_parser() -> argparse.ArgumentParser:
         help='Override rgb_to_grey only for HSPC inference models.',
     )
     parser.add_argument(
+        '--f1_inst_seg_type',
+        type=str,
+        choices=['fps', 'connected_comp'],
+        default='fps',
+        help='Instance-seg variant used for HSPC threshold F1 selection when benchmarking stitched outputs.',
+    )    
+    parser.add_argument(
         '--save_inst_npy',
         action='store_true',
         help='Save per-patch and stitched instance label maps as *_inst.npy (unique non-zero integer cell IDs).',

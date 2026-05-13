@@ -5,7 +5,7 @@ import getpass
 from pathlib import Path
 from textwrap import dedent
 from typing import Iterable, Union, List, Literal, Optional
-
+import pandas as pd
 
 def count_imgs(d, ext: str):
     d = Path(d)
@@ -194,23 +194,23 @@ def cli(args):
                                 max_dim = None)
                                 
         retrained_large_cht_model_path=train_unet(root_dir = Path(inf_dir) / "full_img_split" / "large_img_split",
-                                                      model_path = model_dir,
-                                                      output_path = inf_dir,
-                                                      aug_type= args.cht_aug_type,
-                                                      rgb_to_grey=args.cht_rgb_to_grey,
-                                                      train_aug_multiply = args.cht_train_aug_multiply,
-                                                      batch_size = args.cht_batch_size,
-                                                      learning_rate = args.cht_lr,
-                                                      epochs = 100,
-                                                      fract_cell_threshold=0.7,
-                                                      needs_interpol = False,
-                                                      mask_type = "tail",
-                                                      implementation = args.cht_model_architecture,
-                                                      weighted_BCEWithLogitsLoss = True,
-                                                      starting_model = large_cht_model_path,
-                                                      number_non_improve = args.cht_number_non_improve,
-                                                      nd2_chan = args.cht_nd2_chan,
-                                                      nd2_rgb_index = args.nd2_rgb_index
+                                                  model_path = model_dir,
+                                                  output_path = inf_dir,
+                                                  aug_type= args.cht_aug_type,
+                                                  rgb_to_grey=args.cht_rgb_to_grey,
+                                                  train_aug_multiply = args.cht_train_aug_multiply,
+                                                  batch_size = args.cht_batch_size,
+                                                  learning_rate = args.cht_lr,
+                                                  epochs = 100,
+                                                  fract_cell_threshold=0.7,
+                                                  needs_interpol = False,
+                                                  mask_type = "tail",
+                                                  implementation = args.cht_model_architecture,
+                                                  weighted_BCEWithLogitsLoss = True,
+                                                  starting_model = large_cht_model_path,
+                                                  number_non_improve = args.cht_number_non_improve,
+                                                  nd2_chan = args.cht_nd2_chan,
+                                                  nd2_rgb_index = args.nd2_rgb_index
                                                       )
         print(f"New model state directory located at {retrained_large_cht_model_path}")                        
         print("Runnning on the oversized images")
@@ -278,17 +278,10 @@ def cli(args):
             )
         return 0
 
-    cht_final_dim_local = None
-    if args.hspc_nd2_chan is not None:
-        poss_cht = 0
-        for t in ("train", "test", "validation"):
-            cht_dim = export_nd2_channel_mips(inf_dir / "full_img_split" / t, nd2_rgb_index=args.nd2_rgb_index)
-            poss_cht = max(poss_cht, int(cht_dim))
-        cht_final_dim_local = int(poss_cht)
-    
     comp_area = None
     p95_area = None
     patch_height_local = patch_height
+    cht_final_dim_local = None ## refinds max cht_final_dim because this does not control model dim
     roi_meta_frames = []
     for t in ("train", "test", "validation"):
         if t == "train" and cfg.hspc.checkpoint_path is not None and med_cell_area is not None:
@@ -296,8 +289,8 @@ def cli(args):
                 train_dir=inf_dir / "full_img_split" / t,
                 original_ph=int(patch_height),
                 original_cell_area=float(med_cell_area),
-                min_ph= patch_height,
-                max_ph= cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max,
+                min_ph=patch_height, ## we cannot get smaller rois than ours lol
+                max_ph=None,
                 comp_area=None,
             )
             if isinstance(resize_output, int):
@@ -308,22 +301,23 @@ def cli(args):
             else:
                 raise ValueError(f"Unexpected resize output: {resize_output!r}")
     
-        use_cht_dim = cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max
-    
-        print(f"PH cfg:{patch_height} now:{patch_height_local}, cht_final_dim={use_cht_dim}")
-    
+        print(f"PH cfg:{patch_height} now:{patch_height_local}")
         patch_height_local, cht_final_dim_local, roi_meta_df = dir_image_proc_cht(
             root_dir=inf_dir / "full_img_split" / t,
             cht_train_dir=inf_dir / "crop_and_rotated" / t,
             patch_dir=inf_dir / "patches" / t,
             patch_height=patch_height_local,
-            cht_final_dim=use_cht_dim,
+            cht_final_dim=cht_final_dim_local,
             print_img=False,
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,
             rgb_to_grey=cfg.hspc.rgb_to_grey,
+            nd2_rgb_index = args.nd2_rgb_index,
+            cht_nd2_chan = args.cht_nd2_chan,
+            hspc_nd2_chan = args.hspc_nd2_chan,
             write_crop_and_rotated=bool(getattr(args, "write_crop_and_rotated", False)),            
         )
+
         if roi_meta_df is not None and len(roi_meta_df) > 0:
             roi_meta_frames.append(roi_meta_df)
     print("Now retraining HSPC image directory")  
@@ -352,7 +346,8 @@ def cli(args):
                                                 number_non_improve = args.hspc_number_non_improve,
                                                 post_proc_rescale = hspc_post_proc_rescale,
                                                 nd2_chan = args.hspc_nd2_chan,
-                                                nd2_rgb_index = None)
+                                                nd2_rgb_index = args.nd2_rgb_index
+                                                )
                                                 
     ## finding appropiate cell areas to use in next analysis!!                                        
     if hspc_model_path is None:  # only load if we didn't already
@@ -402,7 +397,10 @@ def cli(args):
                   mask_type = "hspc",
                   implementation = args.hspc_model_architecture,
                   save_prob_maps = True, ## _probs.npy used in assembling
-                  post_proc_rescale = hspc_post_proc_rescale)
+                  post_proc_rescale = hspc_post_proc_rescale,
+                  nd2_chan = args.hspc_nd2_chan,
+                  nd2_rgb_index = args.nd2_rgb_index,
+                  )
                   
     cht_dim_for_assembly = int(cht_final_dim_local if cht_final_dim_local is not None else cht_final_dim_max)
     val_roi_meta = None

@@ -389,15 +389,21 @@ def dir_image_proc_cht(root_dir,
       output_mode = "npy"
       
   root_names = list(set(
-      f.split("_mask.png")[0] if f.endswith("_mask.png") 
-      else f.split(".json")[0] if f.endswith(".json") 
-      else f.split(".tif")[0] if f.endswith(".tif") 
+      f.split("_mask.png")[0] if f.endswith("_mask.png")
+      else f.split(".json")[0] if f.endswith(".json")
+      else f.split(".tif")[0] if f.endswith(".tif")
+      else f.split(".nd2")[0] if f.endswith(".nd2")
       else None
       for f in all_files
-      if (f.endswith("_mask.png") or f.endswith(".json") or f.endswith(".tif"))
+      if (
+          f.endswith("_mask.png")
+          or f.endswith(".json")
+          or f.endswith(".tif")
+          or f.endswith(".nd2")
+      )
       and not is_blocked_model_input_name(f)
-      ))
-  
+  ))
+
   # directory to store info from regions calculation
   cht_info = {}
 

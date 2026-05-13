@@ -33,7 +33,8 @@ def compare_instance_seg(y_pred,
                          save_inst_maps: bool = False,                         
                          save_fps_dir = None, 
                          metric_extras: Optional[dict] = None,
-                         ap_region_mask=None):
+                         ap_region_mask=None,
+                         inst_seg_type_for_saving: str = "fps"):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -53,10 +54,10 @@ def compare_instance_seg(y_pred,
                             through CC and FPS proccesses
         metric_extras Optional[dict]: extra key/value pairs appended to each metric row
         ap_region_mask: optional region-of-interest mask(s) used to compute
-                            additional AP/TP/FP/FN metrics inside/outside region.                            
+                            additional AP/TP/FP/FN metrics inside/outside region.                      
+    inst_seg_type_for_saving (str): which instance map to save/visualize when predictions are probabilities.                            
     Output:
         metrics_df (): metrics (ap, tp, fn, fp) in df by threshold and instance seg approach
-            3 approaches: 1. cellpose compute_masks, 2. connected components, 3. cc + watershed formula
     '''
     all_metrics = [] ## where all dictionaries will be appended to
     cell_areas = [] ## all cell areas
@@ -76,6 +77,9 @@ def compare_instance_seg(y_pred,
             iterator = zip(y_pred, img, image_path)
 
     metric_extras = metric_extras or {}
+    if inst_seg_type_for_saving not in {"fps", "connected_comp", "watershed_min_4"}:
+        raise ValueError("inst_seg_type_for_saving must be one of: fps, connected_comp, watershed_min_4")
+      
     if ap_region_mask is not None:
         if is_single_item:
             region_mask_iter = [ap_region_mask]
@@ -293,23 +297,25 @@ def compare_instance_seg(y_pred,
                 
                 if save_inst_maps and mk is None and float(cell_prob) == float(cellprob_thresholds[0]):
                     inst_path = str(Path(im_pth).with_suffix("")) + "_inst.npy"
-                    np.save(inst_path, fps_mask.astype(np.int32, copy=False))
+                    save_map_lookup = {"fps": fps_mask, "connected_comp": cc_label_mask, "watershed_min_4": watershed_mask}
+                    np.save(inst_path, save_map_lookup[inst_seg_type_for_saving].astype(np.int32, copy=False))
                     
-
                 if mk is None:
-                    fps_cellseg = regionprops(fps_mask)
+                    save_map_lookup = {"fps": fps_mask, "connected_comp": cc_label_mask, "watershed_min_4": watershed_mask}
+                    selected_inst = save_map_lookup[inst_seg_type_for_saving]
+                    select_cellseg = regionprops(selected_inst)
                     
                     all_max_feret_diams = []
                     all_min_ax_lens = []
-                    for f in fps_cellseg:
+                    for f in selected_inst:
                         all_max_feret_diams.append(f.feret_diameter_max) 
                         all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
                     sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
                     sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else None
                     avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams) if len(all_max_feret_diams) > 0 else None
                     avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else None
-                    cell_count = len(np.unique(fps_mask)) - 1 
-                    cell_max = np.max(fps_mask)
+                    cell_count = len(np.unique(selected_inst)) - 1 
+                    cell_max = np.max(selected_inst)
                     metric_dict = {
                       "file": img_name,
                       "method": "connected_comp_fps",
@@ -373,7 +379,12 @@ def compare_instance_seg(y_pred,
                             all_metrics.append(metric_row)
                             
         if save_fps_dir is not None:
-            splatter_npy = randomized_label_map(inst_seg if is_instance_label(y_probs) else fps_mask)  # PIL
+            if is_instance_label(y_probs):
+                viz_inst = inst_seg
+            else:
+                save_map_lookup = {"fps": fps_mask, "connected_comp": cc_label_mask, "watershed_min_4": watershed_mask}
+                viz_inst = save_map_lookup[inst_seg_type_for_saving]
+            splatter_npy = randomized_label_map(viz_inst)
             splatter_img = Image.fromarray(splatter_npy, mode="RGB")
             
             base_img = Image.open(im_pth)
@@ -401,8 +412,13 @@ def compare_instance_seg(y_pred,
 
             
             if mk is not None:
-              
-                use_gt_mask = inst_seg if is_instance_label(y_probs) else fps_mask
+
+                if is_instance_label(y_probs):
+                    use_gt_mask = inst_seg
+                else:
+                    save_map_lookup = {"fps": fps_mask, "connected_comp": cc_label_mask, "watershed_min_4": watershed_mask}
+                    use_gt_mask = save_map_lookup[inst_seg_type_for_saving]
+
                 ## now trying to put in overlay of tp,fp,fn w/ boudning box etc
                 map_tp_fp_fn(
                     gt_masks=use_gt_mask,

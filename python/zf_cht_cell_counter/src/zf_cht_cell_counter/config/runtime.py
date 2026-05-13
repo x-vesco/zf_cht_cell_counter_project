@@ -184,6 +184,7 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             cht_nd2_chan=getattr(args, "cht_nd2_chan", None),
             hspc_nd2_chan=getattr(args, "hspc_nd2_chan", None),            
         )
+        roi_dfs.append(roi_df)
         
     roi_dfs = [df for df in roi_dfs if df is not None and len(df) > 0]
     return pd.concat(roi_dfs, ignore_index=True) if roi_dfs else None

@@ -210,6 +210,7 @@ def run_hspc_for_split(
         ext_interest=ext_interest,
         save_inst_maps=bool(getattr(args, "save_inst_npy", False)),
         roi_meta_df=roi_meta_df,
+        debug=True,
     )
 
     ## optional: if stitched inst-vs-seg comparison is requested and patch _seg labels
@@ -239,7 +240,8 @@ def run_hspc_for_split(
                 aug_type=cfg.hspc.aug_type,
                 cutoff=cfg.geometry.cutoff,
                 ninety_five_perc_area = use_cell_p95,
-                roi_meta_df=val_roi_meta
+                roi_meta_df=val_roi_meta,
+                debug=True,
                 )
             
     return Path(cellcounts_csv)

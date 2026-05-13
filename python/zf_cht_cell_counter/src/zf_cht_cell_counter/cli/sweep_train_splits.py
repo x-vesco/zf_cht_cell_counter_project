@@ -53,6 +53,7 @@ TRAIN_DEFAULTS = {
     "post_proc_rescale": None,
     "implementation": "Unet",
     "starting_model_hparams_only": False,    
+    "output_mode": "png",
 }
 
 TRAIN_BOOL_KEYS = {
@@ -217,7 +218,6 @@ def _default_train_kwargs(exp: Dict[str, Any],
         else:
             has_split_dirs = all((root_dir / split).is_dir() for split in ("train", "test"))
             auto_patch_dir = root_dir / "patches"
-            if auto_patch_dir.is_dir():
             if (not has_split_dirs) and auto_patch_dir.is_dir():
                 root_dir = auto_patch_dir
 
@@ -643,6 +643,7 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
             variant_exp["starting_model"] = variant["starting_model"]
             variant_exp["starting_model_hparams_only"] = _to_bool(variant.get("starting_model_hparams_only", False))
             variant_exp["starting_model"] = None if variant_exp["starting_model_hparams_only"] else source_model_ref
+            variant_exp["exclude_rootnames"] = _as_list(variant.get("exclude_rootnames", []))            
             if mask_type == "tail":
                 print(
                     "DEBUG variant:",
@@ -656,6 +657,44 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
                 result = {"exp_name": exp_name, "combo_idx": combo_idx, "variant_name": variant_name, **combo, **tail_result}
                 rows.append(result)
                 continue
+
+            if mask_type == "hspc":
+                if dry_run:
+                    result = {
+                        "exp_name": exp_name,
+                        "combo_idx": combo_idx,
+                        "variant_name": variant_name,
+                        **combo,
+                        "best_model_path": None,
+                        "best_test_loss": None,
+                        "best_score": None,
+                        "best_threshold": None,
+                    }
+                    rows.append(result)
+                    continue
+                from zf_cht_cell_counter.deployed_loops.train import train_unet
+                train_kwargs = _default_train_kwargs(
+                    variant_exp,
+                    combo,
+                    create_dirs=True,
+                    run_tag=run_tag,
+                )
+                best_model = Path(train_unet(**train_kwargs)).expanduser().resolve()
+                run_meta = _read_run_json(best_model)
+                result = {
+                    "exp_name": exp_name,
+                    "combo_idx": combo_idx,
+                    "variant_name": variant_name,
+                    **combo,
+                    "best_model_path": str(best_model),
+                    "best_test_loss": run_meta.get("best_test_loss"),
+                    "best_score": run_meta.get("best_score"),
+                    "best_threshold": run_meta.get("best_threshold"),
+                    "mask_type": "hspc",
+                    "root_dir": str(train_kwargs["root_dir"]),
+                }
+                rows.append(result)
+                continue              
 
             if dry_run:
                 result = {

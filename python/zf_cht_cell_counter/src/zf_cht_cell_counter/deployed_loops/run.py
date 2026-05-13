@@ -29,6 +29,7 @@ from zf_cht_cell_counter.postproc.mask_resize import gen_original_dimension_mask
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.training.losses import compute_pos_weight
 from zf_cht_cell_counter.deployed_loops.train import dice_coefficient
+from zf_cht_cell_counter.deployed_loops.helper_fxn import run_model_with_postproc_rescale
 
 from zf_cht_cell_counter.utils.measure_compute import (
     start_inference_record,
@@ -58,7 +59,9 @@ def test_unet(model_path,
               validation = False,
               nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
               nd2_rgb_index: Optional[str] = "GB",
-              post_proc_rescale: Optional[int] = None
+              post_proc_rescale: Optional[int] = None,
+              output_mode: str = "png",
+              f1_inst_seg_type: str = "fps",              
               ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -147,7 +150,8 @@ def test_unet(model_path,
         train_transform=False,  # no augmentations for test
         rgb_to_grey=rgb_to_grey,
         nd2_chan=nd2_chan,
-        nd2_rgb_index=nd2_rgb_index
+        nd2_rgb_index=nd2_rgb_index,
+        output_mode=output_mode,
         )
 
     test_loader = DataLoader(
@@ -219,41 +223,17 @@ def test_unet(model_path,
                 mask_int = mask
                 mask = mask.to(torch.float32)
                 mask = (mask > 0).float().to(device) 
-                y_pred = model(img)
                 
             elif mask_type == "tail":
                 mask = mask.float().to(device)
-
-                B, C, H_before, W_before = img.shape ## getting old dimensions
-                assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
-          
-                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                    assert isinstance(post_proc_rescale, int)
-                    og_size = (post_proc_rescale, post_proc_rescale)
-            
-                    img_in = F.interpolate(
-                        img,
-                        size=og_size,    # (H_model, W_model)
-                        mode="bilinear",
-                        align_corners=False,
-                    )
-                else:
-                    img_in = img
-            
-                y_pred_small = model(img_in)  ## run model on "small"
-                
-                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                    ## bilinear bc logits probs
-                    y_pred = F.interpolate(
-                        y_pred_small,
-                        size=(H_before, W_before),
-                        mode="bilinear",
-                        align_corners=False,
-                    )
-                else:
-                    y_pred = y_pred_small
             else:
                 print(f"Mask type: {mask_type} must be hspc or tail")
+
+            y_pred = run_model_with_postproc_rescale(
+                model=model,
+                img=img,
+                post_proc_rescale=post_proc_rescale,
+            )
         
             if mask_type == "hspc":
                 cht_binary = cht_binary.float().to(device)
@@ -293,7 +273,9 @@ def test_unet(model_path,
                                       ninety_five_perc_area=ninety_five_perc_area, 
                                       rgb_to_grey = rgb_to_grey,
                                       save_prob_maps = True,
-                                      save_fps_dir = None)
+                                      save_fps_dir = None,
+                                      inst_seg_type_for_saving = f1_inst_seg_type
+                                      )                         
 
                 ap_dfs.append(ap_metrics_df)
                 
@@ -301,8 +283,7 @@ def test_unet(model_path,
                     rows = ap_metrics_df.loc[
                         (ap_metrics_df["cellprob_threshold"] == t) &
                         (np.isclose(ap_metrics_df["threshold"], 0.5)) &
-                        (ap_metrics_df["inst_seg_type"] == "fps"),
-                        :
+                        (ap_metrics_df["inst_seg_type"] == f1_inst_seg_type),                        :
                     ]
                     tp_col = "tp"
                     fp_col = "fp"
@@ -387,22 +368,12 @@ def test_unet(model_path,
             for (img, mask, image_path, padding, wh_og_dim, cht_binary, wgt_map) in tqdm(test_loader, desc="Per-image @ best_t"):
                 img = img.float().to(device)
                 mask = mask.float().to(device)
-        
-                # forward (same logic you already use)
-                B, C, H_before, W_before = img.shape
-                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                    og_size = (int(post_proc_rescale), int(post_proc_rescale))
-                    img_in = F.interpolate(img, size=og_size, mode="bilinear", align_corners=False)
-                else:
-                    img_in = img
-        
-                y_pred_small = model(img_in)
-        
-                if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                    y_pred = F.interpolate(y_pred_small, size=(H_before, W_before), mode="bilinear", align_corners=False)
-                else:
-                    y_pred = y_pred_small
-        
+                y_pred = run_model_with_postproc_rescale(
+                    model=model,
+                    img=img,
+                    post_proc_rescale=post_proc_rescale,
+                )
+
                 # padding tensors
                 lefts, tops, rights, bottoms = padding[0], padding[1], padding[2], padding[3]
                 for i in range(img.shape[0]):
@@ -451,7 +422,9 @@ def run_unet(model_path,
              nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
              nd2_rgb_index: Optional[str] = "GB",
              rgb_to_grey: str = "rgb",
-             save_inst_maps: bool = False,             
+             save_inst_maps: bool = False,    
+             output_mode: str = "png",
+             f1_inst_seg_type: str = "fps",             
              ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -513,7 +486,9 @@ def run_unet(model_path,
                                   cutoff_large = None,
                                   nd2_chan = nd2_chan,
                                   nd2_rgb_index = nd2_rgb_index, 
-                                  rgb_to_grey = rgb_to_grey)
+                                  rgb_to_grey = rgb_to_grey,
+                                  output_mode = output_mode,            
+                                  )
                                   
     inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)
 
@@ -543,35 +518,11 @@ def run_unet(model_path,
 
             processed_images.extend([str(p) for p in path])
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
-            B, C, H_before, W_before = img.shape ## getting old dimensions
-            assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
-            
-            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                assert isinstance(post_proc_rescale, int)
-                og_size = (post_proc_rescale, post_proc_rescale)
-        
-                img_in = F.interpolate(
-                    img,
-                    size=og_size,    # (H_model, W_model)
-                    mode="bilinear",
-                    align_corners=False,
-                )
-            else:
-                img_in = img
-        
-            y_pred_small = model(img_in)  ## run model on "adjusted" images
-            
-            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                ## bilinear bc logits probs
-                y_pred = F.interpolate(
-                    y_pred_small,
-                    size=(H_before, W_before),
-                    mode="bilinear",
-                    align_corners=False,
-                )
-            else:
-                y_pred = y_pred_small
-
+            y_pred = run_model_with_postproc_rescale(
+                model=model,
+                img=img,
+                post_proc_rescale=post_proc_rescale,
+            )
             ap_metrics_df, _, _ = compare_instance_seg(y_pred=y_pred, 
                                   img=img, 
                                   mask=None, 
@@ -587,6 +538,7 @@ def run_unet(model_path,
                                   rgb_to_grey = rgb_to_grey,
                                   save_inst_maps = save_inst_maps,                                  
                                   save_fps_dir = None,
+                                  inst_seg_type_for_saving = f1_inst_seg_type,                                  
                                   )
             ap_dfs.append(ap_metrics_df)
         metrics_df = pd.concat(ap_dfs)    
@@ -597,36 +549,11 @@ def run_unet(model_path,
             processed_images.extend([str(p) for p in paths])
             
             img = img.float().to(device) ## (B, C, H_orig, W_orig)
-            
-            B, C, H_before, W_before = img.shape ## getting old dimensions
-            assert H_before == W_before, f"H:{H_before}W:{W_before} tail rescaled images must be equal"
-            
-            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                assert isinstance(post_proc_rescale, int)
-                og_size = (post_proc_rescale, post_proc_rescale)
-        
-                img_in = F.interpolate(
-                    img,
-                    size=og_size,    # (H_model, W_model)
-                    mode="bilinear",
-                    align_corners=False,
-                )
-            else:
-                img_in = img
-        
-            y_pred_small = model(img_in)  ## run model on "small"
-            
-            if post_proc_rescale is not None and int(post_proc_rescale) != int(H_before):
-                ## bilinear bc logits probs
-                y_pred = F.interpolate(
-                    y_pred_small,
-                    size=(H_before, W_before),
-                    mode="bilinear",
-                    align_corners=False,
-                )
-            else:
-                y_pred = y_pred_small
-
+            y_pred = run_model_with_postproc_rescale(
+                model=model,
+                img=img,
+                post_proc_rescale=post_proc_rescale,
+            )            
             gen_original_dimension_mask_batchwise(y_pred = y_pred, 
                                                         paths = paths, 
                                                         padding = padding, 

@@ -27,7 +27,7 @@ def assemble_prob_maps(
     rgb_to_grey: str = "stdgreyconv",
     aug_type: str = "original",
     cutoff: Optional[int] = None,
-    roi_meta: Optional[Dict[str, Any]] = None,
+    roi_meta: Optional[pd.Series | dict[str, Any]] = None,
     ):
                          
     if large_img_filepath is None and roi_meta is None:
@@ -336,7 +336,8 @@ def assemble_probs_per_dir(image_dir: Optional[str],
                            rgb_to_grey: str = "rgb",
                            cutoff: Optional[int] = None,
                            save_inst_maps: bool = False,
-                           roi_meta_df: Optional[Union[str, Path, pd.DataFrame]] = None):
+                           roi_meta_df: Optional[Union[str, Path, pd.DataFrame]] = None,
+                           debug: bool = False):
     '''
     args:
     image_dir (str) : path to a crop_and_rotated directory with all full-size images
@@ -369,6 +370,12 @@ def assemble_probs_per_dir(image_dir: Optional[str],
         os.makedirs(target_dir, exist_ok = True)
 
     root_samples_name = os.path.basename(os.path.dirname(image_dir))
+    if debug:
+        print(f"[assemble_probs_per_dir] image_dir={image_dir}")
+        print(f"[assemble_probs_per_dir] patch_dir={patch_dir}")
+        print(f"[assemble_probs_per_dir] target_dir={target_dir}")
+        print(f"[assemble_probs_per_dir] validation={validation}, ext_interest={ext_interest}, aug_type={aug_type}")
+    
     if str(second_target_root).endswith(("validation", "crop_and_rotated", "patches")):
         if metric_save_name is None:
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
@@ -379,32 +386,28 @@ def assemble_probs_per_dir(image_dir: Optional[str],
         if metric_save_name is None:
             metric_save_name = (f"{root_samples_name}_cellcounts_{date_mm_dd_yyyy}.csv")
         metric_output_csv = os.path.join(target_dir, metric_save_name)
-          
+
     if roi_meta_df is not None:
         if isinstance(roi_meta_df, (str, Path)):
             roi_df = pd.read_csv(roi_meta_df)
         elif isinstance(roi_meta_df, pd.DataFrame):
             roi_df = roi_meta_df.copy()
         else:
-            raise TypeError("roi_meta_df must be path or pandas DataFrame")
+            raise TypeError("roi_meta_df must be a path or pandas DataFrame")
         if "root_name" not in roi_df.columns:
-            raise ValueError("roi_meta_df must include 'root_name' column")
-        iterator = []
-        for _, row in roi_df.iterrows():
-            root_name = str(row["root_name"])
-            img = image_lookup.get(root_name)
-            if img is None:
-                raise FileNotFoundError(
-                    f"ROI metadata has root_name={root_name!r}, but no matching image was found."
-                )
-            iterator.append((root_name, img, dict(row)))
+            raise ValueError("roi_meta_df must include a 'root_name' column")
+        iterator = [
+            (str(row["root_name"]), None, row.to_dict())
+            for _, row in roi_df.iterrows()
+        ]          
+        if debug:
+            print(f"[assemble_probs_per_dir] roi_meta_df rows={len(roi_df)}")        
     else:
         images = sorted(
             f for f in os.listdir(image_dir)
             if f.lower().endswith((".nd2", ".png", ".npy"))
               and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
             and not is_blocked_model_input_name(f)
-            and os.path.splitext(f)[0] not in self.exclude_root_names                
         )      
         iterator = [
             (Path(img).stem, img, None)
@@ -417,7 +420,11 @@ def assemble_probs_per_dir(image_dir: Optional[str],
     all_img_paths = []
     all_cht_masks = []
     ## these are root_names for roi_meta_df
-    for root_name, img, roi_meta in iterator:
+    if debug:
+        print(f"[assemble_probs_per_dir] iterator length={len(iterator)}")
+    for idx, (root_name, img, roi_meta) in enumerate(iterator):
+        if debug:
+            print(f"[assemble_probs_per_dir] processing {idx+1}/{len(iterator)} root={root_name} img={img}")      
         output = assemble_prob_maps(
             large_img_filepath=img,
             large_img_dir=image_dir,
@@ -433,6 +440,10 @@ def assemble_probs_per_dir(image_dir: Optional[str],
         )                        
         if output is None:
             print(f"No patches for {img}")
+            if debug:
+                patch_hits = [nm for nm in os.listdir(patch_dir) if nm.startswith(f"{root_name}_p") and nm.endswith(ext_interest)]
+                print(f"[assemble_probs_per_dir] expected patch pattern {root_name}_p*{ext_interest}, matches={len(patch_hits)}")
+                
         elif len(output) == 5:
             prob_np, img_np, hspcs_np, img_path, cht_mask_np = output
             all_hspcs.append(hspcs_np)

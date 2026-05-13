@@ -207,7 +207,13 @@ def build_parser():
             "Default: 'GR' means ND2 ch0->Green, ch1->Red. "
         ),
     )
-    
+    parser.add_argument(
+        '--f1_inst_seg_type',
+        type=str,
+        choices=['fps', 'connected_comp'],
+        default='fps',
+        help='Instance-seg variant used for HSPC threshold F1 selection during training/testing.',
+    )    
     return parser
   
 ## may just have people install the app for labelme https://labelme.io/docs/install-labelme-app
