@@ -1,4 +1,5 @@
 import os
+import re
 import math
 import random
 from pathlib import Path
@@ -23,6 +24,25 @@ from zf_cht_cell_counter.utils.image_io import (
                                                
 from zf_cht_cell_counter.utils.nd2 import _require_nd2, resolve_nd2_rgb_to_grey
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+
+_PATCH_SUFFIX_RE = re.compile(r"_p\d+$", flags=re.IGNORECASE)
+
+def _canonical_rootname(path_like: str) -> str:
+    """
+    Normalize a filename/root/path to a canonical exclusion key.
+    Examples:
+      root_name -> root_name
+      root_name.png -> root_name
+      /x/y/root_name_p12.png -> root_name
+      root_name_p03_seg.npy -> root_name
+    """
+    stem = Path(str(path_like)).stem
+    for suffix in ("_mask", "_seg", "_weight", "_norm", "_probs", "_inst"):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    stem = _PATCH_SUFFIX_RE.sub("", stem)
+    return stem
 
 def size_filter(path, cutoff_small, cutoff_large, direction):
     """
@@ -67,13 +87,17 @@ class InferenceDataset(Dataset):
                 nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
                 nd2_rgb_index: Optional[str] = "GR",
                 output_mode: str = "png",                
-                rgb_to_grey: str = "rgb"):
+                rgb_to_grey: str = "rgb",
+                exclude_rootnames: Optional[Sequence[str]] = None):
       
         self.image_dir = image_dir
         self.nd2_chan = nd2_chan
         self.nd2_rgb_index = nd2_rgb_index
         self.rgb_to_grey = rgb_to_grey
-        self.output_mode = output_mode        
+        self.exclude_root_names = {
+            _canonical_rootname(n) for n in (exclude_rootnames or []) if n is not None
+        }
+        self.output_mode = output_mode    
         self.aug_type = aug_type ## adding in augmentation type 
         if self.nd2_chan is not None and self.nd2_rgb_index is not None:
             self.output_mode = "npy"
@@ -221,7 +245,8 @@ class InferenceDataset(Dataset):
                 or is_blocked_model_input_name(fname)
             ):
                 continue
-              
+            if _canonical_rootname(fname) in self.exclude_root_names:
+                continue
             base, ext = os.path.splitext(fname)
             ext = ext.lower()
             if ext == ".nd2":
@@ -323,7 +348,9 @@ class TailDataset(Dataset):
         if self.nd2_chan is not None and self.nd2_rgb_index is not None:
             self.output_mode = "npy"   
             print(f"NEW OUTPUT MODE {self.output_mode}")
-        self.exclude_root_names = set(exclude_rootnames or [])
+        self.exclude_root_names = {
+            _canonical_rootname(n) for n in (exclude_rootnames or []) if n is not None
+        }
         self.rgb_to_grey = rgb_to_grey
         if self.mask_type == "hspc" and self.rgb_to_grey == "rgb":
             self.rgb_to_grey = "none"        
@@ -396,7 +423,7 @@ class TailDataset(Dataset):
         nd2_files = sorted(
             f for f in all_files
             if f.lower().endswith(".nd2")
-            and os.path.splitext(f)[0] not in self.exclude_root_names
+            and _canonical_rootname(f) not in self.exclude_root_names
         )
         print(f"output_mode: {self.output_mode}")    
         if self.output_mode == "png":
@@ -412,8 +439,8 @@ class TailDataset(Dataset):
             if f.lower().endswith(allowed_exts)
             and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy", "_probs.npy"))
             and not is_blocked_model_input_name(f)
-            and os.path.splitext(f)[0] not in self.exclude_root_names
-        )
+            and _canonical_rootname(f) not in self.exclude_root_names
+            )
 
         if self.nd2_chan is not None and self.nd2_rgb_index is not None:
             # ND2 files are decoded through the ND2 path; all other files use regular image loading.

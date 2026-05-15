@@ -53,9 +53,23 @@ def build_parser() -> argparse.ArgumentParser:
                                 defaults to NoneType''')
     parser.add_argument('--name_of_annotator', type=str, default="Unknown",
                         help='Name of annotator of cell-counter that created .rois')                                
-    parser.add_argument('--json_path', type=str, default=Path.cwd(),
+    parser.add_argument('--json_path', type=str, default=None,
                         help='''If --img_type == "self_trained" need to provide full path to train_zebrafish_counter_mm_dd_yyyy.json 
                                       note: please make sure .json and model paths (_ckpt.pth) in this file are current if have been moved''')
+    parser.add_argument('--alt_json', type=str, default=None,
+                        help='Optional self_trained config JSON using global-style keys (manifest_*, model_*).')
+    parser.add_argument('--hspc_manifest_json', type=str, default=None,
+                        help='Optional: explicit HSPC manifest JSON for self_trained/advanced runs.')
+    parser.add_argument('--cht_manifest_json', type=str, default=None,
+                        help='Optional: explicit CHT manifest JSON for self_trained/advanced runs.')
+    parser.add_argument('--between_manifest_json', type=str, default=None,
+                        help='Optional: explicit CHT-between manifest JSON for split/full-image runs.')
+    parser.add_argument('--large_cht_manifest_json', type=str, default=None,
+                        help='Optional: explicit large-CHT manifest JSON for split/full-image runs.')
+    parser.add_argument('--cutoff_override', type=str, default=None,
+                        help='Optional geometry cutoff override. Accepts int (e.g. 900) or two ints (e.g. 700,1200).')
+    parser.add_argument('--manifests_json', type=str, default=None,
+                        help='Optional reproducible manifest config JSON with keys like hspc/cht/between/large/cutoff(s)/cutoff_manifest_json.')    
     parser.add_argument('--batch_size', type=int, default=1,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
     parser.add_argument('--cht_nd2_chan', type=str, default=None, choices = ["R", "G", "B", "GREY"], 
@@ -173,8 +187,6 @@ def cli(args: argparse.Namespace) -> int:
         finalize_and_export_cellcounts,
         compare_inst_seg_in_stitched,
         clear_existing_cht_masks,
-        compare_inst_seg_in_stitched,
-        clear_existing_cht_masks,        
     )
     from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
 

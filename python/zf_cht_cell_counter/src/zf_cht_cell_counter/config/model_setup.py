@@ -164,9 +164,40 @@ def pipeline_manifest_creator(
     #  run_unet style selection by img_type
     if img_type:
         if img_type == "self_trained":
-            d["bundle_json"] = getattr(args, "json_path", None)
-            d["manifest_hspc"] = getattr(args, "json_path", None)
-            d["manifest_cht"]  = getattr(args, "json_path", None)
+            alt_json = getattr(args, "alt_json", None)
+            if alt_json is not None:
+                alt_dict = _read_json(Path(alt_json).expanduser().resolve())
+                d.update({
+                    "manifest_hspc": alt_dict.get("manifest_hspc"),
+                    "manifest_cht": alt_dict.get("manifest_cht"),
+                    "model_hspc": alt_dict.get("model_hspc"),
+                    "model_cht": alt_dict.get("model_cht"),
+                    "model_cht_large": alt_dict.get("model_cht_large"),
+                    "model_cht_between": alt_dict.get("model_cht_between"),
+                })
+                return d
+
+            manifests_json = getattr(args, "manifests_json", None)
+            manifests_dict = {}
+            if manifests_json is not None:
+                manifests_dict = _read_json(Path(manifests_json).expanduser().resolve())
+
+            bundle_json = getattr(args, "json_path", None)
+            hspc_manifest_json = getattr(args, "hspc_manifest_json", None) or manifests_dict.get("hspc_manifest_json")
+            cht_manifest_json = getattr(args, "cht_manifest_json", None) or manifests_dict.get("cht_manifest_json")
+            between_manifest_json = getattr(args, "between_manifest_json", None) or manifests_dict.get("between_manifest_json")
+            large_cht_manifest_json = getattr(args, "large_cht_manifest_json", None) or manifests_dict.get("large_cht_manifest_json")
+
+            d["bundle_json"] = bundle_json
+            d["manifest_hspc"] = hspc_manifest_json or bundle_json
+            if between_manifest_json is not None or large_cht_manifest_json is not None:
+                d["manifest_cht"] = {
+                    "small": cht_manifest_json or bundle_json,
+                    "between": between_manifest_json,
+                    "large": large_cht_manifest_json,
+                }
+            else:
+                d["manifest_cht"] = cht_manifest_json or bundle_json
             return d
 
         if img_type == "keyence":
@@ -497,9 +528,11 @@ def load_pipeline_cfg(
     # CHT manifest could be split dict or single
     if isinstance(spec.get("manifest_cht"), dict):
         cht_manifest_json = spec["manifest_cht"]["small"]
+        between_cht_manifest_json = spec["manifest_cht"].get("between")        
         large_cht_manifest_json = spec["manifest_cht"].get("large")
     else:
         cht_manifest_json = spec["manifest_cht"]
+        between_cht_manifest_json = None        
         large_cht_manifest_json = None
     
     if cht_manifest_json is not None:
@@ -507,12 +540,13 @@ def load_pipeline_cfg(
                                                   model_root = MODEL_ROOT,
                                                   hf_id = HF_ID,
                                                   hf_repo = HF_REPO)
+    print(f"hspc_manifest_json{hspc_manifest_json}")
     if hspc_manifest_json is not None:
         hspc_manifest_cache_json =get_cached_file(model_pth = hspc_manifest_json,
                                                   model_root = MODEL_ROOT,
                                                   hf_id = HF_ID,
                                                   hf_repo = HF_REPO)
-                                                  
+    print(f"hspc_manifest_cache_json{hspc_manifest_cache_json}")
     if large_cht_manifest_json is not None:
         large_cht_manifest_cache_json = get_cached_file(model_pth = large_cht_manifest_json,
                                                                     model_root = MODEL_ROOT,
@@ -523,6 +557,46 @@ def load_pipeline_cfg(
         hspc_manifest_json=hspc_manifest_cache_json,
         large_cht_manifest_json=large_cht_manifest_cache_json,
     )
+    cutoff_override = getattr(args, "cutoff_override", None)
+    manifests_json = getattr(args, "manifests_json", None)
+    if cutoff_override is None and manifests_json is not None:
+        md = _read_json(Path(manifests_json).expanduser().resolve())
+        cutoff_override = md.get("cutoff_override")
+        if cutoff_override is None and md.get("cutoff_manifest_json") is not None:
+            cutoff_manifest_path = Path(md["cutoff_manifest_json"]).expanduser().resolve()
+            cutoff_manifest_dict = _read_json(cutoff_manifest_path)
+            cutoff_manifest_val = cutoff_manifest_dict.get("cutoff")
+            if cutoff_manifest_val is None:
+                raise KeyError(f"cutoff_manifest_json missing 'cutoff': {cutoff_manifest_path}")
+            if isinstance(cutoff_manifest_val, (list, tuple)):
+                if len(cutoff_manifest_val) != 2:
+                    raise ValueError("cutoff_manifest_json cutoff list must contain exactly two values [small, large].")
+                cutoff_override = f"{int(cutoff_manifest_val[0])},{int(cutoff_manifest_val[1])}"
+            else:
+                cutoff_override = str(int(cutoff_manifest_val))
+        if cutoff_override is None and ("cutoff_small" in md or "cutoff_large" in md):
+            cutoff_small = md.get("cutoff_small")
+            cutoff_large = md.get("cutoff_large")
+            if cutoff_small is None or cutoff_large is None:
+                raise ValueError("manifests_json cutoff_small/cutoff_large must both be provided when either is set.")
+            cutoff_override = f"{int(cutoff_small)},{int(cutoff_large)}"
+        if cutoff_override is None and "cutoff" in md:
+            cutoff_val = md.get("cutoff")
+            if isinstance(cutoff_val, (list, tuple)):
+                if len(cutoff_val) != 2:
+                    raise ValueError("manifests_json cutoff list must contain exactly two values [small, large].")
+                cutoff_override = f"{int(cutoff_val[0])},{int(cutoff_val[1])}"
+            else:
+                cutoff_override = str(int(cutoff_val))
+    if cutoff_override is not None:
+        cutoff_override = str(cutoff_override).strip()
+        if "," in cutoff_override:
+            parts = [int(x.strip()) for x in cutoff_override.split(",")]
+            if len(parts) != 2:
+                raise ValueError("--cutoff_override with comma must provide exactly two ints (small,large)")
+            geom = GeometryMeta(patch_height=geom.patch_height, cht_final_dim=geom.cht_final_dim, cutoff=(parts[0], parts[1]))
+        else:
+            geom = GeometryMeta(patch_height=geom.patch_height, cht_final_dim=geom.cht_final_dim, cutoff=int(cutoff_override))
 
     if spec.get("model_hspc") is not None:
         hspc_model_cache_json=get_cached_file(model_pth = spec.get("model_hspc"),
@@ -563,6 +637,14 @@ def load_pipeline_cfg(
         load_large = has_usable_cht_large(cht_manifest_dict, "cht_model_large") or (spec.get("model_cht_large") is not None)
 
     alt_cht_model_cache_json = cht_manifest_cache_json
+    between_cht_manifest_cache_json = None
+    if between_cht_manifest_json is not None:
+        between_cht_manifest_cache_json = get_cached_file(
+            model_pth=between_cht_manifest_json,
+            model_root=MODEL_ROOT,
+            hf_id=HF_ID,
+            hf_repo=HF_REPO,
+        )    
     if isinstance(spec["manifest_cht"], dict):
         alt_cht_model_cache_json= get_cached_file(model_pth = spec["manifest_cht"].get("large"),
                                    model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
@@ -573,9 +655,11 @@ def load_pipeline_cfg(
             cht_between_model_cache = get_cached_file(model_pth = spec.get("model_cht_between"),
                                        model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
         cht_between = load_model(kind="cht", name="cht_model_between", 
-                                 manifest_path=alt_cht_model_cache_json,
+                                 manifest_path=between_cht_manifest_cache_json or alt_cht_model_cache_json,
                                  model_path=cht_between_model_cache,
-                                 model_root = MODEL_ROOT, hf_id = HF_ID, hf_repo = HF_REPO)
+                                 model_root = MODEL_ROOT,
+                                 hf_id = HF_ID, 
+                                 hf_repo = HF_REPO)
     if load_large:
         cht_large_model_cache=None
         if spec.get("model_cht_large") is not None:
@@ -646,10 +730,10 @@ def smoke_test_keyence_and_cs():
     for t in ("keyence", "chem_screen", "combined"):
         try:
             smoke_test_one(t)
-            print("✅ success")
+            print("success")
         except Exception as e:
-            print("❌ failed:", repr(e))
-
+            print("failed:", repr(e))
+            
 # run it
 if __name__ == "__main__":
     smoke_test_keyence_and_cs()

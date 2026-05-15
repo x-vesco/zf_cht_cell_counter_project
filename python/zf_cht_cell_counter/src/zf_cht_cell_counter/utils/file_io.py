@@ -7,6 +7,19 @@ from PIL import Image
 
 from zf_cht_cell_counter.preproc.gen_labels import gen_all_labelme
 
+COMMON_DERIVED_SUFFIXES = (
+    "_mask.png",
+    "_norm.npy",
+    "_seg.npy",
+    "_probs.npy",
+    "_full.npy",
+    "_full.png",
+    "_cellseg.png",
+    "_overlap.png",
+    "_flows.tif",
+    "_flows.tiff",
+    "_flows.png",
+)
 
 BLOCKED_IMAGE_SUFFIXES = (
     "_flows.tif",
@@ -17,8 +30,17 @@ BLOCKED_IMAGE_SUFFIXES = (
     "_full.png",
     "_probs.npy",
     "_seg.npy",
+    "_norm.npy",
+    "_full.npy",
+    "_mask.png",
 )
 
+def normalize_to_root_name(name: str) -> str:
+    s = Path(str(name).strip()).name.lower()
+    for suff in sorted(COMMON_DERIVED_SUFFIXES, key=len, reverse=True):
+        if s.endswith(suff):
+            return s[: -len(suff)]
+    return Path(s).stem
 
 def is_blocked_model_input_name(filename: str) -> bool:
     """True when a file should never be treated as a model input image."""
@@ -71,15 +93,16 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
 
     new_dir.mkdir(parents=True, exist_ok=True)
     if tf_dict is not None:
-        iter_filenames = [
-            key
-            for d in tf_dict if isinstance(d, dict)
-            for key, val in d.items()
-            if val is True
-        ]
+        ## find roots
+        selected_roots = {
+            normalize_to_root_name(k)
+            for k, v in tf_dict.items()
+            if comp_true_false(v) is True and str(k).strip()
+        }   
+        
         iter_files = [
-            (old_dir / name) for name in iter_filenames
-            if isinstance(name, (str, Path)) and (old_dir / name).is_file()
+            p for p in old_dir.iterdir()
+            if p.is_file() and normalize_to_root_name(p.name) in selected_roots          
         ]
     else:
         iter_files = [p for p in old_dir.iterdir() if p.is_file()]

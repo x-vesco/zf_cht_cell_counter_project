@@ -35,6 +35,7 @@ def make_config_for_treatments(treatment_list, run_name):
     model_variants = []
 
     for treatment, excluded in exclusions_by_treatment.items():
+      
         model_variants.append({
             "name": f"{treatment}_hspc",
             "mask_type": "hspc",
