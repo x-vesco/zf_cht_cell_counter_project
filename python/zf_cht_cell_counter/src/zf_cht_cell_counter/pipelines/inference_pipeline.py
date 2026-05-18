@@ -57,21 +57,32 @@ def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
         tf_dict = config["files"]
     elif args.specify_images == "config":
         config = {}
-        tf_df = pd.read_csv(img_dir / "zf_counter_config.csv")
-        tf_dict = dict(zip(tf_df["file"], tf_df["useable"]))
-        config["files"] = tf_dict
-        # support either explicit filename column (`file`) or root/stem column (`root_name`)
+        cfg_path = Path(getattr(args, "file_config_path", "") or (img_dir / "zf_counter_config.csv"))
+        read_kwargs = {"sep": None, "engine": "python"} if cfg_path.suffix.lower() in {".tsv", ".txt"} else {}
+        tf_df = pd.read_csv(cfg_path, **read_kwargs)
+        if "useable" not in tf_df.columns and "usable" in tf_df.columns:
+            tf_df = tf_df.rename(columns={"usable": "useable"})
+        if "useable" not in tf_df.columns and "run" in tf_df.columns:
+            tf_df = tf_df.rename(columns={"run": "useable"})
         if "file" not in tf_df.columns and "root_name" in tf_df.columns:
             tf_df = tf_df.copy()
             tf_df["file"] = tf_df["root_name"].astype(str).str.replace(r"\.(png|tif|tiff|jpe?g)$", "", regex=True) + ".png"
-
-        if "useable" not in tf_df.columns and "run" in tf_df.columns:
-            tf_df = tf_df.rename(columns={"run": "useable"})
+        if "useable" not in tf_df.columns:
+            raise ValueError(
+                "Config mode requires a boolean run/useable column. "
+                "Rows missing a true flag are not copied."
+            )
+        if "file" not in tf_df.columns:
+            raise ValueError(
+                "Config mode requires either `file` or `root_name` column to identify images."
+            )
+        tf_dict = dict(zip(tf_df["file"], tf_df["useable"]))
+        config["files"] = tf_dict
         if "root_name" in tf_df.columns:
             tf_df = tf_df[tf_df["root_name"].astype(str).str.lower() != "root_name"]
         if "file" in tf_df.columns:
             tf_df = tf_df[tf_df["file"].astype(str).str.lower() != "file"]
-
+        
     if str(img_dir).endswith((".csv", ".xlsx")):
         config_df = read_image_index(index_path=str(img_dir),
                                                 path_col_name="path",

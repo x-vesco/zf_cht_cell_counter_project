@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional, Literal
 import numpy as np
 import torch
+import tifffile
 
 from torchvision.io import decode_image, ImageReadMode
 import torchvision.transforms as T
@@ -12,6 +13,13 @@ import torchvision.transforms.functional as TF
 
 from zf_cht_cell_counter.utils.nd2 import one_channel_mip_nd2
 TEST_NEW_HSPC_AUG=True
+
+## decode_image alternative
+def decode_tiff(path):
+    arr = tifffile.imread(path)                          # HWC numpy, any bit depth
+    max_val = float(np.iinfo(arr.dtype).max) if np.issubdtype(arr.dtype, np.integer) else 1.0
+    t = torch.from_numpy(arr).permute(2, 0, 1).float() / max_val  # float CHW [0,1]
+    return t
 
 def normalize9999(
     X,
@@ -378,13 +386,17 @@ def load_image_tensor(
         if t.ndim == 2:
             t = t.unsqueeze(0)
         return t, ref_ext
-
-    t = decode_image(path, mode=ImageReadMode.RGB)   # uint8 CHW
-    t = TF.convert_image_dtype(t, torch.float32)     # float 0,1
-    ref_ext = ".png"
     
-    return t, ref_ext
-  
+    elif path_lower.endswith((".tiff", ".tif")):
+        ref_ext = ".tiff"
+        t = decode_tiff(path)
+        return t, ref_ext
+    
+    else:
+        t = decode_image(path, mode=ImageReadMode.RGB)   # uint8 CHW
+        t = TF.convert_image_dtype(t, torch.float32)     # float 0,1
+        ref_ext = ".png"
+        return t, ref_ext  
 def to_uint8_for_pil(x: np.ndarray) -> np.ndarray:
     """
     Returns a numpy array suitable for PIL.Image.fromarray:
@@ -426,4 +438,63 @@ def to_uint8_for_pil(x: np.ndarray) -> np.ndarray:
         if x.shape[-1] != 3:
             raise ValueError(f"Expected last dim 3 for RGB, got {x.shape}")
     return x
+
+## current type of masks we are creating
+MASK_EXTS = (".png", ".npy")
+TAIL_MASK_SUFFIXES = tuple(f"_mask{ext}" for ext in MASK_EXTS)
+
+def find_cht_path(img_base, suffixes=TAIL_MASK_SUFFIXES):
+    """
+    Return the first existing mask path for a given image base.
+    Example candidates:
+      sample_mask.png
+      sample_mask.tif
+      sample_mask.tiff
+      sample_mask.npy
+    """
+    img_base = Path(img_base)
+    candidates = [Path(f"{img_base}{suffix}") for suffix in suffixes]
+    return next((p for p in candidates if p.exists()), None)
+  
+def load_binary_cht(
+    img_base,
+    suffixes=TAIL_MASK_SUFFIXES,
+    dtype=np.uint8,
+    add_channel_dim=False,
+):
+    """
+    Load binary mask from {img_base}_mask.png/.tif/.tiff/.npy.
+
+    If dtype is a torch dtype, returns torch.Tensor.
+    If dtype is a numpy dtype/type, returns np.ndarray.
+
+    Uses foreground = values > 0.
+    """
+    mask_path = find_mask_path(img_base, suffixes=suffixes)
+    if mask_path is None:
+        return None
+    suffix = mask_path.suffix.lower()
+    if suffix == ".npy":
+        mask_np = np.load(mask_path, allow_pickle=False)
+    elif suffix in {".png", ".tif", ".tiff"}:
+        with Image.open(mask_path) as im:
+            mask_np = np.array(im.convert("L"))
+    else:
+        raise ValueError(f"Unsupported mask extension: {mask_path}")
+    if mask_np.ndim == 3:
+        if mask_np.shape[0] == 1:
+            mask_np = mask_np[0]
+        elif mask_np.shape[-1] == 1:
+            mask_np = mask_np[..., 0]
+        else:
+            mask_np = mask_np[..., 0]
+    if mask_np.ndim != 2:
+        raise ValueError(f"Unsupported mask shape for {mask_path}: {mask_np.shape}")
+    mask_bin = mask_np > 0
+    if add_channel_dim:
+        mask_bin = mask_bin[None, :, :]
+    mask_bin = np.ascontiguousarray(mask_bin)
+    if isinstance(dtype, torch.dtype):
+        return torch.from_numpy(mask_bin).to(dtype)
+    return mask_bin.astype(dtype)
 

@@ -55,6 +55,15 @@ def comp_true_false(x):
     if s in {'0','false','no','n','f','off'}: return False
     return None
 
+def _link_or_copy(src: Path, dst: Path) -> None:
+    """Create dst by hardlinking src when possible; fallback to copy2."""
+    if dst.exists():
+        return
+    try:
+        dst.hardlink_to(src)
+    except OSError:
+        shutil.copy2(src, dst)
+        
 def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable"):
     dst = Path(new_dir).expanduser()
     dst.mkdir(parents=True, exist_ok=True)
@@ -72,7 +81,7 @@ def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", fla
             and not dst_pth.exists()
             and pth.suffix.lower() in (".png", ".nd2")
         ):
-            shutil.copy2(pth, dst_pth)
+            _link_or_copy(pth, dst_pth)          
         elif pth.exists() and pth.suffix.lower() in (".tif", ".tiff", ".jpg", ".jpeg"): 
             with Image.open(pth) as im:
                 if im.mode != "RGB":
@@ -115,26 +124,14 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
         ext = file_path.suffix.lower()
         basename = file_path.stem
         dst_path = new_dir / file_path.name
-        if (ext == ".png" or ext == ".nd2") and not dst_path.exists(): ## added nd2 here
+        if (ext in  (".tif", ".tiff", ".jpg", ".jpeg") or ext == ".nd2") and not dst_path.exists(): ## added nd2 here
             if needed_exts:
                 if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
                     continue
-            shutil.copy2(file_path, dst_path)
+            _link_or_copy(file_path, dst_path)
             if needed_exts:
                 for n in needed_exts:
-                    shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
-        elif ext in (".tif", ".tiff", ".jpg", ".jpeg"):
-            if needed_exts:
-                if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
-                    continue
-            try:
-                with Image.open(file_path) as im:
-                    im.save((new_dir / f"{basename}.png"), format="PNG", optimize=True)
-                if needed_exts:
-                    for n in needed_exts:
-                        shutil.copy2((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
-            except Exception as e:
-                print(f"Failed to convert to png {file_path}: {e}")
+                    _link_or_copy((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
     ## now generate _mask.png images from .json for CHT annotations
     gen_all_labelme(str(new_dir))    
 

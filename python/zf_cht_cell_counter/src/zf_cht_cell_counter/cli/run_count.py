@@ -39,7 +39,16 @@ def build_parser() -> argparse.ArgumentParser:
                                       - this config file can be created by first running generate_config.py with --img_dir arg 
                                       - do not use this config choice unless this file has been created 
                                 - none: inference will be ran on all images without figure creation      
-                                  """)                                 
+                                  """)   
+    parser.add_argument(
+        '--file_config_path',
+        type=str,
+        default=None,
+        help=(
+            "Optional path to image selection config (.csv/.tsv/.txt). "
+            "Used when --specify_images config; overrides img_dir/zf_counter_config.csv."
+        ),
+    )
     parser.add_argument('--mode', metavar='mode', type=str, default="full", choices=["full", "tail"],
                         help="""Running mode. Valid values:
                                 - tail: outputs just predicted CHT (img_mask.png) for each region                             
@@ -284,20 +293,6 @@ def cli(args: argparse.Namespace) -> int:
                 )
     
     rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg)
-
-    if args.compare_inst_seg and img_dir.is_dir():
-        src_seg_files = sorted(img_dir.glob("*_seg.npy"))
-        if src_seg_files:
-            missing_seg = [
-                p.name for p in src_seg_files
-                if not (inf_dir / p.name).exists()
-            ]
-            if missing_seg:
-                raise AssertionError(
-                    f"Missing {len(missing_seg)} *_seg.npy files copied from source into inference dir. "
-                    f"First few: {missing_seg[:5]}"
-                )
-    
     # run CHT segmentation
     run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
 

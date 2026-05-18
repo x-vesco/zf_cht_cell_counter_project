@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Union, Literal, Tuple, Mapping
 import json
@@ -57,8 +57,6 @@ def has_usable_cht_large(bundle: Mapping[str, Any],
         return True
     return False
 
-from dataclasses import replace
-
 def override_modelmeta_from_args(meta: ModelMeta, args, *, name: str) -> ModelMeta:
     """
     If a ModelMeta field is None, fill it from args for the corresponding model (cht or hspc).
@@ -78,7 +76,6 @@ def override_modelmeta_from_args(meta: ModelMeta, args, *, name: str) -> ModelMe
     else:
         return meta
 
-    # normalize "none" strings if any slipped through
     def nn(x):
         return None if (isinstance(x, str) and x.lower() == "none") else x
 
@@ -111,9 +108,9 @@ def get_cached_file(
 ) -> Optional[Path]:
     """
     Resolve a model file path by checking:
-      1) the provided path (if exists)
-      2) model_root / filename
-      3) download from Hugging Face Hub into cache
+      the provided path (if exists)
+      model_root / filename
+      download from Hugging Face Hub into cache
 
     Returns:
       Path to resolved file, or None if model_pth is None.
@@ -161,20 +158,13 @@ def pipeline_manifest_creator(
 
     img_type = getattr(args, "img_type", None)
 
-    #  run_unet style selection by img_type
+    #  run_unet style like selection by img_type 
     if img_type:
         if img_type == "self_trained":
             alt_json = getattr(args, "alt_json", None)
             if alt_json is not None:
                 alt_dict = _read_json(Path(alt_json).expanduser().resolve())
-                d.update({
-                    "manifest_hspc": alt_dict.get("manifest_hspc"),
-                    "manifest_cht": alt_dict.get("manifest_cht"),
-                    "model_hspc": alt_dict.get("model_hspc"),
-                    "model_cht": alt_dict.get("model_cht"),
-                    "model_cht_large": alt_dict.get("model_cht_large"),
-                    "model_cht_between": alt_dict.get("model_cht_between"),
-                })
+                d.update(alt_dict)
                 return d
 
             manifests_json = getattr(args, "manifests_json", None)
@@ -222,7 +212,7 @@ def pipeline_manifest_creator(
 
         raise ValueError(f"Unsupported img_type: {img_type!r}")
 
-    # For finetune.py
+    ## this is for training!!! -- bc does not have img_type
     for attr in ("cht_starting_model", "hspc_starting_model"):
         if not hasattr(args, attr):
             raise AttributeError(f"args is missing '{attr}' (did you add it to build_parser?)")
@@ -268,7 +258,7 @@ class GeometryMeta:
 
 @dataclass(frozen=True)
 class PipelineCfg:
-    cht: ModelMeta                 # "small" CHT model
+    cht: ModelMeta # small CHT model
     hspc: ModelMeta
     geometry: GeometryMeta
 
@@ -309,7 +299,6 @@ def load_geometries(
     hspc_manifest_json: Optional[Union[str, Path]],
     large_cht_manifest_json: Optional[Union[str, Path]] = None,
 ) -> GeometryMeta:
-    # --- HSPC: read patch_height (optional) ---
     ph = None
     cfd_small = None
     cutoff_small = None
@@ -319,7 +308,7 @@ def load_geometries(
         ph = hspc_dict.get("patch_height")
         ph = _to_int_or_none(ph, name="patch_height")
 
-    # --- CHT (small): required ---
+    # --- CHT small: required ---
     if cht_manifest_json is not None:
         cht_man = Path(cht_manifest_json).expanduser().resolve()
         cht_dict = _read_json(cht_man)
@@ -359,7 +348,7 @@ def load_geometries(
     if cutoff_large is None:
         raise KeyError(f"{large_cht_man} missing 'cutoff'")
 
-    # When have a large model: cutoffs must be ints (not tuples)
+    # when large model: cutoffs must be ints (not tuples)
     if not isinstance(cutoff_small, int):
         raise TypeError(
             f"small cutoff must be a single int when large model exists, got {cutoff_small!r}"
@@ -454,8 +443,7 @@ def load_model(
         hf_id=hf_id,
         hf_repo=hf_repo,
     )  
-    
-    
+
     ## from now on model paths will save architecture
     arch = local_dict.get("architecture") or "Unet"
 
@@ -532,7 +520,7 @@ def load_pipeline_cfg(
         large_cht_manifest_json = spec["manifest_cht"].get("large")
     else:
         cht_manifest_json = spec["manifest_cht"]
-        between_cht_manifest_json = None        
+        between_cht_manifest_json = None
         large_cht_manifest_json = None
     
     if cht_manifest_json is not None:
@@ -542,10 +530,10 @@ def load_pipeline_cfg(
                                                   hf_repo = HF_REPO)
     print(f"hspc_manifest_json{hspc_manifest_json}")
     if hspc_manifest_json is not None:
-        hspc_manifest_cache_json =get_cached_file(model_pth = hspc_manifest_json,
-                                                  model_root = MODEL_ROOT,
-                                                  hf_id = HF_ID,
-                                                  hf_repo = HF_REPO)
+        hspc_manifest_cache_json = get_cached_file(model_pth = hspc_manifest_json,
+                                                   model_root = MODEL_ROOT,
+                                                   hf_id = HF_ID,
+                                                   hf_repo = HF_REPO)
     print(f"hspc_manifest_cache_json{hspc_manifest_cache_json}")
     if large_cht_manifest_json is not None:
         large_cht_manifest_cache_json = get_cached_file(model_pth = large_cht_manifest_json,
