@@ -7,7 +7,7 @@ from typing import Optional, Union, Tuple, Dict, Any, List
 import numpy as np
 import pandas as pd
 from PIL import Image
-from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, resolve_model_input_path_from_base
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask, load_binary_cht
 from zf_cht_cell_counter.preproc.cht_patching import find_img_strides
@@ -28,6 +28,8 @@ def assemble_prob_maps(
     aug_type: str = "original",
     cutoff: Optional[int] = None,
     roi_meta: Optional[pd.Series | dict[str, Any]] = None,
+    nd2_chan: str = "G",
+    nd2_rgb_index: str = "GR",
     ):
                          
     if large_img_filepath is None and roi_meta is None:
@@ -116,48 +118,36 @@ def assemble_prob_maps(
     img_nps = [] ## for recreating .pngs
     img_norm_nps = [] ## for loading in images for watershed + fps
     for pth in patches:
-        if pth.startswith(large_img_rootname) and pth.endswith(ext_interest):
-            patch_paths.append(pth)
-            img_pth_png = pth.replace(ext_interest, ".png")
-            img_pth_npy = pth.replace(ext_interest, ".npy")
-            patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)
-            img_path_png = os.path.join(patch_dir, img_pth_png)
-            img_path_npy = os.path.join(patch_dir, img_pth_npy)
-            
-            if os.path.exists(img_path_png):
-                img_np = np.array(Image.open(img_path_png))
-                img_for_norm = img_path_png
-            elif os.path.exists(img_path_npy):
-                img_np = np.load(img_path_npy, allow_pickle=False)
-                if img_np.ndim == 3 and img_np.shape[0] in (1, 3) and img_np.shape[-1] not in (1, 3):
-                    img_np = np.transpose(img_np, (1, 2, 0))
-                img_for_norm = img_path_npy
-            else:
-                raise FileNotFoundError(f"Missing patch image for {pth}: expected {img_pth_png} or {img_pth_npy}")
 
             patch_base = os.path.join(patch_dir, pth.replace(ext_interest, ""))
-            cht_seg_np  = load_binary_cht(
+            
+            img_np = path_to_np_rgbconv(
+                path=pth,
+                nd2_rgb_index=nd2_rgb_index,
+                dtype=np.uint8,
+                prefer_norm_npy=False,
+                nd2_channel=nd2_chan,
+                rgb_to_grey="rgb",
+                squeeze=False,
+                aug_type=aug_type
+            )
+            
+            img_norm = path_to_np_rgbconv(
+                path=pth,
+                nd2_rgb_index=nd2_rgb_index,
+                dtype=np.float32,
+                prefer_norm_npy=False,
+                nd2_channel=nd2_chan,
+                rgb_to_grey=rgb_to_grey,
+                squeeze=False,
+                aug_type=aug_type
+            )
+
+            cht_seg_np, cht_path  = load_binary_cht(
                 img_base=patch_base,
                 dtype=np.uint8,
                 add_channel_dim=False,
             )
-
-            ## image normalized according to model's augmentations
-            img_norm = path_to_np_rgbconv(path=img_for_norm,
-                                          rgb_to_grey=rgb_to_grey, 
-                                          aug_type=aug_type)
-            
-            ## now adding in extra dim when doing this
-            if img_np.ndim == 2:
-                img_np = img_np[..., None]   # -> (H, W, 1)
-            elif img_np.ndim == 3:
-                pass  # already good
-            else:
-                raise ValueError(f"Expected 2D or 3D image patch, got shape {img_np.shape}")
-
-            # transposing if 3 dims off
-            if img_norm.ndim == 3 and img_norm.shape[0] in (1, 3):
-                img_norm = np.transpose(img_norm, (1, 2, 0))
 
             cht_seg_np =  max_dim_pad(cht_seg_np) ## make sure are HxW, where H=W
             patch_np = max_dim_pad(patch_np)

@@ -25,11 +25,7 @@ from zf_cht_cell_counter.utils.image_io import (
 )
                                                
 from zf_cht_cell_counter.utils.nd2_io import _require_nd2, resolve_nd2_rgb_to_grey
-from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
-
-## well suipported by PIL
-IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpeg", ".jpg", ".nd2")
-MODEL_INPUT_EXTS = IMAGE_EXTS + (".npy",)
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, _collect_model_input_paths
 
 def _get_spatial_hw(path: str) -> tuple[int, int]:
     """Return image height/width across nd2, npy, and raster images."""
@@ -53,42 +49,6 @@ def _get_spatial_hw(path: str) -> tuple[int, int]:
     with Image.open(path_str) as im:
         w, h = im.size
     return int(h), int(w)
-
-EXT_PRIORITY = {
-    ".nd2": 0,
-    ".png": 1,
-    ".tif": 2,
-    ".tiff": 3,
-    ".jpg": 4,
-    ".jpeg": 5,
-    ".npy": 6,
-}
-
-
-def _collect_model_input_paths(image_dir: str) -> list[str]:
-    files = os.listdir(image_dir)
-    base_to_ext = {}
-
-    for fname in files:
-        if is_blocked_model_input_name(fname):
-            continue
-
-        base, ext = os.path.splitext(fname)
-        ext = ext.lower()
-
-        if ext not in MODEL_INPUT_EXTS:
-            continue
-
-        if (
-            base not in base_to_ext
-            or EXT_PRIORITY[ext] < EXT_PRIORITY[base_to_ext[base]]
-        ):
-            base_to_ext[base] = ext
-
-    return sorted(
-        os.path.join(image_dir, base + ext)
-        for base, ext in base_to_ext.items()
-    )
 
 def _compute_max_hw(paths: list[str]) -> tuple[int, int]:
     max_height, max_width = 0, 0
@@ -226,10 +186,10 @@ class InferenceDataset(Dataset):
       
       img_t, ext = load_image_dynamic(
           path = img_path,
-          nd2_rgb_index=args.nd2_rgb_index,
+          nd2_rgb_index=self.nd2_rgb_index,
           dtype=torch.float32,
           prefer_norm_npy=False,
-          nd2_channel=args.nd2_chan,
+          nd2_channel=self.nd2_chan,
           rgb_to_grey=self.rgb_to_grey,
       )
   
@@ -640,10 +600,10 @@ class TailDataset(Dataset):
         
         img_t, ext = load_image_dynamic(
             path = img_path,
-            nd2_rgb_index=args.nd2_rgb_index,
+            nd2_rgb_index=self.nd2_rgb_index,
             dtype=torch.float32,
             prefer_norm_npy=False,
-            nd2_channel=args.nd2_chan,
+            nd2_channel=self.nd2_chan,
             rgb_to_grey=self.rgb_to_grey
         )
         
@@ -651,7 +611,7 @@ class TailDataset(Dataset):
         mask_type = self.mask_type ## getting mask_type from class
 
         if mask_type == "tail":
-            mask = load_binary_cht(
+            mask, mask_path = load_binary_cht(
                 img_base,
                 img_path=img_path,
                 suffixes=TAIL_MASK_SUFFIXES,
@@ -662,7 +622,7 @@ class TailDataset(Dataset):
             mask_np = _load_seg_mask(mask_path)
             mask_np = np.ascontiguousarray(mask_np, dtype=np.int32)
             mask = torch.from_numpy(mask_np.copy())
-            cht_binary = load_binary_cht(
+            cht_binary, cht_binary_path = load_binary_cht(
               img_base,
               img_path=img_path,
               suffixes=TAIL_MASK_SUFFIXES,

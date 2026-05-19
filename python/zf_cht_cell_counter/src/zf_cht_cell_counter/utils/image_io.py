@@ -6,7 +6,7 @@ from typing import Optional, Literal
 import numpy as np
 import torch
 import tifffile
-
+from PIL import Image
 from torchvision.io import decode_image, ImageReadMode
 import torchvision.transforms as T
 import torchvision.transforms.functional as TF
@@ -20,7 +20,7 @@ TAIL_MASK_SUFFIXES = tuple(f"_mask{ext}" for ext in MASK_EXTS)
 
 ## decode_image alternative
 def decode_tiff(path):
-    arr = tifffile.imread(path)                          # HWC numpy, any bit depth
+    arr = tifffile.imread(path) # HWC numpy, any bit depth
     max_val = float(np.iinfo(arr.dtype).max) if np.issubdtype(arr.dtype, np.integer) else 1.0
     t = torch.from_numpy(arr).permute(2, 0, 1).float() / max_val  # float CHW [0,1]
     return t
@@ -551,7 +551,7 @@ def load_binary_cht(
     """
     mask_path = find_cht_path(img_base, suffixes=suffixes)
     if mask_path is None:
-        return None
+        return None, None
     suffix = mask_path.suffix.lower()
     if suffix == ".npy":
         mask_np = np.load(mask_path, allow_pickle=False)
@@ -574,6 +574,6 @@ def load_binary_cht(
         mask_bin = mask_bin[None, :, :]
     mask_bin = np.ascontiguousarray(mask_bin)
     if isinstance(dtype, torch.dtype):
-        return torch.from_numpy(mask_bin).to(dtype)
-    return mask_bin.astype(dtype)
+        return torch.from_numpy(mask_bin).to(dtype), mask_path
+    return mask_bin.astype(dtype), mask_path
 

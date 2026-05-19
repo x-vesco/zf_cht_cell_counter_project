@@ -4,6 +4,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from PIL import Image
+from pathlib import Path
 
 from skimage.measure import label, regionprops
 from skimage.filters import gaussian, threshold_otsu
@@ -50,9 +51,8 @@ from zf_cht_cell_counter.utils.viz import (
     save_gt_png,
     save_rgb_png
 )
-from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, _collect_model_input_paths
 from zf_cht_cell_counter.utils.nd2_io import load_nd2_mip
-from zf_cht_cell_counter.preproc.datasets import _collect_model_input_paths
 
 ## plotting hyperperams 
 PATCH_CMAP = "tab20"
@@ -394,21 +394,25 @@ def dir_image_proc_cht(root_dir,
   # directory to store info from regions calculation
   cht_info = {}
   
-  img_paths = _collect_model_input_paths(root_dir, use_nd2_only=use_nd2)
+  img_paths = _collect_model_input_paths(root_dir)
   for img_path in img_paths:
 
       img_base = str(Path(img_path).with_suffix(""))
-      if not os.path.exists(seg_cell_path):
-          continue
-      mask_image  = load_binary_cht(
-          img_base=patch_base,
+      seg_cell_path = "f{img_base}_seg.npy"
+      root_name = Path(img_path).stem
+        
+      mask_image, cht_mask_path = load_binary_cht(
+          img_base=img_base,
           dtype=np.uint8,
           add_channel_dim=False,
       )
-      if cht_seg_np is None:
+      if mask_image is None:
+          print("No CHT image found {root_name}")
           continue
-        
-      cell_seg = _load_seg_mask(seg_cell_path)
+
+      cell_seg = None
+      if os.path.exists(seg_cell_path):
+          cell_seg = _load_seg_mask(seg_cell_path)
     
       use_gpu_full = _should_use_gpu_for_full_image(
           gpu_enabled=gpu_enabled,
@@ -518,14 +522,14 @@ def dir_image_proc_cht(root_dir,
                     raise ValueError(f"Image Needs to have 2 or 3 channels but is {img_np.ndim}")
                   
                 mask_image_rot = mask_image[:, ::-1]
-                if os.path.exists(seg_cell_path):
+                if cell_seg is not None:
                     cell_seg_rot = np.fliplr(cell_seg)
                 else:
                     cell_seg_rot = None
             elif -rotation_marigin < rot_angle < rotation_marigin or rot_angle > (360-rotation_marigin):
                 img_np_rot    = img_np
                 mask_image_rot = mask_image
-                if os.path.exists(seg_cell_path):
+                if cell_seg is not None:
                     cell_seg_rot = cell_seg
                 else:
                     cell_seg_rot = None
@@ -538,7 +542,7 @@ def dir_image_proc_cht(root_dir,
                     mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)                  
                 ## make sure still have same integers as before for labelling
                 assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
-                if os.path.exists(seg_cell_path):
+                if cell_seg is not None:
                     if use_gpu_full:
                         cell_seg_rot = _to_cpu(cu_rotate(cp.asarray(cell_seg), rot_angle, center=(x_mask, y_mask), resize=False, order=0, preserve_range=True)).astype(cell_seg.dtype)
                     else:
@@ -558,7 +562,7 @@ def dir_image_proc_cht(root_dir,
                 mask_image_rot = rotate(mask_image, rot_angle, center = (x_mask, y_mask), resize=False, order=0, preserve_range=True).astype(mask_image.dtype)
             ## make sure still have same integers as before for labelling
             assert np.array_equal(np.sort(np.unique(mask_image)), np.sort(np.unique(mask_image_rot))), f"{img_path}\nMask Values are not equal\nBefore rotation: {np.unique(mask_image)}\nAfter rotation: {np.unique(mask_image_rot)}"
-            if os.path.exists(seg_cell_path):
+            if cell_seg is not None:
                 if use_gpu_full:
                     cell_seg_rot = _to_cpu(cu_rotate(cp.asarray(cell_seg), rot_angle, center=(x_mask, y_mask), resize=False, order=0, preserve_range=True)).astype(cell_seg.dtype)
                 else:
@@ -570,20 +574,17 @@ def dir_image_proc_cht(root_dir,
             else:
                 cell_seg_rot = None
 
-        # label connected components in the binary image
-        labels_rot = label(mask_image_rot)
-        
-        # compute region properties for each object using regionprops
-        regions_rot = regionprops(labels_rot)
-        
-        ## find the largest region of cht 
-        cht_region_rot = max(regions_rot, key=lambda r: r.area)
-        minr, minc, maxr, maxc = cht_region_rot.bbox
-        
+        ys, xs = np.where(mask_image_rot > 0)
+        if len(xs) == 0:
+            raise ValueError("mask_image_rot is empty; no foreground pixels found")
+        minr = int(ys.min())
+        maxr = int(ys.max()) + 1
+        minc = int(xs.min())
+        maxc = int(xs.max()) + 1
         # width is limiting dimension -- height needed for crops 
-        width = maxc - minc
         height = maxr - minr
-        
+        width = maxc - minc        
+
         cht_info[root_name] = {
             "img_path": img_path,
             "cht_mask_path": cht_mask_path,
@@ -606,7 +607,7 @@ def dir_image_proc_cht(root_dir,
   
   if cht_final_dim is None:  
       cht_final_dim = max(info["width"] for info in cht_info.values())
-  
+
   print(f"The largest bounding box dimension is {cht_final_dim}")
   half_cht_dim = cht_final_dim // 2
 
@@ -622,12 +623,17 @@ def dir_image_proc_cht(root_dir,
           max_sqr = (math.ceil(max_non_out_height / 16)) * 16
           print(f"Patches dims will be {max_sqr}x{max_sqr}")
           patch_height = max_sqr
+      print(f"ph {patch_height} cht {cht_final_dim}")
       stride_pairs = find_img_strides(img_width = cht_final_dim, patch_height = patch_height, min_prop_overlap = 0.25)
 
   roi_meta_rows = []   # list of dicts
   roi_meta_df = None   # make sure always exists
-  for root_name in root_names:
+  for img_path in img_paths:
+
+      root_name = Path(img_path).stem
+      img_base = str(Path(img_path).with_suffix(""))
       if root_name not in cht_info:
+            print("root_name {root_name} not in cht_info")
             continue
     
       print(f"Unpacking Variables for {root_name}")
@@ -702,7 +708,6 @@ def dir_image_proc_cht(root_dir,
           and (180 - rotation_marigin) < rot_angle < (180 + rotation_marigin)
       )
       rot_angle_true = 0.0 if flip_lr else rot_angle
-  
       roi_meta_rows.append({
                   "root_name": root_name,
                   "flip_lr": bool(flip_lr),
@@ -800,7 +805,6 @@ def dir_image_proc_cht(root_dir,
           )
 
       if print_img:
-          from pathlib import Path
           import matplotlib.pyplot as plt
   
           fig, ax = plt.subplots()

@@ -7,9 +7,9 @@ import pandas as pd
 import shutil
 
 from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
-from zf_cht_cell_counter.utils.nd2_io import export_nd2_channel_mips
 from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
-from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, _collect_model_input_paths
+from zf_cht_cell_counter.preproc.datasets import _get_spatial_hw
 
 def compute_runtime_adjustments(
     args: argparse.Namespace,
@@ -79,42 +79,17 @@ def compute_runtime_adjustments(
     # rescale hint for HSPC inference (you already used this pattern)
     rt["hspc_post_proc_rescale"] = int(adj_ph) if int(adj_ph) != int(base_ph) else None
 
-    # if ND2 mode, you already do special dim export
-    if args.hspc_nd2_chan is not None:
-        rt["adj_cht_final_dim"] = export_nd2_channel_mips(
-            nd2_dir=inf_dir,
-            out_dir=None,
-            nd2_rgb_index=args.nd2_rgb_index
-        )
-        return rt
-
     # else: compute 95th percentile max dimension + scale cht_final_dim
     widths: list[int] = []
-    input_files = sorted(
-        p for p in inf_dir.rglob("*")
-        if p.is_file()
-        and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".npy"}
-        and not is_blocked_model_input_name(p.name)        
-        and not p.name.lower().endswith(("_mask.png", "_mask.npy", "_full.png", "_cellseg.png", "_seg.npy", "_weight.npy", "_norm.npy"))
-        )
-
-    for p in input_files:
-        try:
-            if p.suffix.lower() == ".npy":
-                arr = np.load(p, mmap_mode="r")
-                if arr.ndim == 2:
-                    h, w = arr.shape
-                else:
-                    h, w = arr.shape[:2]
-                widths.append(max(int(h), int(w)))
-            else:
-                with Image.open(p) as im:
-                    widths.append(max(im.size))
-        except Exception:
-            continue
+    paths = _collect_model_input_paths(inf_dir)
+    max_height, max_width = 0, 0
+    for p in paths:
+        h, w = _get_spatial_hw(p)
+        widths.append(w)
 
     if not widths:
         rt["adj_cht_final_dim"] = base_cht_final_dim
+        print("No widths found for inf_dir")
         return rt
 
     max_dim_95 = float(np.percentile(widths, 95))

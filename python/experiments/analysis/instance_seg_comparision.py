@@ -19,7 +19,7 @@ from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_pr
 from zf_cht_cell_counter.eval.metrics import average_precision
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask
-from zf_cht_cell_counter.preproc.datasets import _collect_model_input_paths
+from zf_cht_cell_counter.utils.file_io import _collect_model_input_paths
 
 ## new logic for adding in .nd2 files
 def run_loop(root_dir: str,

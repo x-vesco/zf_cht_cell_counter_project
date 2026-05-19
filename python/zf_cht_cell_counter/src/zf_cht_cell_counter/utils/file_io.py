@@ -3,7 +3,7 @@ from pathlib import Path
 from math import isnan
 import pandas as pd
 from PIL import Image
-
+import os
 
 from zf_cht_cell_counter.preproc.gen_labels import gen_all_labelme
 
@@ -33,6 +33,7 @@ BLOCKED_IMAGE_SUFFIXES = (
     "_norm.npy",
     "_full.npy",
     "_mask.png",
+    "_mask.npy"
 )
 
 def normalize_to_root_name(name: str) -> str:
@@ -55,6 +56,63 @@ def comp_true_false(x):
     if s in {'0','false','no','n','f','off'}: return False
     return None
 
+## well suipported by PIL
+IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpeg", ".jpg", ".nd2")
+MODEL_INPUT_EXTS = IMAGE_EXTS + (".npy",)
+
+EXT_PRIORITY = {
+    ".nd2": 0,
+    ".png": 1,
+    ".tif": 2,
+    ".tiff": 3,
+    ".jpg": 4,
+    ".jpeg": 5,
+    ".npy": 6,
+}
+
+def _collect_model_input_paths(image_dir: str) -> list[str]:
+    files = os.listdir(image_dir)
+    base_to_ext = {}
+    for fname in files:
+        if is_blocked_model_input_name(fname):
+            continue
+        base, ext = os.path.splitext(fname)
+        ext = ext.lower()
+        if ext not in MODEL_INPUT_EXTS:
+            continue
+        if (
+            base not in base_to_ext
+            or EXT_PRIORITY[ext] < EXT_PRIORITY[base_to_ext[base]]
+        ):
+            base_to_ext[base] = ext
+    return sorted(
+        os.path.join(image_dir, base + ext)
+        for base, ext in base_to_ext.items()
+    )
+
+def resolve_model_input_path_from_base(base_path: str) -> str:
+    """
+    Given full path without extension, find best matching image file.
+    using EXT_PRIORITY.
+    """
+    base = str(base_path)
+    candidates = []
+    for ext in MODEL_INPUT_EXTS:
+        p = base + ext
+        if os.path.exists(p):
+            candidates.append(p)
+    if not candidates:
+        raise FileNotFoundError(
+            f"No image found for base {base}. Tried: "
+            + ", ".join(base + ext for ext in MODEL_INPUT_EXTS)
+        )
+    return sorted(
+        candidates,
+        key=lambda p: EXT_PRIORITY[Path(p).suffix.lower()]
+    )[0]
+
+
+## COPYING FUNCTIONS  
 def _link_or_copy(src: Path, dst: Path) -> None:
     """Create dst by hardlinking src when possible; fallback to copy2."""
     if dst.exists():
@@ -63,7 +121,7 @@ def _link_or_copy(src: Path, dst: Path) -> None:
         dst.hardlink_to(src)
     except OSError:
         shutil.copy2(src, dst)
-        
+
 def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable"):
     dst = Path(new_dir).expanduser()
     dst.mkdir(parents=True, exist_ok=True)

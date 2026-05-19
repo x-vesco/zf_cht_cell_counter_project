@@ -307,7 +307,7 @@ def compare_instance_seg(y_pred,
                     
                     all_max_feret_diams = []
                     all_min_ax_lens = []
-                    for f in selected_inst:
+                    for f in select_cellseg:
                         all_max_feret_diams.append(f.feret_diameter_max) 
                         all_min_ax_lens.append(f.minor_axis_length) ## approx lower minimum
                     sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else None
@@ -409,8 +409,7 @@ def compare_instance_seg(y_pred,
             splatter_img.close()
             if mk is None:
                 base_img.close()
-
-            
+    
             if mk is not None:
 
                 if is_instance_label(y_probs):

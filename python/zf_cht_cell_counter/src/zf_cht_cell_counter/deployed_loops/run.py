@@ -150,8 +150,7 @@ def test_unet(model_path,
         train_transform=False,  # no augmentations for test
         rgb_to_grey=rgb_to_grey,
         nd2_chan=nd2_chan,
-        nd2_rgb_index=nd2_rgb_index,
-        output_mode=output_mode,
+        nd2_rgb_index=nd2_rgb_index
         )
 
     test_loader = DataLoader(
@@ -487,7 +486,6 @@ def run_unet(model_path,
                                   nd2_chan = nd2_chan,
                                   nd2_rgb_index = nd2_rgb_index, 
                                   rgb_to_grey = rgb_to_grey,
-                                  output_mode = output_mode,            
                                   )
                                   
     inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)
