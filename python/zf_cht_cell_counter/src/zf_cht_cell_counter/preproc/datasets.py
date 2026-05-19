@@ -64,6 +64,7 @@ EXT_PRIORITY = {
     ".npy": 6,
 }
 
+
 def _collect_model_input_paths(image_dir: str) -> list[str]:
     files = os.listdir(image_dir)
     base_to_ext = {}
