@@ -7,7 +7,7 @@ import pandas as pd
 import shutil
 
 from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
-from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
+from zf_cht_cell_counter.utils.nd2_io import export_nd2_channel_mips
 from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
@@ -175,7 +175,8 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             create_weight_maps=False,
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,
-            rgb_to_grey=cfg.hspc.rgb_to_grey,
+            cht_rgb_to_grey=cfg.cht.rgb_to_grey,
+            hspc_rgb_to_grey=cfg.hspc.rgb_to_grey,
             gpu_enabled=gpu_enabled,
             write_patch_files=write_patch_files,
             output_mode=output_mode,  

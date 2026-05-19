@@ -9,7 +9,7 @@ import pandas as pd
 from PIL import Image
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
-from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask
+from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask, load_binary_cht
 from zf_cht_cell_counter.preproc.cht_patching import find_img_strides
 from skimage.transform import rotate
 from skimage.measure import label, regionprops
@@ -135,16 +135,13 @@ def assemble_prob_maps(
             else:
                 raise FileNotFoundError(f"Missing patch image for {pth}: expected {img_pth_png} or {img_pth_npy}")
 
-            cht_seg_pth_png = pth.replace(ext_interest, "_mask.png")
-            cht_seg_pth_npy = pth.replace(ext_interest, "_mask.npy")
-            if os.path.exists(os.path.join(patch_dir, cht_seg_pth_png)):
-                cht_seg_np = np.array(Image.open(os.path.join(patch_dir, cht_seg_pth_png)).convert("L"))
-            elif os.path.exists(os.path.join(patch_dir, cht_seg_pth_npy)):
-                cht_seg_np = np.load(os.path.join(patch_dir, cht_seg_pth_npy), allow_pickle=False)
-            else:
-                raise FileNotFoundError(f"Missing patch mask for {pth}: expected {cht_seg_pth_png} or {cht_seg_pth_npy}")
-            cht_seg_np = (cht_seg_np >= 128).astype(np.uint8)
-            
+            patch_base = os.path.join(patch_dir, pth.replace(ext_interest, ""))
+            cht_seg_np  = load_binary_cht(
+                img_base=patch_base,
+                dtype=np.uint8,
+                add_channel_dim=False,
+            )
+
             ## image normalized according to model's augmentations
             img_norm = path_to_np_rgbconv(path=img_for_norm,
                                           rgb_to_grey=rgb_to_grey, 
@@ -406,7 +403,7 @@ def assemble_probs_per_dir(image_dir: Optional[str],
         images = sorted(
             f for f in os.listdir(image_dir)
             if f.lower().endswith((".nd2", ".png", ".npy"))
-              and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
+            and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
             and not is_blocked_model_input_name(f)
         )      
         iterator = [
@@ -737,7 +734,7 @@ def rebuild_stitched_from_fullsize(
         else:
             ys, xs = np.nonzero(mask_np > 0)
             if ys.size == 0 or xs.size == 0:
-                raise ValueError(f"Cannot infer center for {root}: _mask.png is empty and no center in geom_config")
+                raise ValueError(f"Cannot infer center for {root}: mask labelling is empty and no center in geom_config")
             center_r = int((int(ys.min()) + int(ys.max())) // 2)
             center_c = int((int(xs.min()) + int(xs.max())) // 2)
             row["center_r"] = center_r

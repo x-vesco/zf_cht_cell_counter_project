@@ -15,20 +15,88 @@ from torchvision.io import decode_image, ImageReadMode
 
 from zf_cht_cell_counter.utils.image_io import (
   _load_seg_mask, 
-  load_image_tensor,
-  rgb_to_one_channel,
+  load_image_dynamic,
   normalize9999,
   apply_photometric_jitter,
   find_cht_path,
   load_binary_cht,
+  MASK_EXTS,
+  TAIL_MASK_SUFFIXES,
 )
                                                
-from zf_cht_cell_counter.utils.nd2 import _require_nd2, resolve_nd2_rgb_to_grey
+from zf_cht_cell_counter.utils.nd2_io import _require_nd2, resolve_nd2_rgb_to_grey
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
 
 ## well suipported by PIL
-IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpeg", ".jpg")
+IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpeg", ".jpg", ".nd2")
+MODEL_INPUT_EXTS = IMAGE_EXTS + (".npy",)
 
+def _get_spatial_hw(path: str) -> tuple[int, int]:
+    """Return image height/width across nd2, npy, and raster images."""
+    path_str = str(path)
+    lower = path_str.lower()
+    if lower.endswith(".nd2"):
+        nd2 = _require_nd2()
+        arr = nd2.imread(path_str)
+        return int(arr.shape[-2]), int(arr.shape[-1])
+    if lower.endswith(".npy"):
+        arr = np.load(path_str, allow_pickle=False)
+        arr = np.asarray(arr)
+        if arr.ndim == 2:
+            return int(arr.shape[0]), int(arr.shape[1])
+        if arr.ndim == 3:
+            if arr.shape[-1] in (1, 3):
+                return int(arr.shape[0]), int(arr.shape[1])
+            if arr.shape[0] in (1, 3):
+                return int(arr.shape[1]), int(arr.shape[2])
+        raise ValueError(f"Unsupported NPY image shape: {arr.shape} for {path_str}")
+    with Image.open(path_str) as im:
+        w, h = im.size
+    return int(h), int(w)
+
+EXT_PRIORITY = {
+    ".nd2": 0,
+    ".png": 1,
+    ".tif": 2,
+    ".tiff": 3,
+    ".jpg": 4,
+    ".jpeg": 5,
+    ".npy": 6,
+}
+
+def _collect_model_input_paths(image_dir: str) -> list[str]:
+    files = os.listdir(image_dir)
+    base_to_ext = {}
+
+    for fname in files:
+        if is_blocked_model_input_name(fname):
+            continue
+
+        base, ext = os.path.splitext(fname)
+        ext = ext.lower()
+
+        if ext not in MODEL_INPUT_EXTS:
+            continue
+
+        if (
+            base not in base_to_ext
+            or EXT_PRIORITY[ext] < EXT_PRIORITY[base_to_ext[base]]
+        ):
+            base_to_ext[base] = ext
+
+    return sorted(
+        os.path.join(image_dir, base + ext)
+        for base, ext in base_to_ext.items()
+    )
+
+def _compute_max_hw(paths: list[str]) -> tuple[int, int]:
+    max_height, max_width = 0, 0
+    for path in paths:
+        h, w = _get_spatial_hw(path)
+        max_height = max(max_height, h)
+        max_width = max(max_width, w)
+    return max_height, max_width
+  
 
 def size_filter(path, cutoff_small, cutoff_large, direction):
     """
@@ -37,32 +105,9 @@ def size_filter(path, cutoff_small, cutoff_large, direction):
     - cutoff_large (int or None): upper cutoff for medium images, or None if only two categories
     - direction (str): "below", "between", or "above"
     """
-    path_str = str(path)
+    h, w = _get_spatial_hw(path)
+    md = max(h, w)
     
-    if path_str.lower().endswith(".nd2"):
-        nd2 = _require_nd2()
-        arr = nd2.imread(path_str)  # (Z, C, Y, X) needed
-        md = max(arr.shape[-2:])    # max(width, height)
-    else:
-        with Image.open(path_str) as im:
-            md = max(im.size)       # max(width, height)
-
-    if direction == "below":
-        return md <= cutoff_small
-
-    elif direction == "between":
-        if cutoff_large is None:
-            raise ValueError("'between' is not valid when cutoff_large is None")
-        return cutoff_small < md <= cutoff_large
-
-    elif direction == "above":
-        if cutoff_large is not None:
-            return md > cutoff_large
-        else:
-            return md > cutoff_small
-    else:
-        raise ValueError(f"Unknown direction: {direction}")
-
 class InferenceDataset(Dataset):
     def __init__(self, 
                 image_dir, 
@@ -92,22 +137,9 @@ class InferenceDataset(Dataset):
                                                                            cutoff_small = cutoff_small, 
                                                                            cutoff_large = cutoff_large, 
                                                                            direction = direction)]
-
-        # finding max value -- will be used to run through segmentation model!!
-        self.max_height = 0
-        self.max_width = 0
-        for path in self.image_paths:
-            path_str = str(path)
-            if self.nd2_chan is not None and self.nd2_rgb_index is not None and path_str.lower().endswith(".nd2"):
-                nd2 = _require_nd2()
-                arr = nd2.imread(path_str)   
-                h, w = arr.shape[-2:]     
-            else:
-                with Image.open(path_str) as img:
-                    w, h = img.size
-            self.max_width  = max(self.max_width,  w)
-            self.max_height = max(self.max_height, h)
-
+          
+        self.max_height, self.max_width = _compute_max_hw(self.image_paths)
+        
         # pad up to nearest multiple of 16
         max_dim = max(self.max_height, self.max_width)
         self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
@@ -164,13 +196,6 @@ class InferenceDataset(Dataset):
           
         wh_og_dim = (width, height)
         padding   = self.correcting_dimensions(img_tens)
-        
-        ## adds even # of pixels on each test image + mask
-        ## saving padding later to use compute_cell_percentage function
-        ## image patch channel conversion
-        if self.adj_rgb_to_grey not in ("none", "rgb") and "global" not in self.aug_type:
-            img_tens = rgb_to_one_channel(img_tens, self.adj_rgb_to_grey)
-      
         img_tensor = TF.pad(img_tens, padding=padding, fill=0)  # [L, T, R, B]
 
         if self.limiting_dim_16 >= 1024:
@@ -180,53 +205,35 @@ class InferenceDataset(Dataset):
             resize_img  = T.Resize((target, target), interpolation=InterpolationMode.BILINEAR)
             # image_tensor is already a Tensor (C,H,W) in [0..1]:
             img_tensor = resize_img(img_tensor)
-            
+        
         if "normalize" in self.aug_type:
             img_tensor = normalize9999(img_tensor, channel_axis=0) # CHW tensor in, CHW tensor out
-        
+      
         return img_tensor, padding, wh_og_dim
 
     def _collect_image_paths(self):
-        nd2_chan  = self.nd2_chan
-        files = os.listdir(self.image_dir)
-        base_to_ext = {}
-
-        ## sorting for .nd2 files
-        if self.nd2_chan is not None and self.nd2_rgb_index is not None:
-
-            image_paths = sorted(
-                os.path.join(self.image_dir, fname)
-                for fname in os.listdir(self.image_dir)
-                if fname.lower().endswith(".nd2")
+        return _collect_model_input_paths(
+            self.image_dir
             )
-            return image_paths
-        ## sorting for all other file types    
-        for fname in files:
-            if is_blocked_model_input_name(fname):
-                continue
-            base, ext = os.path.splitext(fname)
-            ext = ext.lower()
-            if ext not in IMAGE_EXTS:
-                continue
-            if base not in base_to_ext or ext == '.png':
-                base_to_ext[base] = ext
-
-        image_paths = [
-            os.path.join(self.image_dir, base + ext)
-            for base, ext in base_to_ext.items()
-        ]
-        return image_paths
-    
+        
     def __len__(self):
         return len(self.image_paths)
 
     def __getitem__(self, idx):
   
       img_path = str(self.image_paths[idx])
+      
+      img_t, ext = load_image_dynamic(
+          path = img_path,
+          nd2_rgb_index=args.nd2_rgb_index,
+          dtype=torch.float32,
+          prefer_norm_npy=False,
+          nd2_channel=args.nd2_chan,
+          rgb_to_grey=self.rgb_to_grey,
+      )
   
-      img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
       img_base = str(Path(img_path).with_suffix(""))
-        
+    
       img, padding, wh_og_dim = self.segmentation_transform(img_t)
       padding   = torch.tensor(padding,   dtype=torch.int64)  # shape (4,)
       wh_og_dim = torch.tensor(wh_og_dim, dtype=torch.int64)  # shape (2,)
@@ -295,21 +302,9 @@ class TailDataset(Dataset):
         # proccess directory to find input and mask file pairs
         self.file_pairs = self._find_file_pairs()
 
-        self.max_height = 0
-        self.max_width = 0
-        for img_path, _ in self.file_pairs:
-            img_path = str(img_path)
-            if self.nd2_chan is not None and self.nd2_rgb_index is not None and img_path.lower().endswith(".nd2"):
-                nd2 = _require_nd2()
-                arr = nd2.imread(img_path)   
-                h, w = arr.shape[-2:]     
-            else:
-                with Image.open(img_path) as img:
-                    w, h = img.size
-              
-            self.max_width  = max(self.max_width,  w)
-            self.max_height = max(self.max_height, h)
-
+        train_input_paths = [img_path for img_path, _ in self.file_pairs]
+        self.max_height, self.max_width = _compute_max_hw(train_input_paths)
+        
         # get the limiting square dimension rounded up to nearest multiple of 16
         max_dim = max(self.max_height, self.max_width)
         self.limiting_dim_16 = math.ceil(max_dim / 16) * 16
@@ -359,8 +354,8 @@ class TailDataset(Dataset):
         if mask_type == "tail":
             mask_files = {
                 f for f in all_files
-                if f.lower().endswith("_mask.png")
-            }
+                if any(f.lower().endswith(f"_mask{ext}") for ext in MASK_EXTS)
+                }
         elif mask_type == "hspc":
             mask_files = {
                 f for f in all_files
@@ -377,8 +372,8 @@ class TailDataset(Dataset):
             base_path = os.path.join(full_dir, base)
         
             if mask_type == "tail":
-                mask_candidates = [f"{base}_mask{ext}" for ext in MASK_EXTS]
-                mask_file = next((m for m in mask_candidates if m in all_files), None)
+                mask_path = find_cht_path(base_path, suffixes=TAIL_MASK_SUFFIXES)
+                mask_file = os.path.basename(mask_path) if mask_path is not None else None              
             else:  # mask_type == "hspc"
                 mask_file = f"{base}_seg.npy"
         
@@ -455,10 +450,6 @@ class TailDataset(Dataset):
     
         wh_og_dim = (W, H)
     
-        ## image patch channel conversion
-        if self.adj_rgb_to_grey not in ("none", "rgb") and "global" not in self.aug_type:
-            image_patch = rgb_to_one_channel(image_patch, self.adj_rgb_to_grey)
-
         ## needs to be CxHxW
         if mask_patch.ndim == 2:
             mask_patch = mask_patch.unsqueeze(0)
@@ -596,10 +587,6 @@ class TailDataset(Dataset):
     
         wh_og_dim = (W, H)
     
-        ## image patch channel conversion
-        if self.adj_rgb_to_grey not in ("none", "rgb") and "global" not in self.aug_type:
-            image_patch = rgb_to_one_channel(image_patch, self.adj_rgb_to_grey)
-        
         ## needs to be CxHxW
         if mask_patch.ndim == 2:
             mask_patch = mask_patch.unsqueeze(0)
@@ -649,10 +636,18 @@ class TailDataset(Dataset):
             original_idx = idx  # Test data is not augmented
         
         img_path, mask_path = self.file_pairs[original_idx]
-        mask_type = self.mask_type ## getting mask_type from class
         
-        img_t, _ = load_image_tensor(path=img_path, nd2_rgb_index=self.nd2_rgb_index, out_mode="float01")
+        img_t, ext = load_image_dynamic(
+            path = img_path,
+            nd2_rgb_index=args.nd2_rgb_index,
+            dtype=torch.float32,
+            prefer_norm_npy=False,
+            nd2_channel=args.nd2_chan,
+            rgb_to_grey=self.rgb_to_grey
+        )
+        
         img_base = str(Path(img_path).with_suffix(""))
+        mask_type = self.mask_type ## getting mask_type from class
 
         if mask_type == "tail":
             mask = load_binary_cht(

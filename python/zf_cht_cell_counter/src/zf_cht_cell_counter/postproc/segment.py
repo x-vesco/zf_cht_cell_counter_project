@@ -9,6 +9,7 @@ from skimage.measure import regionprops, label as sk_label
 from skimage.feature import peak_local_max
 from skimage.segmentation import watershed, relabel_sequential
 from skimage.morphology import remove_small_objects
+from skimage.filters import gaussian
 
 from scipy.spatial.distance import cdist
 
@@ -99,6 +100,7 @@ def fps_whole_one_img(wshd_mask,
     after_fps_mask, fw, inv = relabel_sequential(after_fps_mask)
     return after_fps_mask        
 
+
 def cc_watershed_cellwise(
     img_np: np.ndarray,
     yb: np.ndarray,
@@ -106,47 +108,51 @@ def cc_watershed_cellwise(
     min_distance: int,
     thr_relative: float = 0.1,
 ):
-    cc = sk_label(yb, return_num=False) ##  connected components
-    out = np.zeros_like(cc, dtype=np.int32) ## output 
-
-    next_id = 1 ## counter for ID
-    sub_to_cc = {}  # optional: map new_id -> original cc label
-
+    cc = sk_label(yb, return_num=False)
+    out = np.zeros_like(cc, dtype=np.int32)
+    img_smooth = gaussian( # smooth once globally
+        img_np.astype(np.float32, copy=False),
+        sigma=1.0,
+        preserve_range=True,
+    )
+    next_id = 1
+    sub_to_cc = {}
     for lab in range(1, int(cc.max()) + 1):
-        region = (cc == lab) ## only where at index
-        if not np.any(region): ## skip if no pixels
+        region = cc == lab
+        if not np.any(region):
             continue
-
-        # only peaks inside this CC
+        roi_area = int(region.sum())
+        roi_radius = np.sqrt(roi_area / np.pi)
+        local_min_distance = max(
+            int(min_distance),
+            int(round(0.5 * roi_radius)),
+        )
         coords = peak_local_max(
-            image=img_np,
+            image=img_smooth,
             labels=region.astype(np.int32),
-            min_distance=min_distance,
+            min_distance=local_min_distance,
             threshold_rel=thr_relative,
             exclude_border=False,
         )
-
-        # if 0 or 1 peak, keep as CC label
         if coords.shape[0] <= 1:
             out[region] = next_id
             sub_to_cc[next_id] = lab
             next_id += 1
             continue
-
-        # many peaks -> watershed split INSIDE THIS CC ONLY
         local_max = np.zeros_like(region, dtype=bool)
         local_max[tuple(coords.T)] = True
         markers = ndi.label(local_max)[0]
-        ws = watershed(-img_np, markers=markers, mask=region)
-        
-        # ws pieces written into new np out w/ new labels
+        ws = watershed(
+            -img_smooth,
+            markers=markers,
+            mask=region,
+        )
         for k in range(1, int(ws.max()) + 1):
             out[ws == k] = next_id
             sub_to_cc[next_id] = lab
             next_id += 1
 
     return out, cc
-
 def segment_cells_watershed_from_probs_rel(
     *,
     img_np: np.ndarray,

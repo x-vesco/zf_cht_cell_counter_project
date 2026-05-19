@@ -6,6 +6,7 @@ import pandas as pd
 import torch
 from datetime import datetime
 from typing import Optional
+from pathlib import Path
 
 from cellpose import dynamics
 
@@ -17,10 +18,9 @@ from scipy.ndimage import distance_transform_edt
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
 from zf_cht_cell_counter.eval.metrics import average_precision
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
-from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, rgb_to_one_channel, normalize9999, _load_seg_mask
-from zf_cht_cell_counter.utils.nd2 import one_channel_mip_nd2
+from zf_cht_cell_counter.utils.image_io import path_to_np_rgbconv, _load_seg_mask
+from zf_cht_cell_counter.preproc.datasets import _collect_model_input_paths
 
-  
 ## new logic for adding in .nd2 files
 def run_loop(root_dir: str,
              output_dir: str,
@@ -28,12 +28,9 @@ def run_loop(root_dir: str,
              img_type: str, 
              save_name: str,
              nd2_rgb_index: Optional[str] = None,
-             nd2_bit_depth: Optional[int] = None,
+             hspc_nd2_chan: Optional[sre] = None,
              ):
                
-    all_files = os.listdir(root_dir)
-    files_by_lower = {f.lower(): f for f in all_files}
-    
     ## monthdayyear str -- first ran on 07-02-2025
     mdy = datetime.now().strftime("%m%d%y")
     ## output path
@@ -43,18 +40,7 @@ def run_loop(root_dir: str,
     output_file = (f"{save_name}_comp_inst_seg_{grandparent_dir}_{mdy}.csv")
     output_csv = os.path.join(output_dir, output_file)
 
-    root_names = sorted({
-        f.removesuffix("_mask.png") if f.endswith("_mask.png")
-        else f.removesuffix("_full.png") if f.endswith("_full.png")
-        else f.removesuffix(".json") if f.endswith(".json")
-        else f.removesuffix(".tif") if f.endswith(".tif")
-        else f.removesuffix(".png") if f.endswith(".png")
-        else f.removesuffix(".tiff") if f.endswith(".tiff")
-        else f.removesuffix(".nd2") if f.endswith(".nd2")
-        else None
-        for f in all_files
-        if f.endswith(("_mask.png", ".tif", ".tiff", ".png", ".nd2"))    
-    } - {None})
+    img_paths = _collect_model_input_paths(root_dir)    
     
     ### RECREATING CELLPOSE's FLOWS
     def binary_mask_to_2d_flow(seg_np_masks: np.ndarray, pad: int = 5) -> np.ndarray:
@@ -129,6 +115,8 @@ def run_loop(root_dir: str,
             img_path = resolve_existing_image_path(root_name)
             if img_path is None:
                 continue
+            img_paths = _collect_model_input_paths(root_dir)
+            root_names = [Path(p).stem for p in img_paths]
 
             seg_path = os.path.join(root_dir, f"{root_name}_seg.npy")
             if not os.path.exists(seg_path):
@@ -169,12 +157,15 @@ def run_loop(root_dir: str,
             for rgb_to_grey, aug_type in itertools.product(rgb_to_grey_list, aug_type_list):
                 img_cache[(root_name, rgb_to_grey, aug_type)] = path_to_np_rgbconv(
                     path=img_path,
+                    nd2_rgb_index==nd2_rgb_index,
+                    dtype=np.float32,
+                    prefer_norm_npy=False,
+                    nd2_channel=hspc_nd2_chan,
                     rgb_to_grey=rgb_to_grey,
-                    aug_type=aug_type,
-                    nd2_rgb_index=nd2_rgb_index,
-                    nd2_bit_depth=nd2_bit_depth,
-                )
-    
+                    squeeze=True,
+                    aug_type=aug_type
+                )                
+
         return seg_cache, y_probs_cache, recop_mask_cache, img_cache
     
     def eval_combo_cached(
@@ -336,7 +327,7 @@ run_loop(root_dir=uw_dir,
          img_type="uw",
          save_name="uw",
          nd2_rgb_index = "GR",
-         nd2_bit_depth = 12,
+         hspc_nd2_chan = "G",
          )
 
 run_loop(root_dir=cs_dir,
@@ -344,8 +335,8 @@ run_loop(root_dir=cs_dir,
          grid=ownimg_grid,
          img_type="chem_screen",
          save_name="chem_screen",
-         nd2_rgb_index = None,
-         nd2_bit_depth = None,
+         nd2_rgb_index = "GR",
+         hspc_nd2_chan = "G",
          )
 
 run_loop(root_dir=k_dir,
@@ -353,6 +344,6 @@ run_loop(root_dir=k_dir,
          grid=ownimg_grid,
          img_type="keyence",
          save_name="keyence",
-         nd2_rgb_index = None,
-         nd2_bit_depth = None,         
+         nd2_rgb_index = "GR",
+         hspc_nd2_chan = "G",
          )

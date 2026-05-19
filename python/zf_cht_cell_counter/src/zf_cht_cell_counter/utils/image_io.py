@@ -11,8 +11,12 @@ from torchvision.io import decode_image, ImageReadMode
 import torchvision.transforms as T
 import torchvision.transforms.functional as TF
 
-from zf_cht_cell_counter.utils.nd2 import one_channel_mip_nd2
+from zf_cht_cell_counter.utils.nd2_io import load_nd2_mip
 TEST_NEW_HSPC_AUG=True
+
+## current type of masks we are creating
+MASK_EXTS = (".png", ".npy")
+TAIL_MASK_SUFFIXES = tuple(f"_mask{ext}" for ext in MASK_EXTS)
 
 ## decode_image alternative
 def decode_tiff(path):
@@ -21,12 +25,30 @@ def decode_tiff(path):
     t = torch.from_numpy(arr).permute(2, 0, 1).float() / max_val  # float CHW [0,1]
     return t
 
+def infer_channel_axis(arr, is_torch=False):
+    if arr.ndim == 2:
+        return None
+
+    first = arr.shape[0] in (1, 2, 3, 4)
+    last  = arr.shape[-1] in (1, 2, 3, 4)
+
+    if first and not last:
+        return 0      # CHW
+    if last and not first:
+        return -1     # HWC
+    if first and last:
+        return 0 if is_torch else -1
+
+    raise ValueError(
+        f"Could not infer channel axis for shape {arr.shape}; pass channel_axis manually."
+    )
+  
 def normalize9999(
     X,
     lower=0.01,
     upper=99.99,
-    bg_eps=1,          # in DN; for 0–1 images interpreted as bg_eps/255
-    channel_axis=-1,   # -1 for HWC, 0 for CHW
+    bg_eps=1,  # in DN; for 0–1 images interpreted as bg_eps/255
+    channel_axis="auto", # -1 for HWC, 0 for CHW
 ):
     """
     Percentile normalization on foreground to [0,1].
@@ -37,6 +59,8 @@ def normalize9999(
     is_torch = torch.is_tensor(X)
     device = X.device if is_torch else None
     arr = X.detach().cpu().numpy() if is_torch else np.asarray(X)
+    if channel_axis == "auto":
+        channel_axis = infer_channel_axis(arr, is_torch=is_torch)
 
     if arr.ndim not in (2, 3):
         raise ValueError(f"Expected 2D/3D array, got ndim={arr.ndim}")
@@ -108,12 +132,13 @@ def normalize9999(
 
 ## to get rgb conversion before augmentations      
 def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
+  
+    if rgb_to_grey in ("none", "rgb"):
+        return x
     if x.ndim != 3:
         raise ValueError(f"Expected CxHxW, got {tuple(x.shape)}")
-
     if x.shape[0] == 4:
         x = x[:3, ...] ## drop presumed alpha if there
-        
     if x.shape[0] == 1:
         return x  # already 1-channel
     if x.shape[0] != 3:
@@ -125,7 +150,6 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
         r, g, b = x[0], x[1], x[2]
         y = 0.2989*r + 0.5870*g + 0.1140*b
         return y.unsqueeze(0)
-
     if rgb_to_grey == "pick_red":
         return x[0:1]
     if rgb_to_grey == "pick_green":
@@ -138,7 +162,6 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
         return x[1:2].expand(3, -1, -1)
     if rgb_to_grey == "rep_blue":
         return x[2:3].expand(3, -1, -1)
-
     if rgb_to_grey == "auto": ## from CHAT-GPT
         v = x.flatten(1).var(dim=1)
         k = int(torch.argmax(v))
@@ -148,53 +171,6 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
 
   ## in-loop way of converting to correct channel -> dtype -> normalization (if applicable)
 
-def path_to_np_rgbconv(
-    path: str,
-    rgb_to_grey: str = "stdgreyconv",
-    aug_type: str = "original",
-    nd2_rgb_index: Optional[str] = None,
-    nd2_bit_depth: Optional[int] = None,
-) -> np.ndarray:
-    if isinstance(nd2_rgb_index, str) and isinstance(nd2_bit_depth, int) and path.lower().endswith(".nd2"):
-        img_np = one_channel_mip_nd2(
-            file=path,
-            nd2_rgb_index=nd2_rgb_index,
-            bit_depth=nd2_bit_depth,
-            out_mode="float01",
-        )
-        img_tensor = TF.to_tensor(img_np)
-    elif path.lower().endswith(".npy"):
-        arr = np.load(path, allow_pickle=False)
-        arr = np.asarray(arr)
-        if arr.ndim == 2:
-            img_tensor = torch.from_numpy(arr.astype(np.float32)).unsqueeze(0)
-        elif arr.ndim == 3:
-            if arr.shape[-1] in (1, 3):
-                arr_chw = np.transpose(arr, (2, 0, 1))
-            elif arr.shape[0] in (1, 3):
-                arr_chw = arr
-            else:
-                raise ValueError(f"Unsupported NPY image shape for rgb conversion: {arr.shape}")
-            img_tensor = torch.from_numpy(arr_chw.astype(np.float32))
-        else:
-            raise ValueError(f"Unsupported NPY image ndim={arr.ndim} for {path}")
-        if float(img_tensor.max().item()) > 1.0:
-            img_tensor = img_tensor / 255.0        
-    else:
-        img_tensor = decode_image(str(path), mode=ImageReadMode.RGB) # CHW, uint8
-        img_tensor = TF.convert_image_dtype(img_tensor, torch.float32) # CHW, float32 in [0,1]
-        
-    if rgb_to_grey not in ("none", "rgb"):
-        img_tensor = rgb_to_one_channel(img_tensor, rgb_to_grey) # likely 1HW
-
-    if "normalize" in aug_type:
-        img_tensor = normalize9999(img_tensor, channel_axis=0) # CHW in/out
-
-    img_np = img_tensor.detach().cpu().numpy()
-    if img_np.ndim == 3 and img_np.shape[0] == 1:
-        img_np = img_np.squeeze(0) # drop channel only
-
-    return img_np
 
 def apply_photometric_jitter(
     image_patch: torch.Tensor,
@@ -279,7 +255,7 @@ def proccess_global_norm_patches(
             mask_np,
             is_hspcs=("hspcs" in aug_type),
         )
-
+    
     # global normalization
     image_patch = normalize9999(image_patch, channel_axis=0)
 
@@ -316,8 +292,8 @@ def _resolve_image_path(json_filename: str, image_path_in_json: str) -> str | No
     return None
 
 def _load_seg_mask(mask_path: str) -> np.ndarray:
+  
     obj = np.load(mask_path, allow_pickle=True)
-
     if isinstance(obj, np.ndarray) and obj.shape == ():
         obj = obj.item()
     if isinstance(obj, dict):
@@ -354,49 +330,131 @@ def _np_to_chw_float01(arr: np.ndarray) -> torch.Tensor:
 
     raise ValueError(f"Unsupported norm array shape: {arr.shape}")
 
-def load_image_tensor(
+
+def _is_torch_dtype(dtype) -> bool:
+    return isinstance(dtype, torch.dtype)
+
+def _is_float_dtype(dtype) -> bool:
+    if isinstance(dtype, torch.dtype):
+        return dtype in {torch.float16, torch.float32, torch.float64, torch.bfloat16}
+    return np.issubdtype(np.dtype(dtype), np.floating)
+
+def _is_uint8_dtype(dtype) -> bool:
+    if isinstance(dtype, torch.dtype):
+        return dtype == torch.uint8
+    return np.dtype(dtype) == np.dtype(np.uint8)
+
+def _as_chw_tensor(arr: np.ndarray) -> torch.Tensor:
+    """
+    Convert numpy img to CHW torch tensor without changing scale.
+    """
+    arr = np.asarray(arr)
+
+    if arr.ndim == 2:
+        return torch.from_numpy(np.ascontiguousarray(arr)).unsqueeze(0)
+    if arr.ndim == 3:
+        if arr.shape[-1] in (1, 3, 4):  # HWC
+            if arr.shape[-1] == 4:
+                arr = arr[..., :3]
+            return torch.from_numpy(np.ascontiguousarray(arr)).permute(2, 0, 1)
+        if arr.shape[0] in (1, 3, 4):  # CHW
+            if arr.shape[0] == 4:
+                arr = arr[:3, ...]
+            return torch.from_numpy(np.ascontiguousarray(arr))
+    raise ValueError(f"Unsupported image shape: {arr.shape}")
+
+def _scale_tensor_to_dtype(t: torch.Tensor, dtype):
+    """
+    Float outputs are scaled to [0, 1].
+    """
+    wants_float = _is_float_dtype(dtype)
+    wants_uint8 = _is_uint8_dtype(dtype)
+    if not wants_float and not wants_uint8:
+        raise TypeError(
+            f"Unsupported dtype={dtype!r}. Use torch.float32, torch.uint8, np.float32, or np.uint8."
+        )
+    if t.dtype == torch.uint8:
+        t_float01 = t.float() / 255.0
+    else:
+        t_float = t.float()
+        max_val = float(t_float.max().item()) if t_float.numel() else 0.0
+
+        if max_val <= 1.0:
+            t_float01 = t_float
+        elif max_val <= 255.0:
+            t_float01 = t_float / 255.0
+        else:
+            t_float01 = t_float / 65535.0
+    t_float01 = t_float01.clamp(0.0, 1.0)
+    if wants_float:
+        return t_float01.to(dtype if isinstance(dtype, torch.dtype) else torch.float32)
+    return (t_float01 * 255.0).round().clamp(0, 255).to(torch.uint8)
+
+
+def _return_as_requested_type(t: torch.Tensor, dtype):
+    tens = _scale_tensor_to_dtype(t, dtype)
+    if _is_torch_dtype(dtype):
+        return tens.to(dtype)
+    return tens.detach().cpu().numpy().astype(dtype, copy=False)
+  
+def load_image_dynamic(
     path: str,
     *,
     nd2_rgb_index: Optional[str],
-    out_mode: str = "float01",
+    dtype=torch.float32,
     prefer_norm_npy: bool = True,
-) -> torch.Tensor:
+    nd2_channel: str = "RGB",
+    rgb_to_grey: str = "stdgreyconv",
+    squeeze: bool = False,
+):
     """
-    Loads image as CHW float32 in [0,1] from
-      1. <stem>_norm.npy if present
-      2.  nd2 mip if .nd2
-      3.  decode_image for regular images
+    Loads image as CHW unless squeeze=True.
+    If squeeze=True, singleton dimensions are removed, e.g. 1xHxW -> HxW.
     """
+
+    def finish(t: torch.Tensor, suffix: str):
+        if squeeze:
+            t = t.squeeze()
+        return _return_as_requested_type(t, dtype), suffix
+
+    path = str(path)
+    path_lower = path.lower()
+
     if prefer_norm_npy:
         norm_path = _candidate_norm_path(path)
         if norm_path.exists():
             arr = np.load(norm_path, allow_pickle=True)
-            ref_ext = ".png"
-            return _np_to_chw_float01(arr), ref_ext
+            t = _as_chw_tensor(arr)
+            return finish(t, ".png")
 
-    path_lower = path.lower()
     if nd2_rgb_index is not None and path_lower.endswith(".nd2"):
-        ref_ext = ".nd2"
-        arr = one_channel_mip_nd2(
-            file=path,
+        nd2_dtype = "float32" if _is_float_dtype(dtype) else "uint8"
+        arr = load_nd2_mip(
+            nd2_path=path,
+            channel=nd2_channel,
             nd2_rgb_index=nd2_rgb_index,
-            out_mode=out_mode,
+            dtype=nd2_dtype,
         )
-        t = TF.to_tensor(arr)  # CHW float
-        if t.ndim == 2:
-            t = t.unsqueeze(0)
-        return t, ref_ext
-    
-    elif path_lower.endswith((".tiff", ".tif")):
-        ref_ext = ".tiff"
-        t = decode_tiff(path)
-        return t, ref_ext
-    
-    else:
-        t = decode_image(path, mode=ImageReadMode.RGB)   # uint8 CHW
-        t = TF.convert_image_dtype(t, torch.float32)     # float 0,1
-        ref_ext = ".png"
-        return t, ref_ext  
+        t = _as_chw_tensor(arr)
+        return finish(t, ".nd2")
+
+    if path_lower.endswith(".npy"):
+        arr = np.load(path, allow_pickle=False)
+        t = _as_chw_tensor(arr)
+        t = rgb_to_one_channel(t, rgb_to_grey=rgb_to_grey)
+        return finish(t, ".npy")
+
+    if path_lower.endswith((".tif", ".tiff")):
+        with Image.open(path) as im:
+            arr = np.array(im)
+        t = _as_chw_tensor(arr)
+        t = rgb_to_one_channel(t, rgb_to_grey=rgb_to_grey)
+        return finish(t, Path(path).suffix.lower())
+
+    t = decode_image(path, mode=ImageReadMode.RGB)
+    t = rgb_to_one_channel(t, rgb_to_grey=rgb_to_grey)
+    return finish(t, Path(path).suffix.lower())
+
 def to_uint8_for_pil(x: np.ndarray) -> np.ndarray:
     """
     Returns a numpy array suitable for PIL.Image.fromarray:
@@ -439,9 +497,30 @@ def to_uint8_for_pil(x: np.ndarray) -> np.ndarray:
             raise ValueError(f"Expected last dim 3 for RGB, got {x.shape}")
     return x
 
-## current type of masks we are creating
-MASK_EXTS = (".png", ".npy")
-TAIL_MASK_SUFFIXES = tuple(f"_mask{ext}" for ext in MASK_EXTS)
+def path_to_np_rgbconv(
+    path: str,
+    *,
+    nd2_rgb_index: Optional[str],
+    dtype=torch.float32,
+    prefer_norm_npy: bool = True,
+    nd2_channel: str = "RGB",
+    rgb_to_grey: str = "stdgreyconv",
+    squeeze: bool = False,
+    aug_type: str,
+):
+    img_t, _ = load_image_dynamic(
+        path=path,
+        nd2_rgb_index=nd2_rgb_index,
+        dtype=dtype,
+        prefer_norm_npy=prefer_norm_npy,
+        nd2_channel=nd2_channel,
+        rgb_to_grey=rgb_to_grey,
+        squeeze=squeeze,
+    )
+    if "normalize" in aug_type:
+        img_t = normalize9999(img_t, channel_axis="auto") 
+
+    return img_t
 
 def find_cht_path(img_base, suffixes=TAIL_MASK_SUFFIXES):
     """
@@ -470,7 +549,7 @@ def load_binary_cht(
 
     Uses foreground = values > 0.
     """
-    mask_path = find_mask_path(img_base, suffixes=suffixes)
+    mask_path = find_cht_path(img_base, suffixes=suffixes)
     if mask_path is None:
         return None
     suffix = mask_path.suffix.lower()

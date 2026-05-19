@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from skimage.measure import regionprops
 
-from zf_cht_cell_counter.utils.nd2 import _require_nd2
+from zf_cht_cell_counter.utils.nd2_io import _require_nd2
 from zf_cht_cell_counter.utils.image_io import _load_seg_mask
 
 def _collect_image_paths(dir: str, nd2_chan: Optional[str]=None) -> List[str]:

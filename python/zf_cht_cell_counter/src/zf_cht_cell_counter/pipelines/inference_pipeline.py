@@ -17,7 +17,6 @@ from zf_cht_cell_counter.postproc.assemble import (
 
 from zf_cht_cell_counter.deployed_loops.run import run_unet, run_split_cht_unet
 from zf_cht_cell_counter.utils.file_io import copy_new_dir, copy_new_dir_filewise
-from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
 from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
 
 from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg

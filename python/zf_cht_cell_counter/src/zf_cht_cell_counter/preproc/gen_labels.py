@@ -7,7 +7,7 @@ import numpy as np
 import cv2
 
 from zf_cht_cell_counter.utils.image_io import _resolve_image_path
-from zf_cht_cell_counter.utils.nd2 import _first_hw_from_nd2
+from zf_cht_cell_counter.utils.nd2_io import _first_hw_from_nd2
 
 ###---------------------------CREATING MASK PNGS FROM .JSONS-----------------###
 # PULLED DIRECTLY FROM THIS REPO:: https://gist.github.com/frakw/bec9e3a4ce5576bdff6721bb0ea204f6

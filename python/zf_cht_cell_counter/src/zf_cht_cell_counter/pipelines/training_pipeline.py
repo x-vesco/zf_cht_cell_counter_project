@@ -86,7 +86,7 @@ def cli(args):
     from zf_cht_cell_counter.deployed_loops.train import train_unet
     from zf_cht_cell_counter.deployed_loops.run import test_unet, run_unet
     from zf_cht_cell_counter.utils.file_io import copy_new_dir
-    from zf_cht_cell_counter.utils.nd2 import export_nd2_channel_mips
+    from zf_cht_cell_counter.utils.nd2_io import export_nd2_channel_mips
     from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
     from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
 
@@ -311,6 +311,7 @@ def cli(args):
             print_img=False,
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,
+            cht_rgb_to_grey=cfg.cht.rgb_to_grey
             rgb_to_grey=cfg.hspc.rgb_to_grey,
             nd2_rgb_index = args.nd2_rgb_index,
             cht_nd2_chan = args.cht_nd2_chan,
