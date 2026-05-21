@@ -21,7 +21,7 @@ export SPLIT="test"
 
 # Number of worker processes to shard parameter combinations.
 # Set at submit-time, e.g. NUM_WORKERS=4 sbatch ms_inf.sh
-NUM_WORKERS="${NUM_WORKERS:-4}"
+NUM_WORKERS="${NUM_WORKERS:-2}"
 MAX_COMBOS_PER_MODE="${MAX_COMBOS_PER_MODE:-}"
 
 PY_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/micro_sam/sweep_ms_inference.py"
@@ -62,13 +62,23 @@ run_worker() {
   "${cmd[@]}"
 }
 
-for IMG_TYPE in keyence chem_screen; do
+run_img_type() {
+  local IMG_TYPE="$1"
+  local PREPROC_TYPE
+  local INPUT_DIR
+  local OUTPUT_DIR
+  local pids=()
+  local fail=0
 
   if [[ "$IMG_TYPE" == "keyence" ]]; then
       PREPROC_TYPE="all_img_split"
-  else
+  elif [[ "$IMG_TYPE" == "chem_screen" ]]; then
       PREPROC_TYPE="crop_by_cht"
+  else
+      echo "Unknown IMG_TYPE: ${IMG_TYPE}"
+      exit 1
   fi
+
   echo "PREPROC_TYPE=${PREPROC_TYPE}"
 
   INPUT_DIR="$BASE_DIR/shared_splits/${IMG_TYPE}/${PREPROC_TYPE}"
@@ -80,7 +90,6 @@ for IMG_TYPE in keyence chem_screen; do
   echo "INPUT_DIR=${INPUT_DIR}"
   echo "OUTPUT_DIR=${OUTPUT_DIR}"
 
-  pids=()
   for ((rank=0; rank<NUM_WORKERS; rank++)); do
     (
       run_worker "$IMG_TYPE" "$INPUT_DIR" "$OUTPUT_DIR" "$rank"
@@ -88,7 +97,6 @@ for IMG_TYPE in keyence chem_screen; do
     pids+=("$!")
   done
 
-  fail=0
   for pid in "${pids[@]}"; do
     if ! wait "$pid"; then
       fail=1
@@ -101,6 +109,8 @@ for IMG_TYPE in keyence chem_screen; do
   fi
 
   echo "All workers completed for ${IMG_TYPE}."
-done
+}
 
-echo "micro-sam sweep finished for all image types."
+run_img_type "chem_screen"
+
+echo "micro-sam sweep finished for chem_screen."

@@ -171,7 +171,6 @@ def rgb_to_one_channel(x: torch.Tensor, rgb_to_grey: str) -> torch.Tensor:
 
   ## in-loop way of converting to correct channel -> dtype -> normalization (if applicable)
 
-
 def apply_photometric_jitter(
     image_patch: torch.Tensor,
     mask_patch: "torch.Tensor | np.ndarray",
@@ -390,13 +389,28 @@ def _scale_tensor_to_dtype(t: torch.Tensor, dtype):
         return t_float01.to(dtype if isinstance(dtype, torch.dtype) else torch.float32)
     return (t_float01 * 255.0).round().clamp(0, 255).to(torch.uint8)
 
-
 def _return_as_requested_type(t: torch.Tensor, dtype):
+    """
+    torch dtype -> torch.Tensor in CHW
+    numpy dtype -> np.ndarray in HWC
+
+    Single-channel:
+      torch -> (1, H, W)
+      numpy -> (H, W, 1)
+    """
     tens = _scale_tensor_to_dtype(t, dtype)
+
     if _is_torch_dtype(dtype):
         return tens.to(dtype)
-    return tens.detach().cpu().numpy().astype(dtype, copy=False)
-  
+
+    arr = tens.detach().cpu().numpy().astype(dtype, copy=False)
+
+    # CHW -> HWC for numpy
+    if arr.ndim == 3 and arr.shape[0] in (1, 3, 4):
+        arr = np.moveaxis(arr, 0, -1)
+
+    return arr
+
 def load_image_dynamic(
     path: str,
     *,
@@ -413,10 +427,12 @@ def load_image_dynamic(
     """
 
     def finish(t: torch.Tensor, suffix: str):
+        out = _return_as_requested_type(t, dtype)
+    
         if squeeze:
-            t = t.squeeze()
-        return _return_as_requested_type(t, dtype), suffix
-
+            out = np.squeeze(out) if isinstance(out, np.ndarray) else out.squeeze()
+        return out, suffix
+    
     path = str(path)
     path_lower = path.lower()
 

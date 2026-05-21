@@ -115,7 +115,7 @@ def train_unet(root_dir,
     ## counter for no improvement
     n_stagnent = 0
     ## for best checkpoint
-    comp_score = 0
+    comp_score = float("-inf")
     best_global_t = 0.5
     
     poss_thresh = np.arange(0.20, 0.85, 0.05).tolist()
@@ -160,7 +160,6 @@ def train_unet(root_dir,
         nd2_chan=nd2_chan,
         nd2_rgb_index=nd2_rgb_index,
         exclude_rootnames=exclude_rootnames,
-        output_mode=output_mode
         )
 
     # init dataset for testing
@@ -174,7 +173,6 @@ def train_unet(root_dir,
         nd2_chan=nd2_chan,
         nd2_rgb_index=nd2_rgb_index,
         exclude_rootnames=exclude_rootnames,
-        output_mode=output_mode
     )
 
     # Create DataLoaders for data loading -- using 8 workers 
@@ -362,24 +360,7 @@ def train_unet(root_dir,
                 loss = criterion(y_pred, mask)
 
             dc = dice_coefficient(y_pred, mask)
-            if mask_type == "hspc":
-                ap_metrics_df, _, _ = compare_instance_seg(y_pred=y_pred, 
-                                      img=img, 
-                                      mask=mask_int, 
-                                      image_path=image_path, 
-                                      cht_binary=cht_binary, 
-                                      thresholds = [0.25, 0.50, 0.75], 
-                                      epoch=epoch,
-                                      train_test = "train",
-                                      cellprob_thresholds = [0.5], 
-                                      med_cell_area=med_cell_area, 
-                                      ninety_five_perc_area=ninety_five_perc_area,
-                                      save_prob_maps = False,
-                                      rgb_to_grey = rgb_to_grey,
-                                      save_fps_dir = None)
-                ap_dfs.append(ap_metrics_df)
-            
-
+            ## deleted comapre_instance_seg here to reduce train time
             train_running_loss += loss.item()
             train_running_dc += dc.item()
             

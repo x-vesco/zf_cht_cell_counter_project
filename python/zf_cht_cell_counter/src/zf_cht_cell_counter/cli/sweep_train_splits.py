@@ -357,6 +357,8 @@ def _run_validation_workspace(
         save_prob_maps=True,
         cellprob_threshold=hspc_threshold,
         post_proc_rescale=train_kwargs["post_proc_rescale"],
+        nd2_chan=train_kwargs["nd2_chan"],
+        nd2_rgb_index=train_kwargs["nd2_rgb_index"],        
     )
 
     validation_met_path = assemble_probs_per_dir(
@@ -567,6 +569,8 @@ def _run_tail_combo(
                 cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
                 post_proc_rescale=merged.get("post_proc_rescale", None),
                 validation=False,
+                nd2_chan=merged.get("nd2_chan", None),
+                nd2_rgb_index=merged.get("nd2_rgb_index", None),                
             )
                 
             best_model_path = Path(full_model).resolve()
@@ -600,6 +604,8 @@ def _run_tail_combo(
                     cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
                     validation=True,
                     post_proc_rescale=merged.get("post_proc_rescale", None),
+                    nd2_chan=merged.get("nd2_chan", None),
+                    nd2_rgb_index=merged.get("nd2_rgb_index", None),                    
                 )
                 best_model_path = Path(ft_model).resolve()
                 best_threshold = ft_best_t                

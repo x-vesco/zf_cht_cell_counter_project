@@ -398,7 +398,7 @@ def dir_image_proc_cht(root_dir,
   for img_path in img_paths:
 
       img_base = str(Path(img_path).with_suffix(""))
-      seg_cell_path = "f{img_base}_seg.npy"
+      seg_cell_path = f"{img_base}_seg.npy"
       root_name = Path(img_path).stem
         
       mask_image, cht_mask_path = load_binary_cht(

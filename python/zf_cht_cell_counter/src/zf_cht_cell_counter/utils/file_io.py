@@ -4,7 +4,7 @@ from math import isnan
 import pandas as pd
 from PIL import Image
 import os
-
+import re
 from zf_cht_cell_counter.preproc.gen_labels import gen_all_labelme
 
 COMMON_DERIVED_SUFFIXES = (
@@ -70,7 +70,18 @@ EXT_PRIORITY = {
     ".npy": 6,
 }
 
-def _collect_model_input_paths(image_dir: str) -> list[str]:
+def _normalize_exclusion_root(name: str) -> str:
+    stem = Path(str(name).strip()).stem.lower()
+    stem = re.sub(r"_(seg|mask|norm|probs|full|cellseg|overlap|flows)$", "", stem, flags=re.IGNORECASE)
+    stem = re.sub(r"_p\d+$", "", stem, flags=re.IGNORECASE)
+    stem = re.sub(r"^p\d+_", "", stem, flags=re.IGNORECASE)
+    return stem
+
+def _collect_model_input_paths(image_dir: str, exclude_rootnames: list[str] | None = None) -> list[str]:
+    excluded_roots = {
+        _normalize_exclusion_root(root_name)
+        for root_name in (exclude_rootnames or [])
+    }
     files = os.listdir(image_dir)
     base_to_ext = {}
     for fname in files:
@@ -80,6 +91,8 @@ def _collect_model_input_paths(image_dir: str) -> list[str]:
         ext = ext.lower()
         if ext not in MODEL_INPUT_EXTS:
             continue
+        if excluded_roots and _normalize_exclusion_root(base) in excluded_roots:
+            continue          
         if (
             base not in base_to_ext
             or EXT_PRIORITY[ext] < EXT_PRIORITY[base_to_ext[base]]
@@ -92,14 +105,15 @@ def _collect_model_input_paths(image_dir: str) -> list[str]:
 
 def resolve_model_input_path_from_base(base_path: str) -> str:
     """
-    Given full path without extension, find best matching image file.
-    using EXT_PRIORITY.
+    Given full path without extension, find best matching model input image.
+    Skips masks/probs/seg/norm/derived files.
     """
     base = str(base_path)
     candidates = []
+
     for ext in MODEL_INPUT_EXTS:
         p = base + ext
-        if os.path.exists(p):
+        if os.path.exists(p) and not is_blocked_model_input_name(os.path.basename(p)):
             candidates.append(p)
     if not candidates:
         raise FileNotFoundError(
@@ -110,7 +124,6 @@ def resolve_model_input_path_from_base(base_path: str) -> str:
         candidates,
         key=lambda p: EXT_PRIORITY[Path(p).suffix.lower()]
     )[0]
-
 
 ## COPYING FUNCTIONS  
 def _link_or_copy(src: Path, dst: Path) -> None:

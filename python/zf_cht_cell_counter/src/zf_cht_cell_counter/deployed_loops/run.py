@@ -61,7 +61,8 @@ def test_unet(model_path,
               nd2_rgb_index: Optional[str] = "GB",
               post_proc_rescale: Optional[int] = None,
               output_mode: str = "png",
-              f1_inst_seg_type: str = "fps",              
+              f1_inst_seg_type: str = "fps",
+              exclude_rootnames: Optional[list[str]] = None,
               ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -150,7 +151,8 @@ def test_unet(model_path,
         train_transform=False,  # no augmentations for test
         rgb_to_grey=rgb_to_grey,
         nd2_chan=nd2_chan,
-        nd2_rgb_index=nd2_rgb_index
+        nd2_rgb_index=nd2_rgb_index,
+        exclude_rootnames=exclude_rootnames
         )
 
     test_loader = DataLoader(
@@ -423,7 +425,8 @@ def run_unet(model_path,
              rgb_to_grey: str = "rgb",
              save_inst_maps: bool = False,    
              output_mode: str = "png",
-             f1_inst_seg_type: str = "fps",             
+             f1_inst_seg_type: str = "fps",
+             exclude_rootnames: Optional[list[str]] = None,
              ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -486,6 +489,7 @@ def run_unet(model_path,
                                   nd2_chan = nd2_chan,
                                   nd2_rgb_index = nd2_rgb_index, 
                                   rgb_to_grey = rgb_to_grey,
+                                  exclude_rootnames=exclude_rootnames,
                                   )
                                   
     inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)

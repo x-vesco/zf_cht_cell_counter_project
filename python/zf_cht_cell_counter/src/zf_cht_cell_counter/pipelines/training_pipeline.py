@@ -311,7 +311,7 @@ def cli(args):
             print_img=False,
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,
-            cht_rgb_to_grey=cfg.cht.rgb_to_grey
+            cht_rgb_to_grey=cfg.cht.rgb_to_grey,
             rgb_to_grey=cfg.hspc.rgb_to_grey,
             nd2_rgb_index = args.nd2_rgb_index,
             cht_nd2_chan = args.cht_nd2_chan,

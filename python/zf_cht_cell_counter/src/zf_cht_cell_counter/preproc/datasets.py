@@ -1,5 +1,6 @@
 import os
 import math
+import re
 import random
 from pathlib import Path
 from typing import Optional, Literal
@@ -78,7 +79,9 @@ class InferenceDataset(Dataset):
                 direction = "below",
                 nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
                 nd2_rgb_index: Optional[str] = "GR",
-                rgb_to_grey: str = "rgb"):
+                rgb_to_grey: str = "rgb",
+                exclude_rootnames: Optional[list[str]] = None,
+                ):
       
         self.image_dir = image_dir
         self.nd2_chan = nd2_chan
@@ -88,6 +91,8 @@ class InferenceDataset(Dataset):
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
 
+        self.exclude_rootnames = exclude_rootnames
+        
         if self.nd2_chan is not None and self.nd2_rgb_index is not None: ## load in nd2 if needed 
             nd2 = _require_nd2() ## fail fast if needed
             
@@ -174,8 +179,9 @@ class InferenceDataset(Dataset):
 
     def _collect_image_paths(self):
         return _collect_model_input_paths(
-            self.image_dir
-            )
+            self.image_dir,
+            exclude_rootnames=self.exclude_rootnames,
+        )
         
     def __len__(self):
         return len(self.image_paths)
@@ -221,6 +227,7 @@ class TailDataset(Dataset):
                 train_aug_multiply=5,
                 nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
                 nd2_rgb_index: Optional[str] = "GB",
+                exclude_rootnames: Optional[list[str]] = None,                
                 ):
         """
         NEEDED: Constructor for dataset class for semantic segmentation.
@@ -252,6 +259,7 @@ class TailDataset(Dataset):
         self.rgb_to_grey = rgb_to_grey
         self.adj_rgb_to_grey = resolve_nd2_rgb_to_grey(nd2_chan = self.nd2_chan, 
                                                        current_rgb_to_grey = self.rgb_to_grey)
+        self.exclude_rootnames = exclude_rootnames                                                       
         self.debug_weightmap = os.getenv("ZF_DEBUG_WEIGHTMAP", "0").strip().lower() in {"1", "true", "yes", "y"}
         self._debug_weightmap_seen = 0
         self._debug_weightmap_max = int(os.getenv("ZF_DEBUG_WEIGHTMAP_MAX", "8"))
@@ -288,70 +296,43 @@ class TailDataset(Dataset):
         Returns:
             list of tuples: (input_path, mask_path)
         """
-        nd2_chan  = self.nd2_chan          # should be None if not using ND2
         full_dir  = os.path.join(self.root_path, self.dataset_type)
         mask_type = self.mask_type
     
         if not os.path.exists(full_dir):
             raise ValueError(f"Images directory does not exist: {full_dir}")
-    
-        all_files = os.listdir(full_dir)
-    
-        # find ND2s
-        nd2_files = sorted(
-            f for f in all_files
-            if f.lower().endswith(".nd2")
-        )
-    
-        if self.nd2_chan is not None and self.nd2_rgb_index is not None and nd2_files:
-            input_files = nd2_files
-        else:
-            input_files = sorted(
-                f for f in all_files
-                if (f.lower().endswith(IMAGE_EXTS) or f.lower().endswith(".npy"))
-                and not is_blocked_model_input_name(f)
-            )    
-            
-        if mask_type == "tail":
-            mask_files = {
-                f for f in all_files
-                if any(f.lower().endswith(f"_mask{ext}") for ext in MASK_EXTS)
-                }
-        elif mask_type == "hspc":
-            mask_files = {
-                f for f in all_files
-                if f.lower().endswith("_seg.npy")
-            }
-        else:
-            raise NameError(
-                f'mask_type must be "tail" or "hspc", got {mask_type!r}'
-            )
-            
-        file_pairs = []
-        for input_file in input_files:
-            base, ext = os.path.splitext(input_file)
-            base_path = os.path.join(full_dir, base)
-        
+
+        file_pairs = []    
+        input_paths = _collect_model_input_paths(
+            full_dir,
+            exclude_rootnames=self.exclude_rootnames,
+        )    
+
+        for input_path in input_paths:
+            input_path_obj = Path(input_path)
+            base = input_path_obj.stem
+            base_path = str(input_path_obj.with_suffix(""))
+
             if mask_type == "tail":
                 mask_path = find_cht_path(base_path, suffixes=TAIL_MASK_SUFFIXES)
-                mask_file = os.path.basename(mask_path) if mask_path is not None else None              
-            else:  # mask_type == "hspc"
-                mask_file = f"{base}_seg.npy"
-        
-            if mask_file is not None and mask_file in all_files:
-                file_pairs.append(
-                    (
-                        os.path.join(full_dir, input_file),
-                        os.path.join(full_dir, mask_file),
-                    )
-                )    
+                if mask_path is None:
+                    continue
+            elif mask_type == "hspc":
+                mask_path = f"{base_path}_seg.npy"
+                if not os.path.exists(mask_path):
+                    continue
+            else:
+                raise NameError(
+                    f'mask_type must be "tail" or "hspc", got {mask_type!r}'
+                )
 
+            file_pairs.append((str(input_path_obj), str(mask_path)))
+        
         if not file_pairs:
             raise ValueError(
                 f"No matching input and mask files found in {full_dir}. "
-                f"Found {len(input_files)} input candidates and {len(mask_files)} masks."
-            )
-    
+                f"Found {len(input_paths)} input candidates after filtering."
+                )
         return file_pairs
 
     def __len__(self):
@@ -613,7 +594,6 @@ class TailDataset(Dataset):
         if mask_type == "tail":
             mask, mask_path = load_binary_cht(
                 img_base,
-                img_path=img_path,
                 suffixes=TAIL_MASK_SUFFIXES,
                 dtype=torch.long,
             )
@@ -624,7 +604,6 @@ class TailDataset(Dataset):
             mask = torch.from_numpy(mask_np.copy())
             cht_binary, cht_binary_path = load_binary_cht(
               img_base,
-              img_path=img_path,
               suffixes=TAIL_MASK_SUFFIXES,
               dtype=torch.float32,
           )          

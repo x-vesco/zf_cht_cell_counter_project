@@ -19,9 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
                         help='Image directory: All images in this directory will be evaluated')
     parser.add_argument('--img_type', metavar='image_type', type=str, choices = ["keyence", "chem_screen", "combined", "self_trained"], 
-                        default="keyence",  # nargs='+',
-                        help="""Currently supported trained models by training images:
-                                "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
+                        default="keyence",
+                        help="""Default trained-model family used for BOTH CHT and HSPC unless component-specific overrides are provided:                                "keyence": Runx-mCherry images (640x480) from Blaser lab microscope
                                   - denser HSPCs in CHT region / consistent orientation
                                 "chem_screen": Runx-mCherry 1806 × 1753 pixels (+-449 × 454) images from chemical screening laboratory
                                   - much more spaced out with large areas of black space
@@ -30,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
                                  "self_trained": provide .json of newly trained models from train_zf_counter
                                   - if planning to using this function, please keep models (_ckpt.pth) and model .json
                                     in same location or change filepaths if moved in main .json""")
+    parser.add_argument('--cht_img_type', metavar='cht_image_type', type=str,
+                        choices=["keyence", "chem_screen", "combined", "self_trained"], default=None,
+                        help='Optional CHT-specific model family override; defaults to --img_type when omitted.')
+    parser.add_argument('--hspc_img_type', metavar='hspc_image_type', type=str,
+                        choices=["keyence", "chem_screen", "combined", "self_trained"], default=None,
+                        help='Optional HSPC-specific model family override; defaults to --img_type when omitted.')    
     parser.add_argument('--specify_images', metavar='image_variable_specification', type=str, default="none", 
                         choices = ["interactive", "config", "none"], 
                         help="""Running mode. Valid values:

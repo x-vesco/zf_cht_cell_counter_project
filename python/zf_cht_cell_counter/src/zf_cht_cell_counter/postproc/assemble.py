@@ -58,7 +58,6 @@ def assemble_prob_maps(
         return np.pad(arr, pads, mode='constant', constant_values=fill_value)
      
     os.makedirs(target_dir, exist_ok = True)
-    
     patches = sorted(os.listdir(patch_dir))
 
     if large_img_filepath is not None:
@@ -82,7 +81,17 @@ def assemble_prob_maps(
 
     if roi_meta is None:
         ## loads as inference
-        large_img_np = path_to_np_rgbconv(path=os.path.join(large_img_dir, large_img_filepath), rgb_to_grey=rgb_to_grey, aug_type=aug_type)
+        large_img_np = path_to_np_rgbconv(
+            path=large_img_filepath,
+            nd2_rgb_index=nd2_rgb_index,
+            dtype=np.unit8,
+            prefer_norm_npy=False,
+            nd2_channel=nd2_chan,
+            rgb_to_grey=rgb_to_grey,
+            squeeze=True,
+            aug_type=aug_type
+            )
+
         ## getting height and width depending on arrangement
         H_l, W_l = (large_img_np.shape[:2] if large_img_np.ndim == 2 or large_img_np.shape[0] not in (1,3)
                     else large_img_np.shape[1:3])
@@ -118,58 +127,62 @@ def assemble_prob_maps(
     img_nps = [] ## for recreating .pngs
     img_norm_nps = [] ## for loading in images for watershed + fps
     for pth in patches:
+        if not pth.endswith(ext_interest):
+            continue
+          
+        patch_paths.append(pth)
+        patch_base = os.path.join(patch_dir, pth.replace(ext_interest, ""))
+        img_path = resolve_model_input_path_from_base(patch_base)
+        patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)            
+        img_np = path_to_np_rgbconv(
+            path=img_path,
+            nd2_rgb_index=nd2_rgb_index,
+            dtype=np.uint8,
+            prefer_norm_npy=False,
+            nd2_channel=nd2_chan,
+            rgb_to_grey="rgb",
+            squeeze=False,
+            aug_type="original"
+        )
+        print(f"IMG NP {np.max(img_np)}")
+        
+        img_norm = path_to_np_rgbconv(
+            path=img_path,
+            nd2_rgb_index=nd2_rgb_index,
+            dtype=np.float32,
+            prefer_norm_npy=False,
+            nd2_channel=nd2_chan,
+            rgb_to_grey=rgb_to_grey,
+            squeeze=False,
+            aug_type=aug_type
+        )
 
-            patch_base = os.path.join(patch_dir, pth.replace(ext_interest, ""))
-            
-            img_np = path_to_np_rgbconv(
-                path=pth,
-                nd2_rgb_index=nd2_rgb_index,
-                dtype=np.uint8,
-                prefer_norm_npy=False,
-                nd2_channel=nd2_chan,
-                rgb_to_grey="rgb",
-                squeeze=False,
-                aug_type=aug_type
-            )
-            
-            img_norm = path_to_np_rgbconv(
-                path=pth,
-                nd2_rgb_index=nd2_rgb_index,
-                dtype=np.float32,
-                prefer_norm_npy=False,
-                nd2_channel=nd2_chan,
-                rgb_to_grey=rgb_to_grey,
-                squeeze=False,
-                aug_type=aug_type
-            )
+        cht_seg_np, cht_path  = load_binary_cht(
+            img_base=patch_base,
+            dtype=np.uint8,
+            add_channel_dim=False,
+        )
 
-            cht_seg_np, cht_path  = load_binary_cht(
-                img_base=patch_base,
-                dtype=np.uint8,
-                add_channel_dim=False,
-            )
-
-            cht_seg_np =  max_dim_pad(cht_seg_np) ## make sure are HxW, where H=W
-            patch_np = max_dim_pad(patch_np)
-            img_np = max_dim_pad(img_np)
-            img_norm = max_dim_pad(img_norm)
-            cht_seg_nps.append(cht_seg_np)
-            patch_nps.append(patch_np)
-            img_nps.append(img_np)
-            img_norm_nps.append(img_norm)
-            patch_dims.append(patch_np.shape)
-            if validation:
-                hspcs_mask_pth = pth.replace(ext_interest, "_seg.npy")
-                hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
-                hspcs_mask_np = max_dim_pad(hspcs_mask_np)        
-                hspcs_mask_nps.append(hspcs_mask_np)
+        cht_seg_np =  max_dim_pad(cht_seg_np) ## make sure are HxW, where H=W
+        patch_np = max_dim_pad(patch_np)
+        img_np = max_dim_pad(img_np)
+        img_norm = max_dim_pad(img_norm)
+        cht_seg_nps.append(cht_seg_np)
+        patch_nps.append(patch_np)
+        img_nps.append(img_np)
+        img_norm_nps.append(img_norm)
+        patch_dims.append(patch_np.shape)
+        if validation:
+            hspcs_mask_pth = pth.replace(ext_interest, "_seg.npy")
+            hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
+            hspcs_mask_np = max_dim_pad(hspcs_mask_np)        
+            hspcs_mask_nps.append(hspcs_mask_np)
     
     if not img_nps or not patch_nps or not img_norm_nps: ## if there are no images/patches we cannot for this sample
         return None
       
     assert all(s == patch_dims[0] for s in patch_dims), "Not all patches have the same shape"
     ph, pw, img_channels = img_nps[0].shape ## just taking from last one      
-
     patch_strides = find_img_strides(img_width = W_final,
                                     patch_height = patch_dims[0][0],
                                     min_prop_overlap = None,
@@ -181,9 +194,11 @@ def assemble_prob_maps(
         reconfig_probs_map = np.zeros((patch_dims[0][0], W_final), dtype=np.int32)
     else:
         reconfig_probs_map = np.zeros((patch_dims[0][0], W_final), dtype=np.float32)
-    reconfig_img_map = np.zeros((patch_dims[0][0], W_final, img_channels))
-    reconfig_count_map = np.zeros((patch_dims[0][0], W_final))
-    reconfig_cht_seg_map = np.zeros((patch_dims[0][0], W_final))
+    ## because they are accumulation
+    reconfig_img_map = np.zeros((patch_dims[0][0], W_final, img_channels), np.float32)
+    reconfig_count_map = np.zeros((patch_dims[0][0], W_final), np.float32)
+    reconfig_cht_seg_map = np.zeros((patch_dims[0][0], W_final), np.float32)
+
     ndim_norm = img_norm_nps[0].ndim
     H0 = patch_dims[0][0]
     if ndim_norm == 3:
@@ -276,6 +291,32 @@ def assemble_prob_maps(
     else:
         print(f"reconfig_img_norm_map must be 2D or 3D, got {reconfig_img_norm_map.ndim=} {reconfig_img_norm_map.shape=}")
 
+    reconfig_img_map = np.clip(reconfig_img_map, 0, 255).astype(np.uint8)
+    def print_arr_stats(name, arr):
+        arr = np.asarray(arr)
+    
+        print(f"{name}:")
+        print(f"  shape: {arr.shape}")
+        print(f"  dtype: {arr.dtype}")
+    
+        if arr.size == 0:
+            print("  range: empty")
+            return
+    
+        finite = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr
+    
+        if finite.size == 0:
+            print("  range: no finite values")
+            return
+    
+        print(f"  min: {finite.min()}")
+        print(f"  max: {finite.max()}")
+        print(f"  mean: {finite.mean()}")
+        print(f"  unique preview: {np.unique(arr)[:10]}")
+    print_arr_stats("reconfig_img_map init", reconfig_img_map)
+    print_arr_stats("reconfig_count_map init", reconfig_count_map)
+    print_arr_stats("reconfig_cht_seg_map init", reconfig_cht_seg_map)
+
     ## saving images
     img_disp = np.asarray(reconfig_img_map)
     # If patch images are float-normalized [0,1], scale to display range before uint8 cast.
@@ -290,7 +331,7 @@ def assemble_prob_maps(
     # Save mask as PNG (assumes 2D or 3-channel)
     mask_uint8 = (reconfig_cht_seg_map * 255).astype(np.uint8)
     Image.fromarray(mask_uint8).save(os.path.join(target_dir, f"{large_img_rootname}_mask.png"))
-
+    
     if validation:
         np.save(os.path.join(target_dir, f"{large_img_rootname}_seg.npy"), reconfig_hspcs_mask_map)
         print(f"{large_img_rootname}: unique cell integers {np.unique(reconfig_hspcs_mask_map)}")

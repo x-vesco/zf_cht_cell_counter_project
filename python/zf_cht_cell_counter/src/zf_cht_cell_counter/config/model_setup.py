@@ -27,6 +27,51 @@ HF_ID_DEFAULT = "x-vesco"
 HF_REPO_DEFAULT = "zf_cell_counter"
 MODEL_ROOT_DEFAULT = Path('/workspace/ai_imaging_models/models')
 
+def apply_model_overrides(
+    d: dict,
+    cht_img_type: str,
+    hspc_img_type: str,
+    *,
+    keyence_global: dict = KEYENCE_GLOBAL_DEFAULT,
+    cs_global: dict = CS_GLOBAL_DEFAULT,
+    combined_global: dict = COMBINED_GLOBAL_DEFAULT,
+) -> dict:
+    type_map = {
+        "keyence": keyence_global,
+        "chem_screen": cs_global,
+        "combined": combined_global,
+    }
+    if cht_img_type not in type_map or hspc_img_type not in type_map:
+        raise ValueError(
+            f"Unsupported img_type override(s): "
+            f"cht_img_type={cht_img_type!r}, hspc_img_type={hspc_img_type!r}. "
+            f"Supported values are: {list(type_map)}"
+        )
+
+    cht_src = type_map[cht_img_type]
+    hspc_src = type_map[hspc_img_type]
+
+    d["model_cht"] = cht_src.get("model_cht")
+    d["manifest_cht"] = cht_src.get("manifest_cht")
+    d["model_cht_large"] = cht_src.get("model_cht_large")
+
+    d["model_hspc"] = hspc_src.get("model_hspc")
+    d["manifest_hspc"] = hspc_src.get("manifest_hspc")
+
+    if cht_img_type == "combined":
+        d["manifest_cht"] = {
+            "small": keyence_global.get("manifest_cht"),
+            "large": cs_global.get("manifest_cht"),
+        }
+        d["model_cht"] = keyence_global.get("model_cht")
+        d["model_cht_between"] = cs_global.get("model_cht")
+        d["model_cht_large"] = cs_global.get("model_cht_large")
+    else:
+        # Prevent stale combined-specific key if d was reused.
+        d.pop("model_cht_between", None)
+
+    return d
+
 ModelKind = Literal["cht", "hspc"]
 @dataclass(frozen=True)
 class ModelMeta:
@@ -157,8 +202,10 @@ def pipeline_manifest_creator(
     }
 
     img_type = getattr(args, "img_type", None)
-
-    #  run_unet style like selection by img_type 
+    cht_img_type = getattr(args, "cht_img_type", None) or img_type
+    hspc_img_type = getattr(args, "hspc_img_type", None) or img_type
+    
+    # run_count style selection by img_type (with optional per-component overrides)
     if img_type:
         if img_type == "self_trained":
             alt_json = getattr(args, "alt_json", None)
@@ -189,28 +236,17 @@ def pipeline_manifest_creator(
             else:
                 d["manifest_cht"] = cht_manifest_json or bundle_json
             return d
-
-        if img_type == "keyence":
-            d.update(KEYENCE_GLOBAL)
+          
+            d = apply_model_overrides(
+                d,
+                cht_img_type=cht_img_type,
+                hspc_img_type=hspc_img_type,
+                keyence_global=KEYENCE_GLOBAL,
+                cs_global=CS_GLOBAL,
+                combined_global=COMBINED_GLOBAL,
+            )
             return d
 
-        if img_type == "chem_screen":
-            d.update(CS_GLOBAL)
-            d.setdefault("model_cht_large", CS_GLOBAL.get("model_cht_large"))
-            return d
-
-        if img_type == "combined":
-            d.update(COMBINED_GLOBAL)
-            d["manifest_cht"] = {
-                "small": KEYENCE_GLOBAL.get("manifest_cht"),
-                "large": CS_GLOBAL.get("manifest_cht"),
-            }
-            d["model_cht"] = KEYENCE_GLOBAL.get("model_cht")
-            d["model_cht_between"] = CS_GLOBAL.get("model_cht")
-            d["model_cht_large"] = CS_GLOBAL.get("model_cht_large")
-            return d
-
-        raise ValueError(f"Unsupported img_type: {img_type!r}")
 
     ## this is for training!!! -- bc does not have img_type
     for attr in ("cht_starting_model", "hspc_starting_model"):
