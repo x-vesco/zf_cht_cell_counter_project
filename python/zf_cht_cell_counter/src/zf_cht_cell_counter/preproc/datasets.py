@@ -330,7 +330,7 @@ class TailDataset(Dataset):
         
         if not file_pairs:
             raise ValueError(
-                f"No matching input and mask files found in {full_dir}. "
+                f"No matching input and mask files found in {full_dir}"
                 f"Found {len(input_paths)} input candidates after filtering."
                 )
         return file_pairs

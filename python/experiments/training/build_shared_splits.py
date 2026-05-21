@@ -48,6 +48,8 @@ def process_one_source(
     perc_val: float = 0.2,
     aug_type: str = "original",
     rgb_to_grey: str = "pick_red",
+    hspc_rgb_to_grey_override: str | None = None,
+    cht_rgb_to_grey_override: str | None = None,    
     stitch_cutoff: int = 1080,
     nd2_rgb_index: str =  "GR",
     hspc_nd2_chan: str = "G",

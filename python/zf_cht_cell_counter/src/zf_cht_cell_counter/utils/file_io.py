@@ -126,10 +126,13 @@ def resolve_model_input_path_from_base(base_path: str) -> str:
     )[0]
 
 ## COPYING FUNCTIONS  
-def _link_or_copy(src: Path, dst: Path) -> None:
+def _link_or_copy(src: str | os.PathLike, dst: str | os.PathLike) -> None:
     """Create dst by hardlinking src when possible; fallback to copy2."""
+    src = Path(src).expanduser()
+    dst = Path(dst).expanduser()
     if dst.exists():
         return
+    dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         dst.hardlink_to(src)
     except OSError:

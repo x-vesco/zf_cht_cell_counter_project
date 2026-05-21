@@ -75,8 +75,11 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--number_non_improve", type=int, default=2)
-    p.add_argument("--nd2_chan", default="G")
+    p.add_argument("--cht_nd2_chan", default="R")
+    p.add_argument("--hspc_nd2_chan", default="G")
     p.add_argument("--nd2_rgb_index", default="GR")
+    p.add_argument("--hspc_rgb_to_grey_override", default=None, choices=RGB_TO_GREY_CHOICES)
+    p.add_argument("--cht_rgb_to_grey_override", default=None, choices=RGB_TO_GREY_CHOICES)    
     args = p.parse_args()
 
     root_dir = Path(args.root_dir).expanduser().resolve()
@@ -112,7 +115,7 @@ def main() -> None:
 
         included = ordered_train_roots[:n]
         excluded = [r for r in train_roots if r not in included]
-        for sm in args.hspc_starting_models:
+        for sm in args.cht_starting_models:
             d = {
                 "bundle_json": None,
                 "manifest_hspc": None,
@@ -138,8 +141,10 @@ def main() -> None:
                 "mask_type": mt,
                 "epochs": args.epochs,
                 "number_non_improve": args.number_non_improve,
-                "nd2_chan": args.nd2_chan,
+                "nd2_chan": args.cht_nd2_chan,
                 "nd2_rgb_index": args.nd2_rgb_index,
+                "cht_rgb_to_grey_override": args.cht_rgb_to_grey_override,
+                "hspc_rgb_to_grey_override": args.hspc_rgb_to_grey_override,                
                 "model_variants": [
                     {
                         "name": f"{run_key}_{mt}",
@@ -153,7 +158,7 @@ def main() -> None:
                 config["geom_config"] = args.geom_config
             with (out_dir / f"{run_key}_{mt}.json").open("w", encoding="utf-8") as f:
                 json.dump(config, f, indent=2)
-        for sm in args.cht_starting_models:
+        for sm in args.hspc_starting_models:
             d = {
                 "bundle_json": None,
                 "manifest_hspc": None,
@@ -179,9 +184,11 @@ def main() -> None:
                 "mask_type": mt,
                 "epochs": args.epochs,
                 "number_non_improve": args.number_non_improve,
-                "nd2_chan": args.nd2_chan,
+                "nd2_chan": args.hspc_nd2_chan,
                 "nd2_rgb_index": args.nd2_rgb_index,
                 "post_proc_rescale": to_postproc[sm],
+                "cht_rgb_to_grey_override": args.cht_rgb_to_grey_override,
+                "hspc_rgb_to_grey_override": args.hspc_rgb_to_grey_override,                
                 "model_variants": [
                     {
                         "name": f"{run_key}_{mt}",

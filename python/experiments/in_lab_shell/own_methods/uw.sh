@@ -25,7 +25,7 @@ TAIL_PARALLEL=2
 HSPC_PARALLEL=5
 
 unset LD_LIBRARY_PATH
-
+export ZF_DISABLE_NVML=1
 if ! command -v conda >/dev/null 2>&1; then
   echo "ERROR: 'conda' is not on PATH in this sbatch environment." >&2
   exit 1

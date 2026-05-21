@@ -1,9 +1,13 @@
 import os
 import random
-import shutil
 from typing import Optional, Literal
 from PIL import Image
-from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+from zf_cht_cell_counter.utils.file_io import (
+    _collect_model_input_paths,
+    resolve_model_input_path_from_base,
+    _link_or_copy
+)
+from zf_cht_cell_counter.preproc.datasets import _get_spatial_hw
 
 def png_train_test_part(root_dir,
                         new_dir, 
@@ -23,62 +27,24 @@ def png_train_test_part(root_dir,
     perc_test (float): the percentage of the data that should be test data 
     """
     # Collect unique root names
-    all_files = os.listdir(root_dir)
-    
-    if nd2_chan is not None:
-        root_names = list(set(
-            f.split(".nd2")[0]
-            for f in all_files
-            if f.endswith(".nd2")
-        ))
-    else:
-        root_names = list({
-            (f[:-len("_mask.png")] if f.lower().endswith("_mask.png") else os.path.splitext(f)[0])
-            for f in all_files
-            if f.lower().endswith(("_mask.png", "_mask.npy", ".json", ".tif", ".tiff", ".png", ".npy"))
-            and not is_blocked_model_input_name(f)            
-        })
-
+    root_names = [
+        os.path.splitext(os.path.basename(p))[0]
+        for p in _collect_model_input_paths(root_dir)
+    ]
+        
     hspc_annot_names = []
     hspc_no_annot_names = []
     large_root_names = []
     checked_root_names = []
     for root_name in root_names:
-        tif_check = os.path.join(root_dir,root_name+'.tif')
-        tiff_check = os.path.join(root_dir,root_name+'.tiff')
-        png_check = os.path.join(root_dir,root_name+'.png')
-        npy_check = os.path.join(root_dir,root_name+'.npy')
-        
-        if nd2_chan is not None:
-              if os.path.exists(os.path.join(root_dir,root_name+'.nd2')):
-                  checked_root_names.append(root_name)
-        else:
-            if os.path.exists(tif_check):
-                fp_check = tif_check
-            elif os.path.exists(tiff_check):
-                fp_check = tiff_check
-            elif os.path.exists(png_check):
-                fp_check = png_check
-            elif os.path.exists(npy_check):
-                import numpy as np
-                arr = np.load(npy_check, mmap_mode="r")
-                check_h, check_w = arr.shape[:2]
-                fp_check = None                
-            else:
-                print(f"Cannot check image dimensions for {root_name} (no .png/.tif/.tiff found)")
-                continue
 
-            if fp_check is not None:
-                with Image.open(fp_check) as im:
-                    check_w, check_h = im.size
-            if isinstance(max_dim, int):
-                if check_h <= max_dim and check_w <= max_dim:
-                    checked_root_names.append(root_name)
-                else:
-                    large_root_names.append(root_name)
+        src_image_path = resolve_model_input_path_from_base(os.path.join(root_dir, root_name))        
+        check_h, check_w = _get_spatial_hw(src_image_path)
+        if isinstance(max_dim, int):
+            if check_h <= max_dim and check_w <= max_dim:
+                checked_root_names.append(root_name)
             else:
-                    checked_root_names.append(root_name)
-
+                large_root_names.append(root_name)
 
     for checked_name in checked_root_names:
       if os.path.exists(os.path.join(root_dir,checked_name+'_seg.npy')): 
@@ -157,43 +123,26 @@ def png_train_test_part(root_dir,
             os.makedirs(new_dir)
         
         for i in roots: ## iterate through roots
-            tif_path = os.path.join(root_dir,i+'.tif')
-            tiff_path = os.path.join(root_dir,i+'.tiff')
             mask_path = os.path.join(root_dir,i+'_mask.png')
-            json_path = os.path.join(root_dir,i+'.json')
-            png_path = os.path.join(root_dir,i+'.png')
-            npy_path = os.path.join(root_dir,i+'.npy')            
             seg_npy_path = os.path.join(root_dir,i+'_seg.npy')
             weight_npy_path = os.path.join(root_dir,i+'_weight.npy')
-            mask_npy_path = os.path.join(root_dir,i+'_mask.npy')            
-            nd2_path = os.path.join(root_dir,i+'.nd2')
-  
-            if nd2_chan is not None: ## copy to training directory!
-                 shutil.copy2(nd2_path, os.path.join(new_dir,i+'.nd2'))
-            else:
-                # Open the TIFF image
-                if not os.path.exists(png_path):
-                    if os.path.exists(tif_path):
-                        tif_load_image = Image.open(tif_path)
-                    elif os.path.exists(tiff_path):
-                        tif_load_image = Image.open(tiff_path)
-                    else:
-                        continue
-                    png_image.save(png_path)
-                if os.path.exists(png_path):
-                    shutil.copy2(png_path, os.path.join(new_dir,i+'.png'))
-                elif os.path.exists(npy_path):
-                    shutil.copy2(npy_path, os.path.join(new_dir,i+'.npy'))
-                    
+            mask_npy_path = os.path.join(root_dir,i+'_mask.npy')
+
+            try:
+                src_image_path = resolve_model_input_path_from_base(os.path.join(root_dir, i))
+            except Exception:
+                continue
+            
+            _link_or_copy(src_image_path, os.path.join(new_dir, os.path.basename(src_image_path)))                  
             # ensure all have masks 
             if os.path.exists(mask_path):
-                shutil.copy2(mask_path, os.path.join(new_dir,i+'_mask.png'))
+                _link_or_copy(mask_path, os.path.join(new_dir,i+'_mask.png'))
             elif os.path.exists(mask_npy_path):
-                shutil.copy2(mask_npy_path, os.path.join(new_dir,i+'_mask.npy'))                
+                _link_or_copy(mask_npy_path, os.path.join(new_dir,i+'_mask.npy'))                
             if os.path.exists(seg_npy_path):
-                shutil.copy2(seg_npy_path, os.path.join(new_dir,i+'_seg.npy'))
+                _link_or_copy(seg_npy_path, os.path.join(new_dir,i+'_seg.npy'))
             if os.path.exists(weight_npy_path):
-                shutil.copy2(weight_npy_path, os.path.join(new_dir,i+'_weight.npy'))
+                _link_or_copy(weight_npy_path, os.path.join(new_dir,i+'_weight.npy'))
       
     ## creating train and test subdirectories with png images + masks 
     convert_png_file_path_change(train_roots_all, root_dir, train_dir)

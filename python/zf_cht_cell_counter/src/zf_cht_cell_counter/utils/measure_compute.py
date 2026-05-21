@@ -75,7 +75,10 @@ class TrainingMetricsTracker:
 
     def _query_gpu(self) -> Tuple[Optional[str], Optional[int]]:
         self.gpu_query_note = None
-    
+        disable_nvml = os.getenv("ZF_DISABLE_NVML", "").strip().lower() in {"1", "true", "yes", "y"}
+        if disable_nvml:
+            self.gpu_query_note = "disabled_by_env"
+            return None, None
         ## try to get pid speciifc run 
         pid = os.getpid()
     

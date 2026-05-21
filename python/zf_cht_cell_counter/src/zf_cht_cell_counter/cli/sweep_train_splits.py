@@ -12,9 +12,10 @@ import gc
 import torch
 
 import pandas as pd
-from PIL import Image
-from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name
+from zf_cht_cell_counter.utils.file_io import MODEL_INPUT_EXTS, is_blocked_model_input_name
+from zf_cht_cell_counter.preproc.datasets import _get_spatial_hw
 
+DISABLE_TMP_DIR = True
 NON_SWEEP_KEYS = {
     "dataset",
     "run_validation",
@@ -63,6 +64,17 @@ TRAIN_BOOL_KEYS = {
   "weighted_BCEWithLogitsLoss",
   "starting_model_hparams_only"
 }
+
+RGB_TO_GREY_CHOICES = [
+    "rgb",
+    "none",
+    "stdgreyconv",
+    "learn_grey",
+    "auto",
+    "pick_red",
+    "pick_green",
+    "pick_blue",
+]
 
 def _as_list(v: Any) -> List[Any]:
     if isinstance(v, list):
@@ -151,26 +163,6 @@ def _normalize_stem(path_like: str) -> str:
         if n.endswith(suf):
             return n[: -len(suf)]
     return Path(n).stem
-
-def _materialize_filtered_split(root_dir: Path, exclude_rootnames: List[str], *, run_tag: str) -> tuple[Path, Any]:
-    if not exclude_rootnames:
-        return root_dir, nullcontext(None)
-    exclude_stems = {_normalize_stem(p) for p in exclude_rootnames}
-    temp_ctx = tempfile.TemporaryDirectory(prefix=f"filtered_split_{run_tag}_")
-    tmp_root = Path(temp_ctx.name)
-    for split_name in ("train", "test", "validation"):
-        src = root_dir / split_name
-        if not src.is_dir():
-            continue
-        dest = tmp_root / split_name
-        dest.mkdir(parents=True, exist_ok=True)
-        for fp in src.iterdir():
-            if not fp.is_file():
-                continue
-            if _normalize_stem(fp.name) in exclude_stems:
-                continue
-            shutil.copy2(fp, dest / fp.name)
-    return tmp_root, temp_ctx
 
 def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     merged = dict(exp)
@@ -265,6 +257,27 @@ def _coerce_starting_model_weight_path(starting_model: Any) -> Any:
     if mpath.suffix.lower() == ".json":
         return None
     return str(mpath)
+
+def _build_train_arg_overrides(
+    *,
+    mask_type: str,
+    exp: Dict[str, Any],
+) -> Dict[str, Any]:
+    overrides: Dict[str, Any] = {}
+    hspc_rgb_to_grey_override = exp.get("hspc_rgb_to_grey_override")
+    cht_rgb_to_grey_override = exp.get("cht_rgb_to_grey_override")
+
+    if hspc_rgb_to_grey_override is not None and hspc_rgb_to_grey_override not in RGB_TO_GREY_CHOICES:
+        raise ValueError(f"Invalid hspc_rgb_to_grey_override: {hspc_rgb_to_grey_override!r}. Must be one of {RGB_TO_GREY_CHOICES}.")
+    if cht_rgb_to_grey_override is not None and cht_rgb_to_grey_override not in RGB_TO_GREY_CHOICES:
+        raise ValueError(f"Invalid cht_rgb_to_grey_override: {cht_rgb_to_grey_override!r}. Must be one of {RGB_TO_GREY_CHOICES}.")
+
+    if mask_type == "hspc" and hspc_rgb_to_grey_override is not None:
+        overrides["rgb_to_grey"] = hspc_rgb_to_grey_override
+    if mask_type == "tail" and cht_rgb_to_grey_override is not None:
+        overrides["rgb_to_grey"] = cht_rgb_to_grey_override
+        overrides["tail_rgb_to_grey"] = cht_rgb_to_grey_override
+    return overrides
 
 def _read_starting_model_defaults(starting_model: Any) -> Dict[str, Any]:
     if starting_model in (None, ""):
@@ -434,18 +447,22 @@ def _run_tail_combo(
         return fp.stem
 
     def _find_image(stem: str, split_dir: Path) -> Path | None:
-        for ext in (".png", ".tif", ".tiff"):
+        for ext in MODEL_INPUT_EXTS:
             p = split_dir / f"{stem}{ext}"
             if p.exists() and not is_blocked_model_input_name(p.name):
                 return p
         return None
-
+      
     def _collect_files(stem: str, split_dir: Path) -> list[Path]:
         out: list[Path] = []
-        for ext in (".png", ".tif", ".tiff", ".json", "_mask.png", "_seg.npy", "_weight.npy"):
-            p = split_dir / f"{stem}{ext}"
-            if p.exists() and not is_blocked_model_input_name(p.name):
-                out.append(p)
+        for fp in split_dir.iterdir():
+            if not fp.is_file():
+                continue
+            if _stem(fp) != stem:
+                continue
+            if is_blocked_model_input_name(fp.name) and not fp.name.endswith(("_mask.png", "_seg.npy", "_weight.npy")):
+                continue
+            out.append(fp)
         return out
 
     if not existing_split_roots:
@@ -457,7 +474,8 @@ def _run_tail_combo(
         chosen_split_cutoff is None
         or (original_split_cutoff is not None and original_split_cutoff == chosen_split_cutoff)
     )
-
+    if DISABLE_TMP_DIR:
+        use_temp_split = False
     temp_ctx = tempfile.TemporaryDirectory(prefix=f"tail_split_{run_tag}_") if use_temp_split else nullcontext(None)
     with temp_ctx as tmp_dir:
         split_ctx = nullcontext(None)
@@ -495,8 +513,7 @@ def _run_tail_combo(
                         img_p = _find_image(stem, src)
                         if img_p is None:
                             continue
-                        with Image.open(img_p) as im:
-                            w, h = im.size
+                        h, w = _get_spatial_hw(img_p)
                         is_large = w > cutoff_int or h > cutoff_int
                         dst = large_dest if is_large else full_dest
                         if is_large:
@@ -510,22 +527,13 @@ def _run_tail_combo(
             full_split_dir = src_split_root
             large_split_dir = large_split_root if large_split_root.is_dir() else None
             has_large = bool(large_split_dir is not None and run_large_finetune)
-
-            if exclude_stems:
-                full_split_dir, split_ctx = _materialize_filtered_split(full_split_dir, list(exclude_stems), run_tag=run_tag)
-                if large_split_dir is not None:
-                    large_split_dir, large_ctx = _materialize_filtered_split(large_split_dir, list(exclude_stems), run_tag=f"{run_tag}_large")
-                else:
-                    large_ctx = nullcontext(None)
-            else:
-                split_ctx = nullcontext(None)
-                large_ctx = nullcontext(None)
+            split_ctx = nullcontext(None)
+            large_ctx = nullcontext(None)
 
         with split_ctx, large_ctx:
             common_train_kwargs = {
                 "aug_type": merged.get("aug_type", "original"),
-                "rgb_to_grey": merged.get("rgb_to_grey", "stdgreyconv"),
-                "train_aug_multiply": int(merged.get("train_aug_multiply", 3)),
+                "rgb_to_grey": merged.get("tail_rgb_to_grey", merged.get("rgb_to_grey", "stdgreyconv")),                "train_aug_multiply": int(merged.get("train_aug_multiply", 3)),
                 "epochs": int(merged.get("epochs", 500)),
                 "fract_cell_threshold": float(merged.get("fract_cell_threshold", 0.7)),
                 "needs_interpol": _to_bool(merged.get("needs_interpol", False)),
@@ -538,6 +546,7 @@ def _run_tail_combo(
                 "optimizer": merged.get("optimizer", TRAIN_DEFAULTS["optimizer"]),
                 "nd2_chan": merged.get("nd2_chan", None),
                 "nd2_rgb_index": merged.get("nd2_rgb_index", None),
+                "exclude_rootnames": _as_list(merged.get("exclude_rootnames", [])),                
             }
             if _to_bool(merged.get("starting_model_hparams_only", False)):
                 merged["starting_model"] = None            
@@ -570,7 +579,8 @@ def _run_tail_combo(
                 post_proc_rescale=merged.get("post_proc_rescale", None),
                 validation=False,
                 nd2_chan=merged.get("nd2_chan", None),
-                nd2_rgb_index=merged.get("nd2_rgb_index", None),                
+                nd2_rgb_index=merged.get("nd2_rgb_index", None),   
+                exclude_rootnames=_as_list(merged.get("exclude_rootnames", [])),                
             )
                 
             best_model_path = Path(full_model).resolve()
@@ -605,7 +615,8 @@ def _run_tail_combo(
                     validation=True,
                     post_proc_rescale=merged.get("post_proc_rescale", None),
                     nd2_chan=merged.get("nd2_chan", None),
-                    nd2_rgb_index=merged.get("nd2_rgb_index", None),                    
+                    nd2_rgb_index=merged.get("nd2_rgb_index", None), 
+                    exclude_rootnames=_as_list(merged.get("exclude_rootnames", [])),                    
                 )
                 best_model_path = Path(ft_model).resolve()
                 best_threshold = ft_best_t                
@@ -627,7 +638,11 @@ def _run_tail_combo(
         "tail_finetune_learning_rate": finetune_lr,
     }
     
-def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd.DataFrame:
+def run_sweep(
+    config_path: Path,
+    summary_csv: Path,
+    dry_run: bool = False,
+) -> pd.DataFrame:
     exp = _load_json(config_path)
     if not isinstance(exp, dict):
         raise TypeError("Config must be a JSON object.")
@@ -643,6 +658,12 @@ def run_sweep(config_path: Path, summary_csv: Path, dry_run: bool = False) -> pd
             mask_type = str(variant["mask_type"]).lower()
             source_model_ref = variant["starting_model"]
             variant_defaults = _read_starting_model_defaults(source_model_ref)
+            variant_defaults.update(
+                _build_train_arg_overrides(
+                    mask_type=mask_type,
+                    exp=exp,
+                )
+            )            
             variant_exp = dict(variant_defaults)
             variant_exp.update(exp)
             variant_exp["mask_type"] = mask_type
@@ -747,7 +768,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    run_sweep(config_path=args.config.expanduser().resolve(), summary_csv=args.summary_csv.expanduser().resolve(), dry_run=args.dry_run)
-
+    run_sweep(
+        config_path=args.config.expanduser().resolve(),
+        summary_csv=args.summary_csv.expanduser().resolve(),
+        dry_run=args.dry_run,
+    )
+    
 if __name__ == "__main__":
     main()
