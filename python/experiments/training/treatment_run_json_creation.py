@@ -83,12 +83,13 @@ def create_treatment_config_csvs(
     manifest_json_dir: Union[str, Path],
     treatment_col: str = "treatment",
     root_name_col: str = "root_name",
+    control_treatments: Sequence[str] = ("untreated",),
 ) -> List[Path]:
     """
-    Build one ``<treatment_name>_config.csv`` per treatment with columns
-    ``root_name,usable`` where usable is always TRUE.
-    Only rows with non-empty treatment and root_name values are used.
-    Output files are placed in ``manifest_json_dir``.
+    Build one ``<treatment_name>_config.csv`` per non-control treatment.
+    config contains roots from that treatment + roots from control_treatments
+    Output columns:
+      root_name,usable
     """
     treatment_csv_path = Path(treatment_csv).expanduser().resolve()
     if not treatment_csv_path.is_file():
@@ -97,7 +98,11 @@ def create_treatment_config_csvs(
     output_dir = Path(manifest_json_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    control_set = {str(x).strip().lower() for x in control_treatments}
+
     grouped_roots: dict[str, set[str]] = {}
+    control_roots: set[str] = set()
+
     with treatment_csv_path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         if treatment_col not in (reader.fieldnames or []):
@@ -106,28 +111,32 @@ def create_treatment_config_csvs(
             raise ValueError(f"Missing required column '{root_name_col}' in {treatment_csv_path}")
 
         for row in reader:
-            treatment = (row.get(treatment_col) or "").strip()
+            treatment_raw = (row.get(treatment_col) or "").strip()
             root_name = (row.get(root_name_col) or "").strip()
-            if not treatment or not root_name:
+            if not treatment_raw or not root_name:
                 continue
-            grouped_roots.setdefault(treatment, set()).add(root_name)
+            treatment_key = treatment_raw.lower()
+
+            if treatment_key in control_set:
+                control_roots.add(root_name)
+            else:
+                grouped_roots.setdefault(treatment_raw, set()).add(root_name)
 
     written_files: List[Path] = []
-    for treatment, root_names in sorted(grouped_roots.items()):
+    for treatment, treatment_roots in sorted(grouped_roots.items()):
         out_path = output_dir / f"{treatment}_config.csv"
+        roots_to_write = set(treatment_roots) | set(control_roots)
         with out_path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=["root_name", "usable"])
             writer.writeheader()
-            for root_name in sorted(root_names):
+            for root_name in sorted(roots_to_write):
                 writer.writerow({"root_name": root_name, "usable": "TRUE"})
-
         written_files.append(out_path)
 
-    return written_files
-  
+    return written_files  
 mfst_hspc = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json").expanduser().resolve() 
 mfst_cht = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json").expanduser().resolve()
-swp_path = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/treatment_sweep_upd").expanduser().resolve()
+swp_path = Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/treatment_untreat_comb_sweep").expanduser().resolve()
 gpu0_swp = swp_path / "gpu0"
 gpu1_swp = swp_path / "gpu1"
 gpu0_tr = ["ibrutinib", "quizartinib"]

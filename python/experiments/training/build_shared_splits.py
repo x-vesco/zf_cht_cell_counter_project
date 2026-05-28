@@ -194,7 +194,7 @@ if __name__ == "__main__":
     DEST_ROOT = BASE_DIR / "shared_splits"
 
     DIR_DICT = {
-        "uw_images": BASE_DIR / "labelled" / "uw_images",
+        "uw_images_alt": BASE_DIR / "labelled" / "uw_images",
     }
 
     for source_name, gt_dir in DIR_DICT.items():

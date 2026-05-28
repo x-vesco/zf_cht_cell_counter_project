@@ -28,7 +28,11 @@ from zf_cht_cell_counter.eval.metrics import (
 from zf_cht_cell_counter.postproc.mask_resize import gen_original_dimension_mask_batchwise
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
 from zf_cht_cell_counter.training.losses import compute_pos_weight
-from zf_cht_cell_counter.deployed_loops.train import dice_coefficient
+from zf_cht_cell_counter.deployed_loops.train import (
+  dice_coefficient, 
+  collect_function_args,
+  _dataset_image_basenames
+)
 from zf_cht_cell_counter.deployed_loops.helper_fxn import run_model_with_postproc_rescale
 
 from zf_cht_cell_counter.utils.measure_compute import (
@@ -154,7 +158,10 @@ def test_unet(model_path,
         nd2_rgb_index=nd2_rgb_index,
         exclude_rootnames=exclude_rootnames
         )
-
+        
+    test_imgs = _dataset_image_basenames(test_dataset)
+    record["dataset_inventory"] = {"test_imgs": test_imgs}   
+    
     test_loader = DataLoader(
         test_dataset,
         batch_size=batch_size,
@@ -421,7 +428,7 @@ def run_unet(model_path,
              cellprob_threshold = 0.5,
              post_proc_rescale: Optional[int] = None, 
              nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
-             nd2_rgb_index: Optional[str] = "GB",
+             nd2_rgb_index: Optional[str] = "GR",
              rgb_to_grey: str = "rgb",
              save_inst_maps: bool = False,    
              output_mode: str = "png",
@@ -463,15 +470,25 @@ def run_unet(model_path,
         if not os.path.exists(output_path):
             output_path = os.makedirs(output_path)
 
+    infer_config = collect_function_args(
+        run_unet,
+        locals(),
+        exclude={
+            "model_path",
+            "root_dir",
+            "output_path",
+            "med_cell_area",
+            "ninety_five_perc_area",
+            "fract_cell_threshold",
+            },
+    )
+    infer_config["batch_size"] = int(infer_config["batch_size"])
+    infer_config["cellprob_threshold"] = float(infer_config["cellprob_threshold"])
+    
     record = start_inference_record(
         model_name="run_unet",
         input_dir=str(root_dir),
-        extra_config={
-            "mask_type": mask_type,
-            "batch_size": int(batch_size),
-            "implementation": implementation,
-            "cellprob_threshold": float(cellprob_threshold),
-        },
+        extra_config=infer_config,
     )
     processed_images: list[str] = []
     ## saving date of testing
@@ -492,6 +509,7 @@ def run_unet(model_path,
                                   exclude_rootnames=exclude_rootnames,
                                   )
                                   
+    record["dataset_inventory"] = {"inference_imgs": _dataset_image_basenames(inf_dataset)}
     inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)
 
     # device should be cuda 
@@ -571,30 +589,35 @@ def run_unet(model_path,
         out_path=os.path.join(output_path, "infer_record_run_unet.json"),
     )
     
-def run_split_cht_unet(root_dir,
-                      small_model_path,
-                      large_model_path,
-                      cutoff,
-                      small_model_rgb_to_grey,
-                      large_model_rgb_to_grey,
-                      small_model_aug_type,
-                      large_model_aug_type,
-                      batch_size = 16,
-                      small_implementation = "Unet", 
-                      large_implementation = "Unet",
-                      small_cellprob_threshold = 0.5,
-                      large_cellprob_threshold = 0.5,
-                      split_small_dir = None, 
-                      split_large_dir = None,
-                      between_model_path = None, 
-                      between_model_rgb_to_grey = None,
-                      between_model_aug_type = None,
-                      split_between_dir = None,
-                      between_implementation = None,
-                      between_cellprob_threshold = None,
-                      small_post_proc_rescale: Optional[int] = None, 
-                      between_post_proc_rescale: Optional[int] = None, 
-                      large_post_proc_rescale: Optional[int] = None):
+def run_split_cht_unet(
+    root_dir,
+    small_model_path,
+    large_model_path,
+    cutoff,
+    small_model_rgb_to_grey,
+    large_model_rgb_to_grey,
+    small_model_aug_type,
+    large_model_aug_type,
+    nd2_rgb_index: Optional[str] = "GB",
+    rgb_to_grey: str = "rgb",
+    batch_size: int = 16,
+    small_implementation="Unet",
+    large_implementation="Unet",
+    small_cellprob_threshold=0.5,
+    large_cellprob_threshold=0.5,
+    split_small_dir=None,
+    split_large_dir=None,
+    between_model_path=None,
+    between_model_rgb_to_grey=None,
+    between_model_aug_type=None,
+    split_between_dir=None,
+    between_implementation=None,
+    between_cellprob_threshold=None,
+    small_post_proc_rescale: Optional[int] = None,
+    between_post_proc_rescale: Optional[int] = None,
+    large_post_proc_rescale: Optional[int] = None,
+    nd2_chan: Optional[Literal["R", "G", "B", "GREY"]] = None,
+):
     """
     Running multiple CHT models for many splits
     input:
@@ -663,48 +686,43 @@ def run_split_cht_unet(root_dir,
                 return model_arch.UNet(3, 1, rgb_to_grey=self.rgb_to_grey)
     
         def __call__(self, img_tensor: torch.Tensor) -> torch.Tensor:
-            img_tensor = img_tensor.to(self.device)
-            B, C, H_before, W_before = img_tensor.shape
-            assert H_before == W_before, f"Expected square input, got H={H_before}, W={W_before}"
-    
-            if self.post_proc_rescale is not None and int(self.post_proc_rescale) != int(H_before):
-                target = (int(self.post_proc_rescale), int(self.post_proc_rescale))
-                img_in = F.interpolate(img_tensor, size=target, mode="bilinear", align_corners=False)
-            else:
-                img_in = img_tensor
-    
-            with torch.no_grad():
-                y_small = self.model(img_in)
-    
-            if self.post_proc_rescale is not None and int(self.post_proc_rescale) != int(H_before):
-                y = F.interpolate(y_small, size=(H_before, W_before), mode="bilinear", align_corners=False)
-            else:
-                y = y_small
-    
-            return y
+            img_tensor = img_tensor.float().to(self.device)
+            _, _, h_before, w_before = img_tensor.shape
+            assert h_before == w_before, f"Expected square input, got H={h_before}, W={w_before}"
 
+            return run_model_with_postproc_rescale(
+                model=self.model,
+                img=img_tensor,
+                post_proc_rescale=self.post_proc_rescale,
+            )
     small_dataset = InferenceDataset(image_dir=root_dir,
                                          aug_type = small_model_aug_type, 
                                          cutoff_small = cutoff_small,
                                          cutoff_large = cutoff_large,
                                          direction = "below",
-                                         rgb_to_grey = small_model_rgb_to_grey)
+                                         rgb_to_grey = small_model_rgb_to_grey,
+                                         nd2_chan = nd2_chan,
+                                         nd2_rgb_index = nd2_rgb_index
+                                         )
     large_dataset = InferenceDataset(image_dir=root_dir,
                                          aug_type = large_model_aug_type, 
                                          cutoff_small = cutoff_small,
                                          cutoff_large = cutoff_large,
                                          direction = "above",
-                                         rgb_to_grey = large_model_rgb_to_grey)
+                                         rgb_to_grey = large_model_rgb_to_grey,
+                                         nd2_chan = nd2_chan,
+                                         nd2_rgb_index = nd2_rgb_index,
+                                         )
     if cutoff_large is not None:
         assert between_model_rgb_to_grey is not None, "Between rgb_to_grey {between_model_rgb_to_grey} needs to be defined"
-        between_dataset = InferenceDataset(    image_dir=root_dir, 
-                                               aug_type = between_model_aug_type,
-                                               cutoff_small = cutoff_small,
-                                               cutoff_large = cutoff_large,
-                                               direction = "between",
-                                               rgb_to_grey = between_model_rgb_to_grey)
+        between_dataset = InferenceDataset(image_dir=root_dir, 
+                                           aug_type = between_model_aug_type,
+                                           cutoff_small = cutoff_small,
+                                           cutoff_large = cutoff_large,
+                                           direction = "between",
+                                           rgb_to_grey = between_model_rgb_to_grey)
                                          
-    # device hould be cuda 
+    # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     if len(small_dataset) > 0:
@@ -716,7 +734,7 @@ def run_split_cht_unet(root_dir,
                                   rgb_to_grey = small_model_rgb_to_grey, 
                                   post_proc_rescale = small_post_proc_rescale,
                                   device=device)
-          ## small model interference
+        ## small model interference
         for img, path, padding, wh_og_dim in small_loader:
             y_pred = small_runner(img.float())
             gen_original_dimension_mask_batchwise(
@@ -733,10 +751,11 @@ def run_split_cht_unet(root_dir,
                                   shuffle=False)
                                         
         large_runner = ModelRunner(model_path = large_model_path, 
-                                                implementation = large_implementation, 
-                                                rgb_to_grey = large_model_rgb_to_grey, 
-                                                post_proc_rescale = large_post_proc_rescale,
-                                                device=device)
+                                   implementation = large_implementation, 
+                                   rgb_to_grey = large_model_rgb_to_grey, 
+                                   post_proc_rescale = large_post_proc_rescale,
+                                   device=device
+                                   )
           ## large model inference
         for img, path, padding, wh_og_dim in large_loader:
             y_pred = large_runner(img.float())

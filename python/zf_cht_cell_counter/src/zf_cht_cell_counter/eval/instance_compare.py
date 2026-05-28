@@ -295,7 +295,7 @@ def compare_instance_seg(y_pred,
                                                           ninety_five_perc_area=ninety_five_perc_area
                                                           )
                 
-                if save_inst_maps and mk is None and float(cell_prob) == float(cellprob_thresholds[0]):
+                if save_inst_maps and float(cell_prob) == float(cellprob_thresholds[0]):
                     inst_path = str(Path(im_pth).with_suffix("")) + "_inst.npy"
                     save_map_lookup = {"fps": fps_mask, "connected_comp": cc_label_mask, "watershed_min_4": watershed_mask}
                     np.save(inst_path, save_map_lookup[inst_seg_type_for_saving].astype(np.int32, copy=False))

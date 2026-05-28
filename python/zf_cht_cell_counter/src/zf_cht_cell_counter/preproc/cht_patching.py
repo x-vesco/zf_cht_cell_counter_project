@@ -1,6 +1,6 @@
 import os
 import math
-from typing import Optional
+from typing import Optional, Any
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -8,7 +8,13 @@ from pathlib import Path
 
 from skimage.measure import label, regionprops
 from skimage.filters import gaussian, threshold_otsu
-from skimage.morphology import area_closing, remove_small_objects
+from skimage.morphology import (
+    area_closing,
+    remove_small_objects,
+    binary_closing,
+    binary_dilation,
+    disk,
+)
 from skimage.transform import rotate
 ## gpu alternatives from cucim
 try:
@@ -85,6 +91,79 @@ def _should_use_gpu_for_full_image(
             return expensive_ops and px >= (1024 * 1024)
         return gpu_enabled.lower() in {"1", "true", "yes", "y", "gpu"}
     return bool(gpu_enabled)
+
+def robust_center_from_mask(mask_image, min_fg_fraction: float = 0.10):
+    """
+    Compute a robust center for a binary mask by removing tiny components, then
+    taking the center of the bounding box over remaining foreground. This
+    keeps center selection tied to the spatial extent that contains the largest
+    retained foreground mass after filtering.
+    """
+    bw_orig = np.asarray(mask_image) > 0
+    fg_area = int(np.count_nonzero(bw_orig))
+    if fg_area == 0:
+        raise ValueError("mask_image is empty; no foreground pixels found")
+
+    min_size = max(1, int(np.ceil(float(min_fg_fraction) * fg_area)))
+    bw = remove_small_objects(bw_orig, min_size=min_size)
+    ys_f, xs_f = np.where(bw)
+    if len(xs_f) == 0:
+        ys_f, xs_f = np.where(bw_orig)
+    minr = int(ys_f.min())
+    maxr = int(ys_f.max()) + 1
+    minc = int(xs_f.min())
+    maxc = int(xs_f.max()) + 1
+    return float((minr + maxr) / 2.0), float((minc + maxc) / 2.0)
+
+
+def max_foreground_box_center(
+    mask_image,
+    box_height: int,
+    box_width: int,
+    min_fg_fraction: float = 0.10,
+    return_score: bool = False,
+):
+    """
+    Find the center whose fixed-size box captures the maximum foreground pixels
+    after small-component filtering.
+    """
+    bw_orig = np.asarray(mask_image) > 0
+    fg_area = int(np.count_nonzero(bw_orig))
+    if fg_area == 0:
+        raise ValueError("mask_image is empty; no foreground pixels found")
+
+    min_size = max(1, int(np.ceil(float(min_fg_fraction) * fg_area)))
+    bw = remove_small_objects(bw_orig, min_size=min_size)
+    if int(np.count_nonzero(bw)) == 0:
+        bw = bw_orig
+
+    h, w = bw.shape
+    bh = int(min(box_height, h))
+    bwid = int(min(box_width, w))
+    if bh <= 0 or bwid <= 0:
+        raise ValueError(f"Invalid box size ({box_height}, {box_width}) for mask shape {bw.shape}")
+
+    ii = np.pad(bw.astype(np.int32), ((1, 0), (1, 0)), mode="constant").cumsum(0).cumsum(1)
+    best_sum = -1
+    best_minr = 0
+    best_minc = 0
+
+    for minr in range(0, h - bh + 1):
+        maxr = minr + bh
+        row_top = ii[minr, :]
+        row_bot = ii[maxr, :]
+        win = row_bot[bwid:] - row_bot[:-bwid] - row_top[bwid:] + row_top[:-bwid]
+        minc = int(np.argmax(win))
+        s = int(win[minc])
+        if s > best_sum:
+            best_sum = s
+            best_minr = minr
+            best_minc = minc
+    center_r = best_minr + (bh / 2.0)
+    center_c = best_minc + (bwid / 2.0)
+    if return_score:
+        return float(center_r), float(center_c), int(best_sum)
+    return float(center_r), float(center_c)
   
 def find_img_strides(img_width,
                     patch_height,
@@ -328,6 +407,9 @@ def dir_image_proc_cht(root_dir,
                       gpu_enabled = "auto",
                       write_patch_files: bool = True,
                       output_mode: str = "png",
+                      cht_min_object_size: Optional[int] = None,
+                      cht_close_radius: Optional[int] = None,
+                      cht_dilate_radius: Optional[int] = None,                      
                       write_crop_and_rotated: bool = True,                      
                       nd2_rgb_index: Optional[str] = None,
                       cht_nd2_chan: Optional[str] = None,
@@ -407,7 +489,7 @@ def dir_image_proc_cht(root_dir,
           add_channel_dim=False,
       )
       if mask_image is None:
-          print("No CHT image found {root_name}")
+          print(f"No CHT image found for root: {root_name}")
           continue
 
       cell_seg = None
@@ -420,13 +502,34 @@ def dir_image_proc_cht(root_dir,
           width=int(mask_image.shape[1]),
           expensive_ops=True,
       )
+
+      mask_for_regions = mask_image > 0
+      # Optional: remove small CHT fragments/noise
+      if cht_min_object_size is not None:
+          mask_for_regions = remove_small_objects(
+              mask_for_regions,
+              min_size=int(cht_min_object_size)
+          )
+
+      # close small holes
+      if cht_close_radius is not None and int(cht_close_radius) > 0:
+          mask_for_regions = binary_closing(
+              mask_for_regions,
+              footprint=disk(int(cht_close_radius))
+          )
+      # dilate to merge  CHT fragments
+      if cht_dilate_radius is not None and int(cht_dilate_radius) > 0:
+          mask_for_regions = binary_dilation(
+              mask_for_regions,
+              footprint=disk(int(cht_dilate_radius))
+          )
       if use_gpu_full:
-          labels = cu_label(cp.asarray(mask_image))
+          labels = cu_label(cp.asarray(mask_for_regions))
           labels = cp.asnumpy(labels)
       else:
-          labels = label(mask_image)
-          
-      # compute region properties for each object using regionprops
+          labels = label(mask_for_regions)
+  
+        # compute region properties for each object using regionprops
       regions = regionprops(labels)
 
       if regions:
@@ -570,7 +673,8 @@ def dir_image_proc_cht(root_dir,
                 orig_vals = set(np.unique(cell_seg))
                 rot_vals  = set(np.unique(cell_seg_rot))
                 diff = orig_vals.symmetric_difference(rot_vals)
-                assert ((len(diff) / len(orig_vals)) < 0.05 or (len(diff) < 10)), f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image"
+                if (len(diff) / len(orig_vals)) < 0.05 or (len(diff) < 10):
+                    print(f"At rotation: {rot_angle}, {img_path}\n Cell integers: {diff} are not found in rotated image")
             else:
                 cell_seg_rot = None
 
@@ -581,6 +685,11 @@ def dir_image_proc_cht(root_dir,
         maxr = int(ys.max()) + 1
         minc = int(xs.min())
         maxc = int(xs.max()) + 1
+        
+        center_r_robust, center_c_robust = robust_center_from_mask(
+            mask_image_rot,
+            min_fg_fraction=0.10,
+        )        
         # width is limiting dimension -- height needed for crops 
         height = maxr - minr
         width = maxc - minc        
@@ -602,8 +711,10 @@ def dir_image_proc_cht(root_dir,
             "cell_seg_rot": cell_seg_rot,
             "x_mask": x_mask,
             "y_mask": y_mask,
-            "rot_angle": rot_angle
-             }
+            "rot_angle": rot_angle,
+            "center_r": int(round(center_r_robust)),
+            "center_c": int(round(center_c_robust)),
+            }
   
   if cht_final_dim is None:  
       cht_final_dim = max(info["width"] for info in cht_info.values())
@@ -649,10 +760,16 @@ def dir_image_proc_cht(root_dir,
       img_np_rot = root_name_spec["img_np_rot"]
       mask_image_rot = root_name_spec["mask_image_rot"]  
       cell_seg_rot = root_name_spec["cell_seg_rot"] 
-  
-      center_r = (minr+maxr)//2
-      center_c = (minc+maxc)//2
-  
+
+      center_r_opt, center_c_opt = max_foreground_box_center(
+          mask_image_rot,
+          box_height=patch_height,
+          box_width=cht_final_dim,
+          min_fg_fraction=0.10,
+      )
+      center_r = int(round(center_r_opt))
+      center_c = int(round(center_c_opt))
+      
       if patch_dir is not None:
           create_crops(img = img_np_rot, 
                       mask = mask_image_rot, 

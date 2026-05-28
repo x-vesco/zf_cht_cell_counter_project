@@ -19,6 +19,7 @@ COMMON_DERIVED_SUFFIXES = (
     "_flows.tif",
     "_flows.tiff",
     "_flows.png",
+    "_weight.npy",
 )
 
 BLOCKED_IMAGE_SUFFIXES = (
@@ -33,7 +34,8 @@ BLOCKED_IMAGE_SUFFIXES = (
     "_norm.npy",
     "_full.npy",
     "_mask.png",
-    "_mask.npy"
+    "_mask.npy",
+    "_weight.npy",
 )
 
 def normalize_to_root_name(name: str) -> str:
@@ -71,11 +73,26 @@ EXT_PRIORITY = {
 }
 
 def _normalize_exclusion_root(name: str) -> str:
-    stem = Path(str(name).strip()).stem.lower()
+    raw = Path(str(name).strip()).name.lower()
+    for ext in sorted(MODEL_INPUT_EXTS, key=len, reverse=True):
+        if raw.endswith(ext):
+            raw = raw[: -len(ext)]
+            break
+    stem = raw
     stem = re.sub(r"_(seg|mask|norm|probs|full|cellseg|overlap|flows)$", "", stem, flags=re.IGNORECASE)
     stem = re.sub(r"_p\d+$", "", stem, flags=re.IGNORECASE)
     stem = re.sub(r"^p\d+_", "", stem, flags=re.IGNORECASE)
     return stem
+
+
+
+def _debug_model_input_collection() -> bool:
+    return os.getenv("ZF_DEBUG_MODEL_INPUT_COLLECTION", "0").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _debug_print_collection(message: str) -> None:
+    if _debug_model_input_collection():
+        print(f"[model_input_collection] {message}")
 
 def _collect_model_input_paths(image_dir: str, exclude_rootnames: list[str] | None = None) -> list[str]:
     excluded_roots = {
@@ -84,25 +101,66 @@ def _collect_model_input_paths(image_dir: str, exclude_rootnames: list[str] | No
     }
     files = os.listdir(image_dir)
     base_to_ext = {}
+    blocked_count = 0
+    non_model_ext_count = 0
+    excluded_count = 0
+    overwritten_by_priority = 0
+    blocked_examples = []
+    excluded_examples = []
+
     for fname in files:
         if is_blocked_model_input_name(fname):
+            blocked_count += 1
+            if len(blocked_examples) < 8:
+                blocked_examples.append(fname)
             continue
         base, ext = os.path.splitext(fname)
         ext = ext.lower()
         if ext not in MODEL_INPUT_EXTS:
+            non_model_ext_count += 1
             continue
-        if excluded_roots and _normalize_exclusion_root(base) in excluded_roots:
-            continue          
+        normalized_base = _normalize_exclusion_root(base)
+        if excluded_roots and normalized_base in excluded_roots:
+            excluded_count += 1
+            if len(excluded_examples) < 8:
+                excluded_examples.append(f"{fname} -> {normalized_base}")
+            continue
+        if base in base_to_ext and EXT_PRIORITY[ext] < EXT_PRIORITY[base_to_ext[base]]:
+            overwritten_by_priority += 1
+            _debug_print_collection(
+                f"Prefer {fname} over {base}{base_to_ext[base]} due to extension priority"
+            )
         if (
             base not in base_to_ext
             or EXT_PRIORITY[ext] < EXT_PRIORITY[base_to_ext[base]]
         ):
             base_to_ext[base] = ext
-    return sorted(
+    selected = sorted(
         os.path.join(image_dir, base + ext)
         for base, ext in base_to_ext.items()
     )
 
+    _debug_print_collection(
+        f"dir={image_dir} total_files={len(files)} selected={len(selected)} "
+        f"blocked={blocked_count} non_model_ext={non_model_ext_count} "
+        f"excluded={excluded_count} priority_swaps={overwritten_by_priority}"
+    )
+    if excluded_roots:
+        _debug_print_collection(
+            f"exclude_rootnames_normalized={sorted(excluded_roots)}"
+        )
+    if selected:
+        preview = ', '.join(os.path.basename(p) for p in selected[:10])
+        suffix = " ..." if len(selected) > 10 else ""
+        _debug_print_collection(f"selected_preview={preview}{suffix}")
+    if blocked_examples:
+        _debug_print_collection(f"blocked_examples={blocked_examples}")
+    if excluded_examples:
+        _debug_print_collection(f"excluded_examples={excluded_examples}")
+    if not selected:
+        _debug_print_collection("No model inputs selected. Check exclude_rootnames and blocked suffix rules.")
+
+    return selected
 def resolve_model_input_path_from_base(base_path: str) -> str:
     """
     Given full path without extension, find best matching model input image.

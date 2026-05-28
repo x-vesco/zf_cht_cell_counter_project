@@ -29,7 +29,7 @@ from zf_cht_cell_counter.utils.nd2_io import _require_nd2, resolve_nd2_rgb_to_gr
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, _collect_model_input_paths
 
 def _get_spatial_hw(path: str) -> tuple[int, int]:
-    """Return image height/width across nd2, npy, and raster images."""
+    """Return image height/width across nd2, npy, tif/tiff, and raster images."""
     path_str = str(path)
     lower = path_str.lower()
     if lower.endswith(".nd2"):
@@ -42,11 +42,38 @@ def _get_spatial_hw(path: str) -> tuple[int, int]:
         if arr.ndim == 2:
             return int(arr.shape[0]), int(arr.shape[1])
         if arr.ndim == 3:
-            if arr.shape[-1] in (1, 3):
+            # H, W, C
+            if arr.shape[-1] in (1, 3, 4):
                 return int(arr.shape[0]), int(arr.shape[1])
-            if arr.shape[0] in (1, 3):
+            # C, H, W
+            if arr.shape[0] in (1, 3, 4):
                 return int(arr.shape[1]), int(arr.shape[2])
+            # Z, H, W or T, H, W
+            return int(arr.shape[-2]), int(arr.shape[-1])
+        if arr.ndim >= 4:
+            # Assume spatial axes are last two
+            return int(arr.shape[-2]), int(arr.shape[-1])
         raise ValueError(f"Unsupported NPY image shape: {arr.shape} for {path_str}")
+    if lower.endswith((".tif", ".tiff")):
+        import tifffile
+        arr = tifffile.imread(path_str)
+        arr = np.asarray(arr)
+        if arr.ndim == 2:
+            return int(arr.shape[0]), int(arr.shape[1])
+        if arr.ndim == 3:
+            # H, W, C
+            if arr.shape[-1] in (1, 3, 4):
+                return int(arr.shape[0]), int(arr.shape[1])
+            # C, H, W
+            if arr.shape[0] in (1, 3, 4):
+                return int(arr.shape[1]), int(arr.shape[2])
+            # Z, H, W / T, H, W
+            return int(arr.shape[-2]), int(arr.shape[-1])
+        if arr.ndim >= 4:
+            # Common microscopy convention after reading:
+            # T/Z/C/H/W or similar, with H/W last
+            return int(arr.shape[-2]), int(arr.shape[-1])
+        raise ValueError(f"Unsupported TIFF image shape: {arr.shape} for {path_str}")
     with Image.open(path_str) as im:
         w, h = im.size
     return int(h), int(w)
@@ -60,16 +87,36 @@ def _compute_max_hw(paths: list[str]) -> tuple[int, int]:
     return max_height, max_width
   
 
-def size_filter(path, cutoff_small, cutoff_large, direction):
+def size_filter(path, cutoff_small, cutoff_large, direction, verbose=True):
     """
-    bol for if image matches requested cutoff dimensions
-    - cutoff_small (int): lower cutoff for small images
-    - cutoff_large (int or None): upper cutoff for medium images, or None if only two categories
-    - direction (str): "below", "between", or "above"
+    bool for if image matches requested cutoff dimensions
     """
     h, w = _get_spatial_hw(path)
     md = max(h, w)
-    
+    if direction == "below":
+        keep = md < cutoff_small
+    elif direction == "between":
+        if cutoff_large is None:
+            raise ValueError("cutoff_large must not be None when direction='between'")
+        keep = cutoff_small <= md < cutoff_large
+    elif direction == "above":
+        if cutoff_large is not None:
+            keep = md >= cutoff_large
+        else:
+            keep = md >= cutoff_small
+    else:
+        raise ValueError(f"Unsupported direction: {direction}")
+    if verbose:
+        print(
+            f"[size_filter] "
+            f"path={Path(path).name} | "
+            f"h={h}, w={w}, max_dim={md} | "
+            f"direction={direction}, "
+            f"cutoff_small={cutoff_small}, cutoff_large={cutoff_large} | "
+            f"keep={keep}"
+        )
+
+    return keep    
 class InferenceDataset(Dataset):
     def __init__(self, 
                 image_dir, 
@@ -97,13 +144,18 @@ class InferenceDataset(Dataset):
             nd2 = _require_nd2() ## fail fast if needed
             
         self.image_paths = self._collect_image_paths()
+        if not self.image_paths:
+            raise ValueError(
+                f"No model input images found in '{self.image_dir}'. "
+                "Expected base images (e.g., .png/.tif/.nd2/.npy) and excluded derived outputs like _mask/_seg/_probs."
+            )
         
         if cutoff_small is not None:
             self.image_paths = [p for p in self.image_paths if size_filter(p, 
                                                                            cutoff_small = cutoff_small, 
                                                                            cutoff_large = cutoff_large, 
                                                                            direction = direction)]
-          
+            
         self.max_height, self.max_width = _compute_max_hw(self.image_paths)
         
         # pad up to nearest multiple of 16

@@ -86,9 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Optional reproducible manifest config JSON with keys like hspc/cht/between/large/cutoff(s)/cutoff_manifest_json.')    
     parser.add_argument('--batch_size', type=int, default=1,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
-    parser.add_argument('--cht_nd2_chan', type=str, default=None, choices = ["R", "G", "B", "GREY"], 
+    parser.add_argument('--cht_nd2_chan', type=str, default="R", choices = ["R", "G", "B", "GREY"], 
                         help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for CHT tissue reporting transgene')
-    parser.add_argument('--hspc_nd2_chan', type=str, default=None, choices = ["R", "G", "B", "GREY"], 
+    parser.add_argument('--hspc_nd2_chan', type=str, default="G", choices = ["R", "G", "B", "GREY"], 
                         help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for HSPC reporting transgene')
     parser.add_argument('--nd2_rgb_index', metavar='nd2_idx', type=str, default="GR",
                         help=("ND2 channel-to-RGB mapping (R/G/B). String length must equal ND2 channel count. "
@@ -341,10 +341,10 @@ def cli(args: argparse.Namespace) -> int:
             compare_inst_seg_in_stitched(
                 stitched_dir=inf_dir / "stitched",
                 img_type=str(args.img_type),
-                threshold=float(0.50),
+                threshold=float(0.50), ## evaluated at this threshold
                 save_overlap_img=bool(args.save_inst_overlap),
             )
-
+            
     return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:

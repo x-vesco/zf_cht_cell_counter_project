@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=val_ppl
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:blackwell:1
+#SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
-#SBATCH --mem=32G
+#SBATCH --mem=120G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
 
 set -euo pipefail
+export ZF_DISABLE_NVML=1
+export ZF_DEBUG_MODEL_INPUT_COLLECTION=1
 
 LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"

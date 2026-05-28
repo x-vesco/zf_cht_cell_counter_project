@@ -4,6 +4,7 @@ from datetime import datetime
 from math import sqrt
 import time
 import json
+import inspect
 import numpy as np
 import torch
 from torch.optim import AdamW
@@ -12,7 +13,7 @@ import polars as pl
 import pandas as pd
 from tqdm import tqdm
 import torch.nn.functional as F
-from typing import Optional, Union, Literal
+from typing import Optional, Union, Literal, Any
 
   ## my modules:
 from zf_cht_cell_counter.preproc.datasets import TailDataset
@@ -51,6 +52,23 @@ def dice_coefficient(prediction, target, epsilon=1e-07):
     dice = (2. * intersection + epsilon) / (union + epsilon)
     return dice
 
+def _dataset_image_basenames(dataset: Any) -> list[str]:
+    if hasattr(dataset, "file_pairs"):
+        return sorted({os.path.basename(str(img_path)) for img_path, _ in dataset.file_pairs})
+    if hasattr(dataset, "image_paths"):
+        return sorted({os.path.basename(str(path)) for path in dataset.image_paths})
+    return []
+  
+def collect_function_args(fn, local_vars: dict, *, exclude: Optional[set[str]] = None) -> dict:
+    """
+    Collect current function arguments from local vars using the function signature.
+    """
+    exclude = exclude or set()
+    return {
+        name: local_vars[name]
+        for name in inspect.signature(fn).parameters
+        if name in local_vars and name not in exclude
+    }
 ##---------------------TRAIN UNET FUNCTION START -------------------------------
 def train_unet(root_dir,
                model_path,
@@ -111,7 +129,11 @@ def train_unet(root_dir,
     preprocess_start = time.perf_counter()    
     # getting date to save in output names 
     mdy = datetime.now().strftime("%m%d%Y")
-    
+    train_params = collect_function_args(
+        train_unet,
+        locals(),
+        exclude={"root_dir", "model_path", "output_path", "starting_model", "exclude_rootnames"},
+    )
     ## counter for no improvement
     n_stagnent = 0
     ## for best checkpoint
@@ -174,7 +196,7 @@ def train_unet(root_dir,
         nd2_rgb_index=nd2_rgb_index,
         exclude_rootnames=exclude_rootnames,
     )
-
+    
     # Create DataLoaders for data loading -- using 8 workers 
     train_loader = DataLoader(train_dataset, 
                               batch_size=batch_size, 
@@ -435,20 +457,27 @@ def train_unet(root_dir,
                     ap_dfs.append(ap_metrics_df)
 
                       ## for finding best F1
+                    inst_seg_series = ap_metrics_df["inst_seg_type"].astype(str).str.strip().str.lower()
+                    cellprob_series = pd.to_numeric(ap_metrics_df["cellprob_threshold"], errors="coerce")
+                    iou_series = pd.to_numeric(ap_metrics_df["threshold"], errors="coerce")                      
                     for t in poss_thresh:
                         rows = ap_metrics_df.loc[
-                            (ap_metrics_df["cellprob_threshold"] == t) &
-                            (np.isclose(ap_metrics_df["threshold"], 0.5)) &
-                            (ap_metrics_df["inst_seg_type"] == f1_inst_seg_type),                            :
+                            np.isclose(cellprob_series.to_numpy(dtype=float), float(t), atol=1e-8, rtol=0.0)
+                            & np.isclose(iou_series.to_numpy(dtype=float), 0.5, atol=1e-8, rtol=0.0)
+                            & (inst_seg_series == f1_inst_seg_type.strip().lower()),
+                            :
                         ]
-                        # be robust to column name casing
-                        tp_col = "tp" if "tp" in rows.columns else ("tp" if "tp" in rows.columns else None)
-                        fp_col = "fp" if "fp" in rows.columns else ("fp" if "fp" in rows.columns else None)
-                        fn_col = "fn" if "fn" in rows.columns else ("fn" if "fn" in rows.columns else None)
-                        assert tp_col and fp_col and fn_col, "ONE OF THE TP FP FN ARE MESSED UP"
-                        epoch_counts[t]["tp"] += int(rows[tp_col].sum())
-                        epoch_counts[t]["fp"] += int(rows[fp_col].sum())
-                        epoch_counts[t]["fn"] += int(rows[fn_col].sum())
+                        if rows.empty:
+                            continue
+
+                        for col in ("tp", "fp", "fn"):
+                            if col not in rows.columns:
+                                raise KeyError(f"Missing required metric column: {col}")
+
+                        # Overall F1 aggregation: sum TP/FP/FN over all matched rows.
+                        epoch_counts[t]["tp"] += int(pd.to_numeric(rows["tp"], errors="coerce").fillna(0).sum())
+                        epoch_counts[t]["fp"] += int(pd.to_numeric(rows["fp"], errors="coerce").fillna(0).sum())
+                        epoch_counts[t]["fn"] += int(pd.to_numeric(rows["fn"], errors="coerce").fillna(0).sum())
 
                 test_running_loss += loss.item()
                 test_running_dc += dc.item()
@@ -475,10 +504,20 @@ def train_unet(root_dir,
             score_name = "DICE"
         elif mask_type == "hspc":
             avg_f1 = {}
+            valid_thresholds = []
             for t, c in epoch_counts.items():
                 denom = 2 * c["tp"] + c["fp"] + c["fn"]
                 avg_f1[t] = 0.0 if denom == 0 else (2.0 * c["tp"]) / denom
-            best_t, best_score = max(avg_f1.items(), key=lambda kv: kv[1])
+                if denom > 0:
+                    valid_thresholds.append(t)
+
+            if valid_thresholds:
+                best_t = max(valid_thresholds, key=lambda th: avg_f1[th])
+                best_score = avg_f1[best_t]
+            else:
+                best_t = best_global_t
+                best_score = 0.0
+                print("Warning: no valid TP/FP/FN rows found for F1 threshold search; retaining previous best threshold")                
             score_name = "F1 at 0.5"
         print(f"Best threshold: {best_t:.2f}  ({score_name} = {best_score:.4f})")
 
@@ -587,14 +626,10 @@ def train_unet(root_dir,
         metric_ap_df.to_csv(ap_metrics_output_path, index=False)
         print(f"Sucessful Metric AP csv {os.path.exists(ap_metrics_output_path)}")
     
-    if nd2_chan is not None:
-        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith(".nd2")})
-        test_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith(".nd2")})
-    else:
-        blocked = ("_mask.png", "_mask.npy", "_full.png", "_cellseg.png", "_seg.npy", "_weight.npy", "_norm.npy")
-        train_imgs =  sorted({f for f in os.listdir(os.path.join(root_dir, "train")) if f.lower().endswith((".png", ".npy")) and not f.lower().endswith(blocked)})
-        test_imgs = sorted({f for f in os.listdir(os.path.join(root_dir, "test")) if f.lower().endswith((".png", ".npy")) and not f.lower().endswith(blocked)})
-        
+
+    train_imgs = _dataset_image_basenames(train_dataset)
+    test_imgs = _dataset_image_basenames(test_dataset)
+    
     save_dict = {
         # run info
         "date":  mdy, 
@@ -611,28 +646,13 @@ def train_unet(root_dir,
         "test_imgs": test_imgs,
         "train_dim": int(train_dim),
         
+        ## training params
+        **train_params,        
         # model info
         "starting_model": str(starting_model) if starting_model else None,
         "pos_weight": float(chosen_weight.item()) if weighted_BCEWithLogitsLoss and mask_type == "tail" else None,
-    
-        # training params
-        "aug_type": aug_type,
-        "rgb_to_grey": rgb_to_grey,
-        "train_aug_multiply": train_aug_multiply,
-        "batch_size": batch_size,
-        "learning_rate": learning_rate,
-        "epochs": epochs,
         "epochs_completed": len(train_losses),
-        "fract_cell_threshold": fract_cell_threshold,
-        "needs_interpol": needs_interpol,
-        "mask_type": mask_type,
-        "weighted_BCEWithLogitsLoss": weighted_BCEWithLogitsLoss,
-        "loss_function": loss_function,
-        "loss_cht_only": loss_cht_only,
-        "loss_weightmap_use": loss_weightmap_use,
-        "optimizer": optimizer_name,
-        "number_non_improve": number_non_improve,
-    
+
         # results
         "final_train_loss": train_losses[-1],
         "final_test_loss": test_losses[-1],

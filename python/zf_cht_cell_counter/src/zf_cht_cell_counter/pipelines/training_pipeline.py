@@ -260,6 +260,8 @@ def cli(args):
     
                 small_cellprob_threshold=float(cht_high_threshold),
                 large_cellprob_threshold=float(large_thr),
+                nd2_chan=args.cht_nd2_chan,
+                nd2_rgb_index=args.nd2_rgb_index,                
             )
         else:
             run_unet(

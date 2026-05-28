@@ -469,10 +469,25 @@ def load_model(
     if thr is None:
         raise KeyError(f"{src_path} missing best_threshold or cellprob_threshold")
 
-    ckpt_path=local_dict.get("best_model_path", local_dict.get("checkpoint_path"))
-    if ckpt_path is None:
-        raise KeyError(f"{src_path} missing checkpoint_path")
+    ## default to best_model_path but if ckpt path only exists run that
+    best_model_path = local_dict.get("best_model_path")
+    checkpoint_path = local_dict.get("model_path")
     
+    ckpt_path = best_model_path
+    
+    if best_model_path is not None:
+        best_model_expanded = Path(str(best_model_path)).expanduser()
+    
+        if not best_model_expanded.exists() and checkpoint_path is not None:
+            checkpoint_expanded = Path(str(checkpoint_path)).expanduser()
+    
+            if checkpoint_expanded.exists():
+                ckpt_path = checkpoint_path
+                print("Using backup  final checkpoint path")
+            else:
+                ckpt_path = best_model_path
+    else:
+        ckpt_path = checkpoint_path    
     resolve_ckpt_path = get_cached_file(
         model_pth=ckpt_path,
         model_root=model_root,
@@ -564,13 +579,13 @@ def load_pipeline_cfg(
                                                   model_root = MODEL_ROOT,
                                                   hf_id = HF_ID,
                                                   hf_repo = HF_REPO)
-    print(f"hspc_manifest_json{hspc_manifest_json}")
+    print(f"hspc_manifest_json {hspc_manifest_json}")
     if hspc_manifest_json is not None:
         hspc_manifest_cache_json = get_cached_file(model_pth = hspc_manifest_json,
                                                    model_root = MODEL_ROOT,
                                                    hf_id = HF_ID,
                                                    hf_repo = HF_REPO)
-    print(f"hspc_manifest_cache_json{hspc_manifest_cache_json}")
+    print(f"hspc_manifest_cache_json {hspc_manifest_cache_json}")
     if large_cht_manifest_json is not None:
         large_cht_manifest_cache_json = get_cached_file(model_pth = large_cht_manifest_json,
                                                                     model_root = MODEL_ROOT,
@@ -761,4 +776,3 @@ def smoke_test_keyence_and_cs():
 # run it
 if __name__ == "__main__":
     smoke_test_keyence_and_cs()
-

@@ -4,6 +4,7 @@ import random
 from pathlib import Path
 from typing import Iterable
 from zf_cht_cell_counter.config.model_setup import apply_model_overrides
+from zf_cht_cell_counter.cli.run_count import RGB_TO_GREY_CHOICES
 import os
 
 IMG_EXTS = {".png", ".npy", ".nd2", ".tif", ".tiff", ".jpg", ".jpeg"}
@@ -72,7 +73,7 @@ def main() -> None:
     p.add_argument("--n_train", nargs="+", type=int, default=[2, 4, 6, 8, 10, 12])
     p.add_argument("--hspc_starting_models", nargs="+", default=["keyence", "combined", "none"])
     p.add_argument("--cht_starting_models", nargs="+", default=["keyence", "combined", "none"])
-    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--seed", type=int, default=12)
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--number_non_improve", type=int, default=2)
     p.add_argument("--cht_nd2_chan", default="R")

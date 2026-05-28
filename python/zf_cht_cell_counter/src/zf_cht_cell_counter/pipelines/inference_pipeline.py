@@ -100,6 +100,8 @@ def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
     return tf_dict, parse_var_df, tf_df, config_df
 
 def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
+    print("[DEBUG run_cht_inference_cfg] args.batch_size =", args.batch_size)
+  
     # split case if large model exists
     if cfg.cht_large is not None:
         print("Running inference using split CHT models")
@@ -113,7 +115,9 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
             large_model_rgb_to_grey=cfg.cht_large.rgb_to_grey,
             small_model_aug_type=cfg.cht.aug_type,
             large_model_aug_type=cfg.cht_large.aug_type,
-            batch_size=args.batch_size,
+            nd2_chan=args.cht_nd2_chan,
+            nd2_rgb_index=args.nd2_rgb_index,
+            batch_size=2,
             small_implementation=cfg.cht.architecture,
             large_implementation=cfg.cht_large.architecture,
             small_cellprob_threshold=cfg.cht.cellprob_threshold,
@@ -137,7 +141,8 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
 
         run_split_cht_unet(**kwargs)
         return
-
+      
+    print(f"INDX: {args.cht_nd2_chan} {args.nd2_rgb_index}")
     # single CHT model
     run_unet(
         model_path=cfg.cht.checkpoint_path,
@@ -210,7 +215,7 @@ def run_hspc_for_split(
         implementation=cfg.hspc.architecture,
         save_prob_maps=True,
         nd2_chan=args.hspc_nd2_chan,
-        nd2_rgb_index=None,
+        nd2_rgb_index=args.nd2_rgb_index,
         post_proc_rescale=rt.get("hspc_post_proc_rescale"),
         save_inst_maps=getattr(args, "save_inst_npy", False),        
     )
@@ -218,11 +223,13 @@ def run_hspc_for_split(
     ## stitch full-image probability maps first; optional *_inst.npy is then derived
     ## from those full maps in compare_instance_seg(save_inst_maps=True).
     ext_interest = "_probs.npy"
+    assemb_val = False
+    if getattr(args, "compare_inst_seg", False):
+        assemb_val = True
     cellcounts_csv = assemble_probs_per_dir(
         image_dir=crop_dir,
         patch_dir=patches_dir,
         cht_final_dim=int(cht_final_dim),
-        validation=False,
         cellprob_thresholds=[cfg.hspc.cellprob_threshold],
         med_cell_area=rt["adj_med_cell_area"],
         ninety_five_perc_area=rt["adj_p95_cell_area"],
@@ -232,39 +239,9 @@ def run_hspc_for_split(
         save_inst_maps=bool(getattr(args, "save_inst_npy", False)),
         roi_meta_df=roi_meta_df,
         debug=True,
+        validation=assemb_val,
     )
 
-    ## optional: if stitched inst-vs-seg comparison is requested and patch _seg labels
-    ## exist, build stitched _seg.npy using the same patch→stitched geometry path.
-    if getattr(args, "compare_inst_seg", False):
-        seg_patch_files = list(Path(patches_dir).glob("*_seg.npy"))
-        if not seg_patch_files:
-            raise FileNotFoundError(
-                "Requested --compare_inst_seg, but no patch-level *_seg.npy files were found. "
-                "Patch labels are created during crop/rotation only when source *_seg.npy labels exist."
-            )
-        stitched_dir = Path(inf_dir) / "stitched"
-        stitched_dir.mkdir(parents=True, exist_ok=True)
-        for img_p in sorted(Path(crop_dir).glob("*.png")):
-            nm = img_p.name
-            if nm.endswith(("_mask.png", "_cellseg.png", "_croprot.png", "_full.png", "_overlap.png")):
-                continue
-            assemble_prob_maps(
-                large_img_filepath=nm,
-                large_img_dir=str(crop_dir),
-                patch_dir=str(patches_dir),
-                target_dir=str(stitched_dir),
-                cht_final_dim=int(cht_final_dim),
-                validation=True,
-                ext_interest=ext_interest,
-                rgb_to_grey=cfg.hspc.rgb_to_grey,
-                aug_type=cfg.hspc.aug_type,
-                cutoff=cfg.geometry.cutoff,
-                ninety_five_perc_area = use_cell_p95,
-                roi_meta_df=val_roi_meta,
-                debug=True,
-                )
-            
     return Path(cellcounts_csv)
 
 def run_hspc_splits(*, 

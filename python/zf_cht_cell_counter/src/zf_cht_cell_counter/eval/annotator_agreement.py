@@ -618,7 +618,6 @@ def compute_annot_agreement_two_seg_dirs(
         first_seg = _load_seg_mask(first_files[root_name])
         second_seg = _load_seg_mask(second_files[root_name])
 
-        
         if first_seg.shape != second_seg.shape:
             raise ValueError(
                 f"Shape mismatch for {root_name}: "

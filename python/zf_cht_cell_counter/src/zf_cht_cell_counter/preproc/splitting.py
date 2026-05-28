@@ -2,6 +2,9 @@ import os
 import random
 from typing import Optional, Literal
 from PIL import Image
+import shutil
+from pathlib import Path
+
 from zf_cht_cell_counter.utils.file_io import (
     _collect_model_input_paths,
     resolve_model_input_path_from_base,
@@ -9,6 +12,58 @@ from zf_cht_cell_counter.utils.file_io import (
 )
 from zf_cht_cell_counter.preproc.datasets import _get_spatial_hw
 
+def split_existing_split_dirs(
+    *,
+    source_split_roots: list[Path],
+    destination_root: Path,
+    cutoff_dim: int,
+) -> tuple[Path, Path, bool]:
+    """Copy existing split dirs into full/large subsets using png_train_test_part path logic."""
+
+    full_split_dir = destination_root / "full_img_split"
+    large_split_dir = destination_root / "large_img_split"
+    has_large = False
+    for split_name in ("train", "test", "validation"):
+        full_dest = full_split_dir / split_name
+        large_dest = large_split_dir / split_name
+        full_dest.mkdir(parents=True, exist_ok=True)
+        large_dest.mkdir(parents=True, exist_ok=True)
+        seen_stems: set[str] = set()
+
+        for split_root in source_split_roots:
+            src = split_root / split_name
+            if not src.is_dir():
+                continue
+            stems = sorted({
+                os.path.splitext(os.path.basename(p))[0]
+                for p in _collect_model_input_paths(src)
+            })
+            for stem in stems:
+                if stem in seen_stems:
+                    continue
+                try:
+                    img_p = Path(resolve_model_input_path_from_base(os.path.join(src, stem)))
+                except Exception:
+                    continue
+                h, w = _get_spatial_hw(img_p)
+                is_large = w > cutoff_dim or h > cutoff_dim
+                dst = large_dest if is_large else full_dest
+                if is_large:
+                    has_large = True
+                copy_paths = [
+                    img_p,
+                    src / f"{stem}_mask.png",
+                    src / f"{stem}_seg.npy",
+                    src / f"{stem}_weight.npy",
+                    src / f"{stem}_mask.npy",
+                ]
+                for fp in copy_paths:
+                    if fp.exists():
+                        _link_or_copy(fp, dst / fp.name)
+                seen_stems.add(stem)
+
+    return full_split_dir, large_split_dir, has_large
+  
 def png_train_test_part(root_dir,
                         new_dir, 
                         perc_test = 0.2, 

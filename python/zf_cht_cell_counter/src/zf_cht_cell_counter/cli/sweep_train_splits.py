@@ -12,6 +12,7 @@ import gc
 import torch
 
 import pandas as pd
+from zf_cht_cell_counter.preproc.splitting import split_existing_split_dirs
 from zf_cht_cell_counter.utils.file_io import MODEL_INPUT_EXTS, is_blocked_model_input_name
 from zf_cht_cell_counter.preproc.datasets import _get_spatial_hw
 
@@ -55,6 +56,7 @@ TRAIN_DEFAULTS = {
     "implementation": "Unet",
     "starting_model_hparams_only": False,    
     "output_mode": "png",
+    "f1_inst_seg_type": "fps",
 }
 
 TRAIN_BOOL_KEYS = {
@@ -157,13 +159,6 @@ def _iter_combos(exp: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     for combo_vals in itertools.product(*values):
         yield dict(zip(keys, combo_vals))
 
-def _normalize_stem(path_like: str) -> str:
-    n = Path(path_like).name
-    for suf in ("_mask.png", "_seg.npy", "_weight.npy"):
-        if n.endswith(suf):
-            return n[: -len(suf)]
-    return Path(n).stem
-
 def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     merged = dict(exp)
     merged.update(combo)
@@ -172,8 +167,7 @@ def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable
         yield {
             "variant_name": "default",
             "starting_model": merged.get("starting_model"),
-            "starting_model_hparams_only": variant.get("starting_model_hparams_only", merged.get("starting_model_hparams_only", TRAIN_DEFAULTS["starting_model_hparams_only"])),
-            "exclude_rootnames": merged.get("exclude_rootnames", []),
+            "starting_model_hparams_only": merged.get("starting_model_hparams_only", TRAIN_DEFAULTS["starting_model_hparams_only"]),            "exclude_rootnames": merged.get("exclude_rootnames", []),
             "mask_type": merged.get("mask_type", TRAIN_DEFAULTS["mask_type"]),
         }
         return
@@ -228,6 +222,8 @@ def _default_train_kwargs(exp: Dict[str, Any],
     ignored = {"root_dir", "model_path", "output_path"}
     for k in (train_param_names - ignored):
         v = merged.get(k, TRAIN_DEFAULTS.get(k))
+        if k == "starting_model":
+            v = _coerce_starting_model_weight_path(v)        
         if k in TRAIN_BOOL_KEYS:
             v = _to_bool(v)
         if k in {"train_aug_multiply", "batch_size", "epochs", "number_non_improve"} and v is not None:
@@ -255,9 +251,19 @@ def _coerce_starting_model_weight_path(starting_model: Any) -> Any:
         return None
     mpath = Path(str(starting_model)).expanduser().resolve()
     if mpath.suffix.lower() == ".json":
-        return None
+        ckpt_path = Path(str(mpath).removesuffix(".json") + "_ckpt.pth")
+        if ckpt_path.exists():
+            return str(ckpt_path)
+        if not mpath.exists():
+            return None
+        run_meta = _load_json(mpath)
+        weight_path = run_meta.get("best_model_path", run_meta.get("checkpoint_path"))
+        if weight_path in (None, ""):
+            return None
+        resolved_weight_path = Path(str(weight_path)).expanduser().resolve()
+        return str(resolved_weight_path) if resolved_weight_path.exists() else None
     return str(mpath)
-
+  
 def _build_train_arg_overrides(
     *,
     mask_type: str,
@@ -398,7 +404,6 @@ def _run_tail_combo(
 ) -> Dict[str, Any]:
     merged = dict(exp)
     merged.update(combo)
-    exclude_stems = {_normalize_stem(p) for p in _as_list(merged.get("exclude_rootnames", []))}    
     split_cutoff = None
     original_split_cutoff = None
     
@@ -439,31 +444,6 @@ def _run_tail_combo(
 
     from zf_cht_cell_counter.deployed_loops.run import test_unet
     from zf_cht_cell_counter.deployed_loops.train import train_unet
-    def _stem(fp: Path) -> str:
-        n = fp.name
-        for suf in ("_mask.png", "_seg.npy", "_weight.npy"):
-            if n.endswith(suf):
-                return n[: -len(suf)]
-        return fp.stem
-
-    def _find_image(stem: str, split_dir: Path) -> Path | None:
-        for ext in MODEL_INPUT_EXTS:
-            p = split_dir / f"{stem}{ext}"
-            if p.exists() and not is_blocked_model_input_name(p.name):
-                return p
-        return None
-      
-    def _collect_files(stem: str, split_dir: Path) -> list[Path]:
-        out: list[Path] = []
-        for fp in split_dir.iterdir():
-            if not fp.is_file():
-                continue
-            if _stem(fp) != stem:
-                continue
-            if is_blocked_model_input_name(fp.name) and not fp.name.endswith(("_mask.png", "_seg.npy", "_weight.npy")):
-                continue
-            out.append(fp)
-        return out
 
     if not existing_split_roots:
         raise FileNotFoundError(
@@ -481,47 +461,11 @@ def _run_tail_combo(
         split_ctx = nullcontext(None)
         large_ctx = nullcontext(None)      
         if use_temp_split:
-            tmp_root = Path(tmp_dir)
-            full_split_dir = tmp_root / "full_img_split"
-            large_split_dir = tmp_root / "large_img_split"
-            has_large = False
-            cutoff_int = int(chosen_split_cutoff)
-            
-            for split_name in ("train", "test", "validation"):
-                src = src_split_root / split_name
-                if not src.is_dir():
-                    continue
-                full_dest = full_split_dir / split_name
-                large_dest = large_split_dir / split_name
-                full_dest.mkdir(parents=True, exist_ok=True)
-                large_dest.mkdir(parents=True, exist_ok=True)
-                seen_stems: set[str] = set()
-                
-                for split_root in existing_split_roots:
-                    src = split_root / split_name
-                    if not src.is_dir():
-                        continue
-                    stems = sorted({
-                        _stem(p) for p in src.iterdir()
-                        if p.is_file() and not is_blocked_model_input_name(p.name)
-                    })
-                    for stem in stems:
-                        if stem in seen_stems:
-                            continue
-                        if stem in exclude_stems:
-                            continue                          
-                        img_p = _find_image(stem, src)
-                        if img_p is None:
-                            continue
-                        h, w = _get_spatial_hw(img_p)
-                        is_large = w > cutoff_int or h > cutoff_int
-                        dst = large_dest if is_large else full_dest
-                        if is_large:
-                            has_large = True
-                        for fp in _collect_files(stem, src):
-                            shutil.copy2(fp, dst / fp.name)
-                        seen_stems.add(stem)
-                        
+            full_split_dir, large_split_dir, has_large = split_existing_split_dirs(
+                source_split_roots=existing_split_roots,
+                destination_root=Path(tmp_dir),
+                cutoff_dim=int(chosen_split_cutoff),
+            )
             has_large = bool(has_large and run_large_finetune)
         else:
             full_split_dir = src_split_root
@@ -544,8 +488,8 @@ def _run_tail_combo(
                 "loss_cht_only": _to_bool(merged.get("loss_cht_only", TRAIN_DEFAULTS["loss_cht_only"])),
                 "loss_weightmap_use": _to_bool(merged.get("loss_weightmap_use", TRAIN_DEFAULTS["loss_weightmap_use"])),
                 "optimizer": merged.get("optimizer", TRAIN_DEFAULTS["optimizer"]),
-                "nd2_chan": merged.get("nd2_chan", None),
-                "nd2_rgb_index": merged.get("nd2_rgb_index", None),
+                "nd2_chan": merged.get("nd2_chan", TRAIN_DEFAULTS["nd2_chan"]),
+                "nd2_rgb_index": merged.get("nd2_rgb_index", TRAIN_DEFAULTS["nd2_rgb_index"]),                
                 "exclude_rootnames": _as_list(merged.get("exclude_rootnames", [])),                
             }
             if _to_bool(merged.get("starting_model_hparams_only", False)):
@@ -578,8 +522,8 @@ def _run_tail_combo(
                 cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
                 post_proc_rescale=merged.get("post_proc_rescale", None),
                 validation=False,
-                nd2_chan=merged.get("nd2_chan", None),
-                nd2_rgb_index=merged.get("nd2_rgb_index", None),   
+                nd2_chan=common_train_kwargs["nd2_chan"],
+                nd2_rgb_index=common_train_kwargs["nd2_rgb_index"],                 
                 exclude_rootnames=_as_list(merged.get("exclude_rootnames", [])),                
             )
                 
@@ -614,8 +558,8 @@ def _run_tail_combo(
                     cellprob_thresholds=np.arange(0.2, 0.95, 0.05).tolist(),
                     validation=True,
                     post_proc_rescale=merged.get("post_proc_rescale", None),
-                    nd2_chan=merged.get("nd2_chan", None),
-                    nd2_rgb_index=merged.get("nd2_rgb_index", None), 
+                    nd2_chan=common_train_kwargs["nd2_chan"],
+                    nd2_rgb_index=common_train_kwargs["nd2_rgb_index"],   
                     exclude_rootnames=_as_list(merged.get("exclude_rootnames", [])),                    
                 )
                 best_model_path = Path(ft_model).resolve()
