@@ -1,7 +1,7 @@
 #!/bin/bash
-#SBATCH --job-name=ms_inf
+#SBATCH --job-name=ogn
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
@@ -27,6 +27,7 @@ mkdir -p logs
 SCRIPT_DIR="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/other_lab_organoid"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 PY_SCRIPT="${SCRIPT_DIR}/organoid_cli.py"
+CONDA_ENV="tail_label"
 
 ARGS=(
   --output_dir "${OUTPUT_DIR}"
@@ -49,5 +50,9 @@ else
   exit 1
 fi
 
-echo "Running: python ${PY_SCRIPT} ${ARGS[*]}"
-python "${PY_SCRIPT}" "${ARGS[@]}"
+echo "Repo root: ${REPO_ROOT}"
+echo "Python script: ${PY_SCRIPT}"
+echo "Conda env: ${CONDA_ENV}"
+echo "Running: conda run -n ${CONDA_ENV} python ${PY_SCRIPT} ${ARGS[*]}"
+
+conda run -n "${CONDA_ENV}" python "${PY_SCRIPT}" "${ARGS[@]}"

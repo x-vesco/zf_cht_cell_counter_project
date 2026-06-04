@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import torch
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Tuple
 from pathlib import Path
 
 from cellpose import dynamics
@@ -13,8 +13,18 @@ from cellpose import dynamics
 ## for computing the flows 
 from skimage.measure import regionprops
 from scipy.ndimage import distance_transform_edt
+import torch.nn.functional as F
 
 ## our directory 
+benchmark_comp_dir = Path(__file__).resolve().parents[1] / "benchmark_comp"
+sys.path.insert(0, str(benchmark_comp_dir))
+
+from benchmark_utils import (
+    find_diameter_aware_scale_factor,
+    resize_instance_mask_to_hw,
+    target_hw_from_params,
+)
+
 from zf_cht_cell_counter.postproc.segment import segment_cells_watershed_from_probs_rel
 from zf_cht_cell_counter.eval.metrics import average_precision
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
@@ -29,22 +39,78 @@ def run_loop(root_dir: str,
              save_name: str,
              nd2_rgb_index: Optional[str] = None,
              hspc_nd2_chan: Optional[str] = None,
+             goal_diameter: Optional[float] = None,
+             scale_factor: Optional[float] = None,             
              ):
-               
+    """Run instance segmentation comparisons, optionally rescaling to a target cell diameter.
+
+    If ``goal_diameter`` is provided, the scale factor is estimated from the
+    directory's ``*_seg.npy`` masks with ``find_diameter_aware_scale_factor``.
+    That same spatial scale is applied to labels, reconstructed masks, and raw
+    images before computing watershed/FPS metrics.
+    """
+    
     ## monthdayyear str -- first ran on 07-02-2025
     mdy = datetime.now().strftime("%m%d%y")
     ## output path
     grandparent_dir = os.path.basename(os.path.dirname(os.path.dirname(root_dir)))
     ## using parent dir name b/c more descriptive
     os.makedirs(output_dir, exist_ok=True)
-    output_file = (f"{save_name}_comp_inst_seg_{grandparent_dir}_{mdy}.csv")
+    scale_suffix = f"_goaldiam{float(goal_diameter):g}" if goal_diameter is not None else ""
+    scale_suffix = f"_scale{float(scale_factor):g}" if scale_factor is not None else scale_suffix
+    output_file = (f"{save_name}{scale_suffix}_comp_inst_seg_{grandparent_dir}_{mdy}.csv")
     output_csv = os.path.join(output_dir, output_file)
 
-    img_paths = _collect_model_input_paths(root_dir, use_nd2_only = False)    
+    img_paths = _collect_model_input_paths(root_dir)    
     root_names = [Path(p).stem for p in img_paths]
     all_files = os.listdir(root_dir)
     files_by_lower = {f.lower(): f for f in all_files}
 
+    if goal_diameter is not None and scale_factor is not None:
+        raise ValueError("Only one of goal_diameter or scale_factor can be provided.")
+
+    if goal_diameter is not None:
+        scale_factor, _, _ = find_diameter_aware_scale_factor(
+            input_dir=root_dir,
+            goal_diameter=goal_diameter,
+        )
+        print(
+            f"Rescaling {img_type} to goal_diameter={goal_diameter} px "
+            f"with scale_factor={scale_factor:.4f}"
+        )
+    elif scale_factor is not None:
+        scale_factor = float(scale_factor)
+        print(f"Rescaling {img_type} with explicit scale_factor={scale_factor:.4f}")
+
+    def target_hw_for(hw: Tuple[int, int]) -> Optional[Tuple[int, int]]:
+        return target_hw_from_params(hw, scale_factor=scale_factor)
+
+    def resize_float_image_to_hw(img_np: np.ndarray, hw: Optional[Tuple[int, int]]) -> np.ndarray:
+        if hw is None:
+            return img_np
+
+        img = np.asarray(img_np)
+        dtype = img.dtype
+        if img.ndim == 2:
+            img_t = torch.from_numpy(np.ascontiguousarray(img)).unsqueeze(0).unsqueeze(0).to(torch.float32)
+            out = F.interpolate(img_t, size=hw, mode="bilinear", align_corners=False)
+            return out.squeeze(0).squeeze(0).cpu().numpy().astype(dtype, copy=False)
+
+        if img.ndim != 3:
+            raise ValueError(f"Expected 2D or 3D image array, got {img.shape}")
+
+        channels_first = img.shape[0] in (1, 3, 4) and img.shape[-1] not in (1, 3, 4)
+        if channels_first:
+            chw = img
+        else:
+            chw = np.transpose(img, (2, 0, 1))
+
+        img_t = torch.from_numpy(np.ascontiguousarray(chw)).unsqueeze(0).to(torch.float32)
+        out = F.interpolate(img_t, size=hw, mode="bilinear", align_corners=False).squeeze(0).cpu().numpy()
+        if channels_first:
+            return out.astype(dtype, copy=False)
+        return np.transpose(out, (1, 2, 0)).astype(dtype, copy=False)
+      
     ### RECREATING CELLPOSE's FLOWS
     def binary_mask_to_2d_flow(seg_np_masks: np.ndarray, pad: int = 5) -> np.ndarray:
         """
@@ -124,6 +190,9 @@ def run_loop(root_dir: str,
                 continue
     
             seg = _load_seg_mask(seg_path)
+            scaled_hw = target_hw_for(seg.shape)
+            if scaled_hw is not None:
+                seg = resize_instance_mask_to_hw(seg, scaled_hw)            
             seg_cache[root_name] = seg
     
             seg_bin = (seg > 0).astype(np.int32)
@@ -156,7 +225,7 @@ def run_loop(root_dir: str,
                 continue
 
             for rgb_to_grey, aug_type in itertools.product(rgb_to_grey_list, aug_type_list):
-                img_cache[(root_name, rgb_to_grey, aug_type)] = path_to_np_rgbconv(
+                img_np = path_to_np_rgbconv(
                     path=img_path,
                     nd2_rgb_index=nd2_rgb_index,
                     dtype=np.float32,
@@ -166,7 +235,11 @@ def run_loop(root_dir: str,
                     squeeze=True,
                     aug_type=aug_type
                 )
-
+                target_img_hw = seg_cache[root_name].shape if scale_factor is not None else None
+                img_cache[(root_name, rgb_to_grey, aug_type)] = resize_float_image_to_hw(
+                    img_np,
+                    target_img_hw,
+                )                
         return seg_cache, y_probs_cache, recop_mask_cache, img_cache
     
     def eval_combo_cached(
@@ -254,6 +327,8 @@ def run_loop(root_dir: str,
                     "min_distance_frac_radius": float(min_distance_frac_radius),
                     "niter": int(niter),
                     "img_type": img_type,
+                    "goal_diameter": goal_diameter,
+                    "scale_factor": scale_factor,                    
                 })    
                 print(f" WATERSHED IMPROVEMENT OVER FPS {ap_wshd - ap_fps}")
                 if print_image:
@@ -274,12 +349,11 @@ def run_loop(root_dir: str,
         aug_type_list=grid["aug_type"],
     )
     
-    # Compute med/p95 once (this assumes calc_med_cell_p95 accepts list of masks)
+    # Compute med/p95 once
     med_cell_area, ninety_five_perc_area = calc_med_cell_p95(mask=list(seg_cache.values()))
-    print(f"med cell area {med_cell_area} ninety_five_perc_area {ninety_five_perc_area}")
+    print(f"post-resize med cell area {med_cell_area} ninety_five_perc_area {ninety_five_perc_area}")
     
     complete_metrics = []
-    
     for (min_distance_frac_radius,
          minsize_frac_area,
          thr_relative,
@@ -317,7 +391,6 @@ def run_loop(root_dir: str,
     metrics_df.to_csv(output_csv, index=False)
     print(f"Saved {len(metrics_df):,} rows -> {output_csv}")
 
-
 ## expand path - list all files in directory
 uw_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/labelled/uw_images')
 cs_dir = os.path.expanduser('~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen')
@@ -340,14 +413,14 @@ ownimg_grid = {
         "aug_type": ["original", "normalize_original"],
         }
         
-run_loop(root_dir=uw_dir,
-         output_dir=output_dir,
-         grid=uw_grid,
-         img_type="uw",
-         save_name="uw",
-         nd2_rgb_index = "GR",
-         hspc_nd2_chan = "G",
-         )
+# run_loop(root_dir=uw_dir,
+#          output_dir=output_dir,
+#          grid=uw_grid,
+#          img_type="uw",
+#          save_name="uw",
+#          nd2_rgb_index = "GR",
+#          hspc_nd2_chan = "G",
+#          )
 
 run_loop(root_dir=cs_dir,
          output_dir=output_dir,
@@ -356,6 +429,7 @@ run_loop(root_dir=cs_dir,
          save_name="chem_screen",
          nd2_rgb_index = "GR",
          hspc_nd2_chan = "G",
+         goal_diameter=15,         
          )
 
 run_loop(root_dir=k_dir,
@@ -365,4 +439,5 @@ run_loop(root_dir=k_dir,
          save_name="keyence",
          nd2_rgb_index = "GR",
          hspc_nd2_chan = "G",
+         goal_diameter=15,         
          )

@@ -39,14 +39,14 @@ conda run -n "$CONDA_ENV" python "${PY_FILE}" \
   --output_dir "${CS_OUTPUT_DIR}" \
   --split "${SPLIT}" \
   --mode $MODE \
-  --scale_grid 0.25 \
+  --scale_grid 0.50 \
   --tile_shape "512x512" \
-  --halo "32x32" \
-  --center_distance_threshold 0.5 \
+  --halo "64x64" \
+  --center_distance_threshold 0.3 \
   --boundary_distance_threshold 0.3 \
-  --foreground_threshold 0.5 \
+  --foreground_threshold 0.7 \
   --distance_smoothing 0.0 \
-  --foreground_smoothing 0.0
+  --foreground_smoothing 0.5
 
 conda run -n "$CONDA_ENV" python "${PY_FILE}" \
   --input_dir "${K_INPUT_DIR}" \

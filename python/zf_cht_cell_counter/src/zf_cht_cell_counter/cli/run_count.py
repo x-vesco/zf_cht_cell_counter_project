@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 from typing import Optional
 from dataclasses import replace
+import os
 
 RGB_TO_GREY_CHOICES = [
     "rgb",
@@ -14,6 +15,13 @@ RGB_TO_GREY_CHOICES = [
     "pick_blue",
 ]
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    """Return a boolean CLI default from an environment variable."""
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "t", "yes", "y", "on"}
+  
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
     parser.add_argument('--img_dir', metavar='image_directory', type=str, default=Path.cwd(),
@@ -155,6 +163,86 @@ def build_parser() -> argparse.ArgumentParser:
         help='In full mode, compare stitched *_inst.npy predictions vs stitched *_seg.npy labels and export agreement CSV.',
     )
     parser.add_argument(
+        '--compare_inst_only',
+        action='store_true',
+        help=(
+            'Only rerun the stitched *_inst.npy vs *_seg.npy comparison, then exit. '
+            'Use --stitched_dir to point at a specific directory, or defaults to --inf_dir/stitched.'
+        ),
+    )
+    parser.add_argument(
+        '--stitched_dir',
+        type=str,
+        default=None,
+        help='Specific stitched directory to use with --compare_inst_only or --compare_inst_seg.',
+    )
+    parser.add_argument(
+        '--stitched_dirs',
+        type=str,
+        nargs='+',
+        default=None,
+        help='One or more stitched directories to correct with --compare_inst_only.',
+    )
+    parser.add_argument(
+        '--compare_inst_full_gt_seg_dir',
+        type=str,
+        default=None,
+        help=(
+            'Directory containing full-image *_seg.npy GT masks. Counts are read directly from these masks '
+            'and missing full-image GT objects are added as FNs.'
+        ),
+    )
+    parser.add_argument(
+        '--compare_inst_full_gt_seg_suffix',
+        type=str,
+        default='_seg.npy',
+        help='Suffix for full-image GT mask files in --compare_inst_full_gt_seg_dir.',
+    )
+    parser.add_argument(
+        '--compare_inst_full_gt_recursive',
+        action='store_true',
+        help='Search recursively under --compare_inst_full_gt_seg_dir for full-image GT seg masks.',
+    )
+    parser.add_argument(
+        '--compare_inst_debug',
+        action='store_true',
+        default=_env_flag("ZF_COMPARE_INST_DEBUG"),
+        help=(
+            'Print detailed root matching/count diagnostics for compare-only/full-GT corrections. '
+            'Can also be enabled with ZF_COMPARE_INST_DEBUG=1.'
+        ),
+    )
+    parser.add_argument(
+        '--compare_inst_count_csv',
+        type=str,
+        default=None,
+        help=(
+            'Optional full/original image count CSV used to correct missing objects outside the stitched crop.'
+        ),
+    )
+    parser.add_argument(
+        '--compare_inst_count_root_col',
+        type=str,
+        default=None,
+        help='Root/file column in --compare_inst_count_csv; inferred from common names when omitted.',
+    )
+    parser.add_argument(
+        '--compare_inst_count_col',
+        type=str,
+        default=None,
+        help='Count column in --compare_inst_count_csv; inferred from common names when omitted.',
+    )
+    parser.add_argument(
+        '--compare_inst_count_correction_target',
+        type=str,
+        choices=['first_fp', 'first_fn', 'second_fp', 'second_fn', 'none'],
+        default='first_fp',
+        help=(
+            'How to apply external count deltas: *_fp adds missing counts as FPs; '
+            '*_fn adds missing counts as FNs; first/second selects which compared file count is corrected.'
+        ),
+    )
+    parser.add_argument(
         '--save_inst_overlap',
         action='store_true',
         help='When --compare_inst_seg is enabled, also save TP/FP/FN overlap PNGs in stitched/overlap.',
@@ -205,14 +293,31 @@ def cli(args: argparse.Namespace) -> int:
     from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
 
     img_dir = Path(args.img_dir).expanduser().resolve()
-    if args.compare_inst_seg and not args.save_inst_npy:
-        raise ValueError("--compare_inst_seg requires --save_inst_npy so stitched *_inst.npy files exist.")
-      
     ## where images will be moved and then model ran 
     ## do not want to overwrite original images
     inf_dir = Path(args.inf_dir).expanduser().resolve()
     inf_dir.mkdir(parents=True, exist_ok=True)
 
+    if args.compare_inst_seg and not args.save_inst_npy and not args.compare_inst_only:
+        raise ValueError("--compare_inst_seg requires --save_inst_npy so stitched *_inst.npy files exist.")
+
+    if args.compare_inst_only:
+        stitched_dirs = args.stitched_dirs or ([args.stitched_dir] if args.stitched_dir else [inf_dir / "stitched"])
+        for stitched_dir in stitched_dirs:
+            compare_inst_seg_in_stitched(
+                stitched_dir=Path(stitched_dir).expanduser().resolve(),
+                img_type=str(args.img_type),
+                threshold=float(0.50),
+                save_overlap_img=bool(args.save_inst_overlap),
+                external_counts_csv=args.compare_inst_count_csv,
+                external_count_root_col=args.compare_inst_count_root_col,
+                external_count_col=args.compare_inst_count_col,
+                count_correction_target=args.compare_inst_count_correction_target,
+                full_gt_seg_dir=args.compare_inst_full_gt_seg_dir,
+                full_gt_seg_suffix=args.compare_inst_full_gt_seg_suffix,
+            )
+        return 0
+      
     ## root directory where models are kept locally in lab
     model_root = Path('/workspace/ai_imaging_models/models')
 

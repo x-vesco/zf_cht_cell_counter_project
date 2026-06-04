@@ -161,6 +161,7 @@ def _collect_model_input_paths(image_dir: str, exclude_rootnames: list[str] | No
         _debug_print_collection("No model inputs selected. Check exclude_rootnames and blocked suffix rules.")
 
     return selected
+  
 def resolve_model_input_path_from_base(base_path: str) -> str:
     """
     Given full path without extension, find best matching model input image.

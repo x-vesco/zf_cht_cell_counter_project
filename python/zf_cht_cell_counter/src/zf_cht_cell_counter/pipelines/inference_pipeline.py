@@ -23,6 +23,7 @@ from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
 from zf_cht_cell_counter.cli.gen_config import read_image_index
 from zf_cht_cell_counter.cli.interactive_file_chooser import interactive_file_variable_chooser
 
+DEBUG_FI=True
 def clear_existing_cht_masks(root_dir: Path) -> int:
     """
     Remove pre-existing ``*_mask.png`` / ``*_mask.npy`` files so CHT inference always writes fresh
@@ -375,13 +376,32 @@ def compare_inst_seg_in_stitched(
     stitched_dir: Path,
     img_type: str = "stitched",
     threshold: float = 0.5,
-    save_overlap_img: bool = False,    
+    save_overlap_img: bool = False,
+    external_counts_csv: Optional[Union[str, Path]] = None,
+    external_count_root_col: Optional[str] = None,
+    external_count_col: Optional[str] = None,
+    count_correction_target: str = "first_fp",
+    full_gt_seg_dir: Optional[Union[str, Path]] = None,
+    full_gt_seg_suffix: str = "_seg.npy",
 ):
     """
     Compare ``*_inst.npy`` predictions against ``*_seg.npy`` labels within one
     stitched directory and export per-image + summary AP/TP/FP/FN metrics.
+
+    ``external_counts_csv`` fixes the stitched-crop edge case where objects
+    counted on the original/full image disappear from the stitched crop. By
+    default, missing full-image prediction counts are added as false positives
+    for ``inst_pred`` (``count_correction_target="first_fp"``). Use
+    ``"second_fn"`` when the external count describes full-image ground-truth
+    labels and missing labels should be added as false negatives.
+
+    ``full_gt_seg_dir`` is the direct GT-mask version: counts are computed from
+    full-image ``*_seg.npy`` masks and applied as ``second_fn`` corrections.    
     """
-    from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_two_seg_dirs
+    from zf_cht_cell_counter.eval.annotator_agreement import (
+        compute_annot_agreement_two_seg_dirs,
+        seg_counts_df_from_dir,
+    )
 
     stitched_dir = Path(stitched_dir).expanduser().resolve()
     if not stitched_dir.is_dir():
@@ -391,18 +411,65 @@ def compare_inst_seg_in_stitched(
     if not any(stitched_dir.glob("*_seg.npy")):
         raise FileNotFoundError(f"No *_seg.npy files found in stitched_dir: {stitched_dir}")
 
+    external_counts_df = None
+    if full_gt_seg_dir is not None:
+        external_counts_df = seg_counts_df_from_dir(full_gt_seg_dir, seg_suffix=full_gt_seg_suffix)
+        external_count_root_col = "root_name"
+        external_count_col = "count_second_annotator"
+        count_correction_target = "second_fn"
+    elif external_counts_csv is not None:
+        external_counts_path = Path(external_counts_csv).expanduser().resolve()
+        if not external_counts_path.is_file():
+            raise FileNotFoundError(f"external_counts_csv does not exist: {external_counts_path}")
+        external_counts_df = pd.read_csv(external_counts_path)
+        
     return compute_annot_agreement_two_seg_dirs(
         first_root_dir=stitched_dir,
         second_root_dir=stitched_dir,
         save_dir=stitched_dir,
         img_type=img_type,
-        first_annotator_name="inst_pred",
-        second_annotator_name="seg_gt",
+        first_annotator_name="seg_gt",
+        second_annotator_name="inst_pred",
         threshold=float(threshold),
-        first_suffix="_inst.npy",
-        second_suffix="_seg.npy",
-        save_overlap_img=bool(save_overlap_img),        
+        first_suffix="_seg.npy",
+        second_suffix="_inst.npy",
+        save_overlap_img=bool(save_overlap_img),
+        external_counts_df=external_counts_df,
+        external_count_root_col=external_count_root_col,
+        external_count_col=external_count_col,
+        count_correction_target=count_correction_target,
     )
+
+
+def correct_stitched_inst_seg_with_full_gt(
+    *,
+    stitched_dirs: Iterable[Union[str, Path]],
+    full_gt_seg_dir: Union[str, Path],
+    img_type: str = "stitched",
+    threshold: float = 0.5,
+    full_gt_seg_suffix: str = "_seg.npy",
+    save_overlap_img: bool = False,
+) -> dict[Path, pd.DataFrame]:
+    """
+    Recompute corrected stitched instance-vs-GT comparisons for old runs.
+
+    This helper does not rerun inference. It reads existing ``*_inst.npy`` and
+    stitched ``*_seg.npy`` files from each stitched directory, counts full-image
+    GT objects from ``full_gt_seg_dir``, and adds missing full-image GT objects
+    as false negatives.
+    """
+    results: dict[Path, pd.DataFrame] = {}
+    for stitched_dir in stitched_dirs:
+        stitched_path = Path(stitched_dir).expanduser().resolve()
+        results[stitched_path] = compare_inst_seg_in_stitched(
+            stitched_dir=stitched_path,
+            img_type=img_type,
+            threshold=threshold,
+            save_overlap_img=save_overlap_img,
+            full_gt_seg_dir=full_gt_seg_dir,
+            full_gt_seg_suffix=full_gt_seg_suffix,
+        )
+    return results
 
 def create_inst_seg_from_probs_dir(
     *,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=val_ppl
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12

@@ -525,6 +525,126 @@ def euclidean_dist(point, centroids):
     dist = np.sqrt(np.sum((point - centroids) ** 2, axis=1))
     return dist
 
+def strip_trailing_image_ext(name_root: str) -> str:
+    """Drop a trailing image extension from a normalized mask root name."""
+    out = name_root
+    for ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".nd2"):
+        if out.lower().endswith(ext):
+            out = out[:-len(ext)]
+            break
+    return out
+
+
+def seg_counts_df_from_dir(
+    seg_dir: Union[str, Path],
+    *,
+    seg_suffix: str = "_seg.npy",
+    recursive: bool = False,
+    debug: bool = False,
+) -> pd.DataFrame:
+    """
+    Count non-zero instance labels in full-image ``*_seg.npy`` masks.
+
+    This is useful when stitched/cropped masks lost full-image ground-truth
+    objects: pass the returned DataFrame into
+    ``compute_annot_agreement_two_seg_dirs(..., count_correction_target="first_fn")``
+    when the first compared directory is ground truth so missing full-image GT
+    objects are added as false negatives.
+    """
+    seg_dir = Path(seg_dir).expanduser().resolve()
+    if not seg_dir.is_dir():
+        raise FileNotFoundError(f"seg_dir does not exist: {seg_dir}")
+    if not seg_suffix.endswith(".npy"):
+        raise ValueError("seg_suffix must end with '.npy'.")
+
+    globber = seg_dir.rglob if recursive else seg_dir.glob
+    seg_paths = sorted(globber(f"*{seg_suffix}"))
+    if debug:
+        print(
+            f"[seg_counts_df_from_dir] dir={seg_dir} suffix={seg_suffix} "
+            f"recursive={recursive} files={len(seg_paths)}"
+        )
+        for example in seg_paths[:10]:
+            print(f"[seg_counts_df_from_dir] example={example.name}")
+    if not seg_paths:
+        raise FileNotFoundError(f"No *{seg_suffix} files found in {seg_dir}")
+
+    rows = []
+    for seg_path in seg_paths:
+        root_name = seg_path.name[: -len(seg_suffix)]
+        root_name = strip_trailing_image_ext(root_name)
+        seg = _load_seg_mask(seg_path)
+        count = int(max(len(np.unique(seg)) - 1, 0))
+        rows.append(
+            {
+                "root_name": root_name,
+                "file": str(seg_path),
+                "count_first_annotator": count,
+                "count_second_annotator": count,
+                "cell_count": count,
+            }
+        )
+
+    df = pd.DataFrame(rows)
+    if debug:
+        print(
+            "[seg_counts_df_from_dir] count summary: "
+            f"min={df['cell_count'].min()} max={df['cell_count'].max()} "
+            f"mean={df['cell_count'].mean():.2f}"
+        )
+        print(df[["root_name", "cell_count"]].head(10).to_string(index=False))
+    return df
+
+
+def compare_stitched_inst_seg_with_full_gt_counts(
+    *,
+    stitched_dir: Union[str, Path],
+    full_gt_seg_dir: Union[str, Path],
+    save_dir: Optional[Union[str, Path]] = None,
+    img_type: str = "stitched",
+    threshold: float = 0.5,
+    full_gt_suffix: str = "_seg.npy",
+    first_suffix: str = "_inst.npy",
+    second_suffix: str = "_seg.npy",
+    save_overlap_img: bool = False,
+    full_gt_recursive: bool = False,
+    debug: bool = False,
+) -> pd.DataFrame:
+    """
+    Re-run stitched ``*_inst.npy`` vs stitched ``*_seg.npy`` agreement and
+    correct FN counts from full-image GT ``*_seg.npy`` masks.
+
+    No model inference or stitching is performed; this only reads existing
+    stitched masks plus full-image GT masks and writes a corrected CSV.
+    """
+    stitched_dir = Path(stitched_dir).expanduser().resolve()
+    if save_dir is None:
+        save_dir = stitched_dir
+
+    full_gt_counts_df = seg_counts_df_from_dir(
+        full_gt_seg_dir,
+        seg_suffix=full_gt_suffix,
+        recursive=full_gt_recursive,
+        debug=debug,
+    )
+    return compute_annot_agreement_two_seg_dirs(
+        first_root_dir=stitched_dir,
+        second_root_dir=stitched_dir,
+        save_dir=save_dir,
+        img_type=img_type,
+        first_annotator_name="seg_gt",
+        second_annotator_name="inst_pred",
+        threshold=float(threshold),
+        first_suffix=second_suffix,
+        second_suffix=first_suffix,
+        save_overlap_img=bool(save_overlap_img),
+        external_counts_df=full_gt_counts_df,
+        external_count_root_col="root_name",
+        external_count_col="count_first_annotator",
+        count_correction_target="first_fn",
+        debug=debug,
+    )
+    
 def compute_annot_agreement_two_seg_dirs(
     first_root_dir: Union[str, Path],
     second_root_dir: Union[str, Path],
@@ -537,6 +657,11 @@ def compute_annot_agreement_two_seg_dirs(
     second_suffix: str = "_seg.npy",
     second_prefix: str = "",
     save_overlap_img: bool = False,
+    external_counts_df: Optional[pd.DataFrame] = None,
+    external_count_root_col: Optional[str] = None,
+    external_count_col: Optional[str] = None,
+    count_correction_target: str = "first_fp",
+    debug: bool = True,
     ):
     """
     Compute inter-annotator agreement from two directories of ``*_seg.npy`` files.
@@ -550,7 +675,12 @@ def compute_annot_agreement_two_seg_dirs(
         first-root filenames.
       - If a first-root filename root ends with a common image extension
         (e.g., ``.png``, ``.jpg``), that trailing extension is removed before
-        matching.    
+        matching.
+      - ``external_counts_df`` can be supplied to correct metrics when the
+        stitched crop lost cells/CHTs that were counted on the full image.
+        Use ``count_correction_target="first_fp"`` to treat missing first
+        annotator objects as extra false positives, or ``"second_fn"`` to
+        treat missing second annotator objects as extra false negatives.
     """
     first_root_dir = Path(first_root_dir).expanduser()
     second_root_dir = Path(second_root_dir).expanduser()
@@ -567,13 +697,60 @@ def compute_annot_agreement_two_seg_dirs(
     if not first_suffix.endswith(".npy") or not second_suffix.endswith(".npy"):
         raise ValueError("first_suffix and second_suffix must end with '.npy'.")
 
-    def _strip_trailing_image_ext(name_root: str) -> str:
-        out = name_root
-        for ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".nd2"):
-            if out.lower().endswith(ext):
-                out = out[:-len(ext)]
-                break
-        return out
+    valid_count_correction_targets = {"first_fp", "first_fn", "second_fp", "second_fn", "none"}
+    if count_correction_target not in valid_count_correction_targets:
+        raise ValueError(
+            "count_correction_target must be one of "
+            f"{sorted(valid_count_correction_targets)}."
+        )
+
+    def _pick_existing_col(df: pd.DataFrame, requested: Optional[str], candidates: list[str], purpose: str) -> str:
+        if requested is not None:
+            if requested not in df.columns:
+                raise KeyError(f"{purpose} column not found in external_counts_df: {requested}")
+            return requested
+        for col in candidates:
+            if col in df.columns:
+                return col
+        raise KeyError(
+            f"Could not infer {purpose} column in external_counts_df. "
+            f"Tried: {candidates}. Available columns: {list(df.columns)}"
+        )
+
+    def _normalize_external_root(value: object) -> str:
+        root = Path(str(value)).stem if pd.notna(value) else ""
+        return strip_trailing_image_ext(root)
+
+    external_count_lookup: dict[str, int] = {}
+    external_root_column = None
+    external_count_column = None
+    if external_counts_df is not None and count_correction_target != "none":
+        external_counts_df = external_counts_df.copy()
+        external_root_column = _pick_existing_col(
+            external_counts_df,
+            external_count_root_col,
+            ["root_name", "stem", "file", "image", "img", "image_path", "path"],
+            "root/name",
+        )
+        count_candidates = (
+            ["count_first_annotator", "cell_count", "count", "n_cells", "num_cells", "n_true", "true_count", "n_pred", "pred_count"]
+            if count_correction_target.startswith("first_")
+            else ["count_second_annotator", "cell_count", "count", "n_cells", "num_cells", "n_pred", "pred_count", "n_true", "true_count"]
+        )
+        external_count_column = _pick_existing_col(
+            external_counts_df,
+            external_count_col,
+            count_candidates,
+            "count",
+        )
+        for _, ext_row in external_counts_df.iterrows():
+            root = _normalize_external_root(ext_row[external_root_column])
+            if not root:
+                continue
+            count_val = ext_row[external_count_column]
+            if pd.isna(count_val):
+                continue
+            external_count_lookup[root] = int(round(float(count_val)))
 
     def _collect_files(root_dir: Path, suffix: str, prefix_to_strip: str = "") -> dict[str, str]:
         out: dict[str, str] = {}
@@ -584,7 +761,7 @@ def compute_annot_agreement_two_seg_dirs(
             root_name = f[: -len(suffix)]
             if prefix_to_strip and root_name.startswith(prefix_to_strip):
                 root_name = root_name[len(prefix_to_strip):]
-            root_name = _strip_trailing_image_ext(root_name)
+            root_name = strip_trailing_image_ext(root_name)
             out[root_name] = os.path.join(str(root_dir), f)
         return out
 
@@ -600,7 +777,21 @@ def compute_annot_agreement_two_seg_dirs(
 
     shared_roots = sorted(set(first_files).intersection(second_files))
     print(f"{len(shared_roots)} Shared files")
-    
+    if debug:
+        print(
+            f"[compute_annot_agreement_two_seg_dirs] first_suffix={first_suffix} "
+            f"first_files={len(first_files)} second_suffix={second_suffix} "
+            f"second_files={len(second_files)} shared={len(shared_roots)}"
+        )
+        print(f"[compute_annot_agreement_two_seg_dirs] first roots examples={list(first_files)[:10]}")
+        print(f"[compute_annot_agreement_two_seg_dirs] second roots examples={list(second_files)[:10]}")
+        if external_count_lookup:
+            missing_external = [r for r in shared_roots if r not in external_count_lookup]
+            print(
+                f"[compute_annot_agreement_two_seg_dirs] exact external root misses="
+                f"{len(missing_external)}/{len(shared_roots)} examples={missing_external[:10]}"
+            )
+            
     if not shared_roots:
         raise ValueError("No overlapping *_seg.npy basenames found between the two directories.")
 
@@ -625,43 +816,86 @@ def compute_annot_agreement_two_seg_dirs(
             )
 
         is_perfect = bool(np.array_equal(first_seg, second_seg))
-        if is_perfect:
+        if is_perfect and not external_count_lookup:
             print(f"ERROR: perfect pixel-to-pixel match detected for file '{root_name}'")
             continue
-          
-        ap, tp, fp, fn = map(float, average_precision(first_seg, second_seg, threshold=threshold))
+
+        ap_vals = average_precision(first_seg, second_seg, threshold=threshold)
+        ap, tp, fp, fn = (float(np.ravel(val)[0]) for val in ap_vals)
         count_first_annotator = int(len(np.unique(first_seg)) - 1)
         count_second_annotator = int(len(np.unique(second_seg)) - 1)
+
+        external_count = np.nan
+        external_count_matched_root = ""
+        missing_count_correction = 0
+        if external_count_lookup:
+            lookup_roots = [root_name, strip_trailing_image_ext(root_name)]
+            if root_name.endswith(".png"):
+                lookup_roots.append(root_name[:-4])
+            for lookup_root in lookup_roots:
+                if lookup_root in external_count_lookup:
+                    external_count = external_count_lookup[lookup_root]
+                    external_count_matched_root = lookup_root
+                    break
+
+            if pd.isna(external_count):
+                fuzzy_matches = [
+                    ext_root
+                    for ext_root in external_count_lookup
+                    if root_name.endswith(ext_root) or ext_root.endswith(root_name)
+                ]
+                if len(fuzzy_matches) == 1:
+                    external_count_matched_root = fuzzy_matches[0]
+                    external_count = external_count_lookup[external_count_matched_root]
+
+            if not pd.isna(external_count):
+                if count_correction_target.startswith("first_"):
+                    missing_count_correction = max(0, int(external_count) - count_first_annotator)
+                    count_first_annotator += missing_count_correction
+                elif count_correction_target.startswith("second_"):
+                    missing_count_correction = max(0, int(external_count) - count_second_annotator)
+                    count_second_annotator += missing_count_correction
+
+                if count_correction_target.endswith("_fp"):
+                    fp += float(missing_count_correction)
+                elif count_correction_target.endswith("_fn"):
+                    fn += float(missing_count_correction)
+
+        ap = tp / (tp + fp + fn) if (tp + fp + fn) > 0 else 0.0
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
         iou = (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else 0.0
 
-        rows.append(
-            {
-                "root_name": root_name,
-                "first_annotator_name": first_annotator_name,
-                "second_annotator_name": second_annotator_name,
-                "count_first_annotator": count_first_annotator,
-                "count_second_annotator": count_second_annotator,
-                "threshold": float(threshold),
-                "ap": ap,
-                "tp": tp,
-                "fp": fp,
-                "fn": fn,
-                "precision": precision,
-                "recall": recall,
-                "f1": f1,
-                "iou": iou,
-            }
-        )
-
-        total_tp += tp
-        total_fp += fp
-        total_fn += fn
-        total_count_one += count_first_annotator
-        total_count_two += count_second_annotator
-
+        row = {
+            "root_name": root_name,
+            "first_annotator_name": first_annotator_name,
+            "second_annotator_name": second_annotator_name,
+            "count_first_annotator": count_first_annotator,
+            "count_second_annotator": count_second_annotator,
+            "threshold": float(threshold),
+            "ap": ap,
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+            "precision": precision,
+            "recall": recall,
+            "f1": f1,
+            "iou": iou,
+        }
+        if external_count_lookup:
+            row.update(
+                {
+                    "external_count": external_count,
+                    "external_count_root_col": external_root_column,
+                    "external_count_col": external_count_column,
+                    "external_count_matched_root": external_count_matched_root,
+                    "count_correction_target": count_correction_target,
+                    "missing_count_correction": missing_count_correction,
+                }
+            )
+        rows.append(row)
+        
         if save_overlap_img:
             bg_path = first_root_dir / f"{root_name}.png"
             bg_img = str(bg_path) if bg_path.exists() else None
@@ -701,9 +935,32 @@ def compute_annot_agreement_two_seg_dirs(
             "recall": summary_recall,
             "f1": summary_f1,
             "iou": summary_iou,
-        }
+            **(
+                {
+                    "external_count": np.nan,
+                    "external_count_root_col": external_root_column,
+                    "external_count_col": external_count_column,
+                    "external_count_matched_root": "",
+                    "count_correction_target": count_correction_target,
+                    "missing_count_correction": sum(
+                        float(r.get("missing_count_correction", 0.0)) for r in rows
+                    ),
+                }
+                if external_count_lookup
+                else {}
+            ),
+            }
     )
 
     df = pd.DataFrame(rows)
+    if external_count_lookup and "missing_count_correction" in df.columns:
+        non_summary = df[df["root_name"] != "summary"]
+        matched = int(non_summary["external_count"].notna().sum())
+        corrected = float(non_summary["missing_count_correction"].sum())
+        print(
+            f"External count correction matched {matched}/{len(non_summary)} shared roots; "
+            f"added {corrected:g} total {count_correction_target.split('_')[-1].upper()} corrections."
+        )    
     df.to_csv(csv_path, index=False)
+    print(f"Saved annotator agreement CSV to: {csv_path}")    
     return df
