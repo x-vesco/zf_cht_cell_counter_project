@@ -717,9 +717,57 @@ def compute_annot_agreement_two_seg_dirs(
             f"Tried: {candidates}. Available columns: {list(df.columns)}"
         )
 
-    def _normalize_external_root(value: object) -> str:
-        root = Path(str(value)).stem if pd.notna(value) else ""
-        return strip_trailing_image_ext(root)
+    def _normalize_root_token(token: str) -> str:
+        """Normalize one filename/root token to the image root used for matching."""
+        root = str(token).strip()
+        if not root:
+            return ""
+        root = strip_trailing_image_ext(root)
+        for suffix in (first_suffix, second_suffix, "_seg.npy", "_inst.npy", "_mask.npy"):
+            if suffix and root.lower().endswith(suffix.lower()):
+                root = root[: -len(suffix)]
+                root = strip_trailing_image_ext(root)
+                break
+        for suffix in ("_seg", "_inst", "_mask"):
+            if root.lower().endswith(suffix):
+                root = root[: -len(suffix)]
+                root = strip_trailing_image_ext(root)
+                break
+        return root
+
+    def _external_root_aliases(value: object) -> list[str]:
+        """Return robust aliases for matching external count rows to stitched roots."""
+        if pd.isna(value):
+            return []
+
+        raw = str(value).strip()
+        if not raw:
+            return []
+
+        tokens = [raw]
+        path_name = Path(raw).name
+        if path_name and path_name != raw:
+            tokens.append(path_name)
+
+        expanded_tokens: list[str] = []
+        for token in tokens:
+            expanded_tokens.append(token)
+            lower = token.lower()
+            if lower.endswith(".npy"):
+                expanded_tokens.append(token[:-4])
+            else:
+                stem = Path(token).stem
+                if stem and stem != token:
+                    expanded_tokens.append(stem)
+
+        aliases: list[str] = []
+        seen: set[str] = set()
+        for token in expanded_tokens:
+            alias = _normalize_root_token(token)
+            if alias and alias not in seen:
+                aliases.append(alias)
+                seen.add(alias)
+        return aliases
 
     external_count_lookup: dict[str, int] = {}
     external_root_column = None
@@ -744,13 +792,15 @@ def compute_annot_agreement_two_seg_dirs(
             "count",
         )
         for _, ext_row in external_counts_df.iterrows():
-            root = _normalize_external_root(ext_row[external_root_column])
-            if not root:
+            roots = _external_root_aliases(ext_row[external_root_column])
+            if not roots:
                 continue
-            count_val = ext_row[external_count_column]
+            count_val = ext_row[external_count_column]              
             if pd.isna(count_val):
                 continue
-            external_count_lookup[root] = int(round(float(count_val)))
+            count_int = int(round(float(count_val)))
+            for root in roots:
+                external_count_lookup[root] = count_int
 
     def _collect_files(root_dir: Path, suffix: str, prefix_to_strip: str = "") -> dict[str, str]:
         out: dict[str, str] = {}
@@ -786,10 +836,17 @@ def compute_annot_agreement_two_seg_dirs(
         print(f"[compute_annot_agreement_two_seg_dirs] first roots examples={list(first_files)[:10]}")
         print(f"[compute_annot_agreement_two_seg_dirs] second roots examples={list(second_files)[:10]}")
         if external_count_lookup:
-            missing_external = [r for r in shared_roots if r not in external_count_lookup]
+            missing_external = [
+                r for r in shared_roots
+                if not any(alias in external_count_lookup for alias in _external_root_aliases(r))
+            ]
             print(
-                f"[compute_annot_agreement_two_seg_dirs] exact external root misses="
+                f"[compute_annot_agreement_two_seg_dirs] external root misses="
                 f"{len(missing_external)}/{len(shared_roots)} examples={missing_external[:10]}"
+            )
+            print(
+                "[compute_annot_agreement_two_seg_dirs] external root examples="
+                f"{list(external_count_lookup)[:10]}"
             )
             
     if not shared_roots:
@@ -829,9 +886,7 @@ def compute_annot_agreement_two_seg_dirs(
         external_count_matched_root = ""
         missing_count_correction = 0
         if external_count_lookup:
-            lookup_roots = [root_name, strip_trailing_image_ext(root_name)]
-            if root_name.endswith(".png"):
-                lookup_roots.append(root_name[:-4])
+            lookup_roots = _external_root_aliases(root_name)
             for lookup_root in lookup_roots:
                 if lookup_root in external_count_lookup:
                     external_count = external_count_lookup[lookup_root]

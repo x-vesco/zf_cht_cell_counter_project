@@ -383,6 +383,8 @@ def compare_inst_seg_in_stitched(
     count_correction_target: str = "first_fp",
     full_gt_seg_dir: Optional[Union[str, Path]] = None,
     full_gt_seg_suffix: str = "_seg.npy",
+    full_gt_recursive: bool = False,
+    debug: bool = False,    
 ):
     """
     Compare ``*_inst.npy`` predictions against ``*_seg.npy`` labels within one
@@ -390,13 +392,14 @@ def compare_inst_seg_in_stitched(
 
     ``external_counts_csv`` fixes the stitched-crop edge case where objects
     counted on the original/full image disappear from the stitched crop. By
-    default, missing full-image prediction counts are added as false positives
-    for ``inst_pred`` (``count_correction_target="first_fp"``). Use
-    ``"second_fn"`` when the external count describes full-image ground-truth
-    labels and missing labels should be added as false negatives.
-
+    default, missing external counts are added according to
+    ``count_correction_target``. Use ``"first_fn"`` when the external count
+    describes full-image ground-truth labels and missing labels should be added
+    as false negatives.
+    
     ``full_gt_seg_dir`` is the direct GT-mask version: counts are computed from
-    full-image ``*_seg.npy`` masks and applied as ``second_fn`` corrections.    
+    full-image ``*_seg.npy`` masks and applied as ``first_fn`` corrections
+    because the first compared mask is ``seg_gt``.
     """
     from zf_cht_cell_counter.eval.annotator_agreement import (
         compute_annot_agreement_two_seg_dirs,
@@ -413,10 +416,15 @@ def compare_inst_seg_in_stitched(
 
     external_counts_df = None
     if full_gt_seg_dir is not None:
-        external_counts_df = seg_counts_df_from_dir(full_gt_seg_dir, seg_suffix=full_gt_seg_suffix)
+        external_counts_df = seg_counts_df_from_dir(
+            full_gt_seg_dir,
+            seg_suffix=full_gt_seg_suffix,
+            recursive=bool(full_gt_recursive),
+            debug=bool(debug),
+        )
         external_count_root_col = "root_name"
-        external_count_col = "count_second_annotator"
-        count_correction_target = "second_fn"
+        external_count_col = "count_first_annotator"
+        count_correction_target = "first_fn"
     elif external_counts_csv is not None:
         external_counts_path = Path(external_counts_csv).expanduser().resolve()
         if not external_counts_path.is_file():
@@ -438,8 +446,8 @@ def compare_inst_seg_in_stitched(
         external_count_root_col=external_count_root_col,
         external_count_col=external_count_col,
         count_correction_target=count_correction_target,
+        debug=bool(debug),
     )
-
 
 def correct_stitched_inst_seg_with_full_gt(
     *,
@@ -449,6 +457,8 @@ def correct_stitched_inst_seg_with_full_gt(
     threshold: float = 0.5,
     full_gt_seg_suffix: str = "_seg.npy",
     save_overlap_img: bool = False,
+    full_gt_recursive: bool = False,
+    debug: bool = False,          
 ) -> dict[Path, pd.DataFrame]:
     """
     Recompute corrected stitched instance-vs-GT comparisons for old runs.
@@ -468,6 +478,8 @@ def correct_stitched_inst_seg_with_full_gt(
             save_overlap_img=save_overlap_img,
             full_gt_seg_dir=full_gt_seg_dir,
             full_gt_seg_suffix=full_gt_seg_suffix,
+            full_gt_recursive=bool(full_gt_recursive),
+            debug=bool(debug),            
         )
     return results
 

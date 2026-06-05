@@ -315,6 +315,8 @@ def cli(args: argparse.Namespace) -> int:
                 count_correction_target=args.compare_inst_count_correction_target,
                 full_gt_seg_dir=args.compare_inst_full_gt_seg_dir,
                 full_gt_seg_suffix=args.compare_inst_full_gt_seg_suffix,
+                full_gt_recursive=bool(args.compare_inst_full_gt_recursive),
+                debug=bool(args.compare_inst_debug),                
             )
         return 0
       
@@ -448,8 +450,16 @@ def cli(args: argparse.Namespace) -> int:
                 img_type=str(args.img_type),
                 threshold=float(0.50), ## evaluated at this threshold
                 save_overlap_img=bool(args.save_inst_overlap),
+                external_counts_csv=args.compare_inst_count_csv,
+                external_count_root_col=args.compare_inst_count_root_col,
+                external_count_col=args.compare_inst_count_col,
+                count_correction_target=args.compare_inst_count_correction_target,
+                full_gt_seg_dir=args.compare_inst_full_gt_seg_dir,
+                full_gt_seg_suffix=args.compare_inst_full_gt_seg_suffix,
+                full_gt_recursive=bool(args.compare_inst_full_gt_recursive),
+                debug=bool(args.compare_inst_debug),                
             )
-            
+          
     return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:
