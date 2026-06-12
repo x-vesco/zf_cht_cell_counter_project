@@ -31,12 +31,14 @@ CONDA_ENV="tail_label"
 
 ARGS=(
   --output_dir "${OUTPUT_DIR}"
-  --channels 0 1 2 3
+  --channels 4
   --flow_thresholds 0.4 0.8
   --cellprob_thresholds 0.0 -0.5
-  --niters 0 200
+  --niters 200
   --normalize_modes true false
   --gpu
+  --anisotropy auto
+  --batch_size "${CELLPOSE_BATCH_SIZE:-32}"
   --save_raw
   --make_previews
 )

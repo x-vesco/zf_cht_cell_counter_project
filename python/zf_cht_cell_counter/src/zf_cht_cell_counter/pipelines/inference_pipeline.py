@@ -42,7 +42,6 @@ def clear_existing_cht_masks(root_dir: Path) -> int:
                 p.unlink()
                 removed += 1
     return removed
-  
 
 def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
     ## default as None for functions
@@ -162,6 +161,15 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
         nd2_rgb_index=args.nd2_rgb_index,
     )
 
+def _rt_value_for_split(rt: dict[str, Any], map_key: str, split_name: str, default_key: str):
+    values = rt.get(map_key)
+    if isinstance(values, dict):
+        if split_name in values:
+            return values[split_name]
+        if split_name == "root" and "" in values:
+            return values[""]
+    return rt.get(default_key)
+  
 def run_hspc_for_split(
     *,
     split_root: Path,
@@ -193,7 +201,14 @@ def run_hspc_for_split(
             target_dir=crop_dir,
             geom_config=None,
             recreate_overlap=False,
-            patch_height=int(rt["adj_patch_height"]),
+            patch_height=int(
+                _rt_value_for_split(
+                    rt,
+                    "adj_patch_height_by_split",
+                    split_name,
+                    "adj_patch_height",
+                )
+            ),
             cht_final_dim=int(cht_final_dim),
         )
         if not crop_dir.is_dir() or not any(crop_dir.iterdir()):
@@ -217,7 +232,12 @@ def run_hspc_for_split(
         save_prob_maps=True,
         nd2_chan=args.hspc_nd2_chan,
         nd2_rgb_index=args.nd2_rgb_index,
-        post_proc_rescale=rt.get("hspc_post_proc_rescale"),
+        post_proc_rescale=_rt_value_for_split(
+            rt,
+            "hspc_post_proc_rescale_by_split",
+            split_name,
+            "hspc_post_proc_rescale",
+        ),
         save_inst_maps=getattr(args, "save_inst_npy", False),        
     )
 
@@ -262,7 +282,9 @@ def run_hspc_splits(*,
         split_jobs.append((cfg.split_small_dir, int(adj_cfd["small"])))
         split_jobs.append((cfg.split_large_dir, int(adj_cfd["large"])))
         if cfg.split_between_dir and cfg.cht_between is not None:
-            split_jobs.append((cfg.split_between_dir, int(adj_cfd["large"])))
+            split_jobs.append(
+                (cfg.split_between_dir, int(adj_cfd.get("between", adj_cfd["large"])))
+            )
     else:
         split_jobs.append(("", int(adj_cfd)))
 

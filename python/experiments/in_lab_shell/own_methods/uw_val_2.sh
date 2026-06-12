@@ -4,8 +4,8 @@
 #SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=12
-#SBATCH --mem=120G
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=64G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -18,10 +18,8 @@ SRC="$REPO/python/zf_cht_cell_counter/src"
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/uw_images_alt/all_img_split/validation"
 CONDA_ENV="zf_cht_cell_counter_test"
 
-ALT_JSON_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/uw_images/full_sweep_alt/alt_jsons"
-SAVE_ROOT_ROOT="$(dirname "$ALT_JSON_DIR")"
-SAVE_ROOT="$SAVE_ROOT_ROOT/val_inference"
-
+ALT_JSON_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/uw_images/full_sweep_upd/alt_jsons/hspc_1em05_cht_1em05"
+SAVE_ROOT="$(dirname "$(dirname "$ALT_JSON_DIR")")/val_inference/$(basename "$ALT_JSON_DIR")"
 unset LD_LIBRARY_PATH
 
 if ! command -v conda >/dev/null 2>&1; then
@@ -57,11 +55,12 @@ run_combo_json () {
     --compare_inst_seg \
     --save_inst_overlap \
     --alt_json "$json_path" \
-    --cht_nd2_chan "G" \
+    --cht_nd2_chan "R" \
     --hspc_nd2_chan "G" \
     --nd2_rgb_index "GR" \
     --patch_output_mode "npy" \
-    --write_crop_and_rotated
+    --write_crop_and_rotated \
+    --compare_inst_full_gt_seg_dir $BASE_DIR
 }
 
 mapfile -t json_files < <(find "$ALT_JSON_DIR" -maxdepth 1 -type f -name '*.json' | sort)

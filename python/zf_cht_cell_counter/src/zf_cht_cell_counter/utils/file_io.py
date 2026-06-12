@@ -2,7 +2,6 @@ import shutil
 from pathlib import Path
 from math import isnan
 import pandas as pd
-from PIL import Image
 import os
 import re
 from zf_cht_cell_counter.preproc.gen_labels import gen_all_labelme
@@ -84,11 +83,8 @@ def _normalize_exclusion_root(name: str) -> str:
     stem = re.sub(r"^p\d+_", "", stem, flags=re.IGNORECASE)
     return stem
 
-
-
 def _debug_model_input_collection() -> bool:
     return os.getenv("ZF_DEBUG_MODEL_INPUT_COLLECTION", "0").strip().lower() in {"1", "true", "yes", "y"}
-
 
 def _debug_print_collection(message: str) -> None:
     if _debug_model_input_collection():
@@ -197,7 +193,20 @@ def _link_or_copy(src: str | os.PathLike, dst: str | os.PathLike) -> None:
     except OSError:
         shutil.copy2(src, dst)
 
-def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable"):
+def _copy_needed_sidecars(src_dir: Path, dst_dir: Path, basename: str, needed_exts=None) -> bool:
+    """Copy/link required sidecar files for ``basename``.
+    Returns ``False`` when one or more required sidecars are missing so callers can skip the corresponding base image.
+    """
+    if not needed_exts:
+        return True
+    sidecars = [src_dir / f"{basename}{suffix}" for suffix in needed_exts]
+    if not all(sidecar.exists() for sidecar in sidecars):
+        return False
+    for sidecar in sidecars:
+        _link_or_copy(sidecar, dst_dir / sidecar.name)
+    return True
+
+def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", flag_col="useable", needed_exts=None):  
     dst = Path(new_dir).expanduser()
     dst.mkdir(parents=True, exist_ok=True)
 
@@ -206,27 +215,21 @@ def copy_new_dir_filewise(tf_df: pd.DataFrame, new_dir, src_col="file_full", fla
 
     for p in tf_df.loc[sel, src_col].dropna().astype(str):
         pth = Path(p).expanduser()
+        if not pth.exists() or not pth.is_file():
+            continue        
         if is_blocked_model_input_name(pth.name):
             continue
-        dst_pth = dst / pth.name
-        if (
-            pth.exists()
-            and not dst_pth.exists()
-            and pth.suffix.lower() in (".png", ".nd2")
-        ):
-            _link_or_copy(pth, dst_pth)          
-        elif pth.exists() and pth.suffix.lower() in (".tif", ".tiff", ".jpg", ".jpeg"): 
-            with Image.open(pth) as im:
-                if im.mode != "RGB":
-                    im = im.convert("RGB")
-                im.save((dst / f"{pth.stem}.png"), format="PNG", optimize=True)
-
+        ext = pth.suffix.lower()
+        if ext not in IMAGE_EXTS and ext != ".npy":
+            continue
+        if not _copy_needed_sidecars(pth.parent, dst, pth.stem, needed_exts=needed_exts):
+            continue
+        _link_or_copy(pth, dst / pth.name)
+        
 def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
     """
-    Copy all files from old_dir to new_dir if they are different directories.
+    Copy all model input files from old_dir to new_dir if they are different directories.
     """
-    import shutil
-
     old_dir = Path(old_dir).expanduser().resolve()
     new_dir = Path(new_dir).expanduser().resolve()
 
@@ -244,8 +247,8 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
         
         iter_files = [
             p for p in old_dir.iterdir()
-            if p.is_file() and normalize_to_root_name(p.name) in selected_roots          
-        ]
+            if p.is_file() and normalize_to_root_name(p.name) in selected_roots
+            ]
     else:
         iter_files = [p for p in old_dir.iterdir() if p.is_file()]
         
@@ -253,18 +256,14 @@ def copy_new_dir(old_dir, new_dir, needed_exts = None, tf_dict = None):
         if not file_path.is_file():
             continue
         if is_blocked_model_input_name(file_path.name):
-            continue          
+            continue
         ext = file_path.suffix.lower()
+        if ext not in MODEL_INPUT_EXTS:
+            continue        
         basename = file_path.stem
-        dst_path = new_dir / file_path.name
-        if (ext in  (".tif", ".tiff", ".jpg", ".jpeg") or ext == ".nd2") and not dst_path.exists(): ## added nd2 here
-            if needed_exts:
-                if not all((old_dir / f"{basename}{n}").exists() for n in needed_exts):
-                    continue
-            _link_or_copy(file_path, dst_path)
-            if needed_exts:
-                for n in needed_exts:
-                    _link_or_copy((old_dir / f"{basename}{n}"), (new_dir / f"{basename}{n}"))
+        if not _copy_needed_sidecars(old_dir, new_dir, basename, needed_exts=needed_exts):
+            continue
+        _link_or_copy(file_path, new_dir / file_path.name)
     ## now generate _mask.png images from .json for CHT annotations
     gen_all_labelme(str(new_dir))    
 

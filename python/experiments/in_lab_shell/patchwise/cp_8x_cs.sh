@@ -22,7 +22,7 @@ export SPLIT_TYPE=patches
 export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/patches'
 export GEOM_CONFIG='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/geom_config.json'
 export MODEL="cellpose_sam"
-export CELLPOSE_GENERALIST_BATCH_SIZE=2
+export CELLPOSE_GENERALIST_BATCH_SIZE=4
 export CELLPOSE_EAGER_TEST_LOAD=1
 
 unset LD_LIBRARY_PATH

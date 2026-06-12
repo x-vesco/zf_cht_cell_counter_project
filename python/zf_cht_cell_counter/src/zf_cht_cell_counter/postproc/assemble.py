@@ -30,6 +30,7 @@ def assemble_prob_maps(
     roi_meta: Optional[pd.Series | dict[str, Any]] = None,
     nd2_chan: str = "G",
     nd2_rgb_index: str = "GR",
+    average_ext_interest: Optional[Tuple[str, ...]] = ("_probs.npy", "_weight.npy"),
     ):
                          
     if large_img_filepath is None and roi_meta is None:
@@ -84,7 +85,7 @@ def assemble_prob_maps(
         large_img_np = path_to_np_rgbconv(
             path=large_img_filepath,
             nd2_rgb_index=nd2_rgb_index,
-            dtype=np.unit8,
+            dtype=np.uint8,
             prefer_norm_npy=False,
             nd2_channel=nd2_chan,
             rgb_to_grey=rgb_to_grey,
@@ -278,7 +279,7 @@ def assemble_prob_maps(
         reconfig_count_map[:, sl_x]   += 1.0
 
     reconfig_count_map[reconfig_count_map == 0] = 1.0
-    if ext_interest == "_probs.npy":
+    if ext_interest in average_ext_interest:
         reconfig_probs_map /= reconfig_count_map
     
     reconfig_img_map  /= reconfig_count_map[:, :, np.newaxis]
@@ -365,6 +366,7 @@ def assemble_probs_per_dir(image_dir: Optional[str],
                            cutoff: Optional[int] = None,
                            save_inst_maps: bool = False,
                            roi_meta_df: Optional[Union[str, Path, pd.DataFrame]] = None,
+                           stitch_weight_maps: bool = False,                           
                            debug: bool = False):
     '''
     args:
@@ -372,6 +374,8 @@ def assemble_probs_per_dir(image_dir: Optional[str],
     patch_dir (str): path to a directory with all crops, including _probs.npy for each image
     ext_interest (str): default "_probs.npy" -- the segmentation that we are mapping together 
                                 "_inst.npy" for froundational models that have own instance seg methods
+    stitch_weight_maps (bool): when True, also stitch matching ``*_weight.npy``
+        patches and save one ``<root>_weight.npy`` per assembled image.                                
     returns:
     ap_metrics_df (str): metrics for full-size images at image_dir/stitched dir
     '''
@@ -385,8 +389,8 @@ def assemble_probs_per_dir(image_dir: Optional[str],
     if not os.path.isdir(patch_dir):
         os.path.expanduser(patch_dir)
 
+    second_target_root = image_dir if image_dir is not None else patch_dir
     if target_dir is None:
-        second_target_root = image_dir if image_dir is not None else patch_dir
         if second_target_root is None:
             raise ValueError("Either image_dir or patch_dir must be provided when target_dir is None.")
         target_dir = Path(second_target_root).parent / "stitched"
@@ -397,7 +401,7 @@ def assemble_probs_per_dir(image_dir: Optional[str],
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok = True)
 
-    root_samples_name = os.path.basename(os.path.dirname(image_dir))
+    root_samples_name = os.path.basename(os.path.dirname(str(second_target_root)))
     if debug:
         print(f"[assemble_probs_per_dir] image_dir={image_dir}")
         print(f"[assemble_probs_per_dir] patch_dir={patch_dir}")
@@ -465,7 +469,22 @@ def assemble_probs_per_dir(image_dir: Optional[str],
             aug_type=aug_type,
             cutoff=cutoff,
             roi_meta=roi_meta,
-        )                        
+        )
+
+        if stitch_weight_maps and ext_interest != "_weight.npy":
+            assemble_prob_maps(
+                large_img_filepath=img,
+                large_img_dir=image_dir,
+                patch_dir=patch_dir,
+                target_dir=target_dir,
+                cht_final_dim=cht_final_dim,
+                validation=validation,
+                ext_interest="_weight.npy",
+                rgb_to_grey=rgb_to_grey,
+                aug_type=aug_type,
+                cutoff=cutoff,
+                roi_meta=roi_meta,
+            )        
         if output is None:
             print(f"No patches for {img}")
             if debug:

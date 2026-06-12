@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=all_cp
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=18

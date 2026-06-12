@@ -2,7 +2,6 @@ import argparse
 from pathlib import Path
 from typing import Any, List
 import numpy as np
-from PIL import Image
 import pandas as pd
 import shutil
 
@@ -44,71 +43,15 @@ def compute_runtime_adjustments(
     if args.auto_rescale_cell_area is None:
         return rt
 
-    resize_output = resize_patch_height_by_cell(
-        train_dir=inf_dir,
-        original_ph=int(base_ph),
-        original_cell_area=float(base_med),
-        min_ph=int(base_ph),
-        max_ph=None,
-        comp_area=args.auto_rescale_cell_area,
-    )
-
-    if isinstance(resize_output, int):
-        adj_ph = int(resize_output)
-        adj_comp_area = float(base_med)
-        adj_p95 = float(base_p95)
-    elif isinstance(resize_output, (tuple, list)):
-        if len(resize_output) == 1:
-            adj_ph = int(resize_output[0])
-            adj_comp_area = float(base_med)
-            adj_p95 = float(base_p95)
-        elif len(resize_output) == 3:
-            adj_ph, adj_comp_area, adj_p95 = resize_output
-            adj_ph = int(adj_ph)
-            adj_comp_area = float(adj_comp_area)
-            adj_p95 = float(adj_p95)
-        else:
-            raise ValueError(f"resize_patch_height_by_cell returned {len(resize_output)} items: {resize_output!r}")
-    else:
-        raise ValueError(f"resize_patch_height_by_cell returned unsupported type: {type(resize_output)} -> {resize_output!r}")
-
-    rt["adj_patch_height"] = int(adj_ph)
-    rt["adj_med_cell_area"] = float(adj_comp_area)
-    rt["adj_p95_cell_area"] = float(adj_p95)
-
-    # rescale hint for HSPC inference (you already used this pattern)
-    rt["hspc_post_proc_rescale"] = int(adj_ph) if int(adj_ph) != int(base_ph) else None
-
-    # else: compute 95th percentile max dimension + scale cht_final_dim
-    widths: list[int] = []
-    paths = _collect_model_input_paths(inf_dir)
-    max_height, max_width = 0, 0
-    for p in paths:
-        h, w = _get_spatial_hw(p)
-        widths.append(w)
-
-    if not widths:
-        rt["adj_cht_final_dim"] = base_cht_final_dim
-        print("No widths found for inf_dir")
-        return rt
-
-    max_dim_95 = float(np.percentile(widths, 95))
-    scale = float(adj_ph) / float(base_ph)
-
-    if isinstance(base_cht_final_dim, dict):
-        adj = {}
-        for k, v in base_cht_final_dim.items():
-            poss_adj = int(round(float(v) * scale))
-            adj[k] = int(min(poss_adj, max_dim_95))
-        rt["adj_cht_final_dim"] = adj
-    else:
-        poss_adj = int(round(float(base_cht_final_dim) * scale))
-        rt["adj_cht_final_dim"] = int(min(poss_adj, max_dim_95))
-
+    rt["adj_med_cell_area"] = float(args.auto_rescale_cell_area)
+    rt["adj_p95_cell_area"] = rt["adj_med_cell_area"] * 1.75
+    rt["adj_cht_final_dim"] = None
     return rt
 
 def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
     gpu_mode = getattr(args, "cht_gpu_mode", "auto")
+    auto_geometry_from_dir_proc = args.auto_rescale_cell_area is not None ### if auto rescale then calc on own
+    
     if gpu_mode == "cpu":
         gpu_enabled = False
     elif gpu_mode == "gpu":
@@ -128,24 +71,45 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
     adj_cfd = rt["adj_cht_final_dim"]
     if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
         jobs = [
-            (cfg.split_small_dir, int(adj_cfd["small"])),
-            (cfg.split_large_dir, int(adj_cfd["large"])),
-        ]
+            (
+                cfg.split_small_dir,
+                "small",
+                None if auto_geometry_from_dir_proc else int(adj_cfd["small"]),
+            ),
+            (
+                cfg.split_large_dir,
+                "large",
+                None if auto_geometry_from_dir_proc else int(adj_cfd["large"]),
+            ),        ]
         if cfg.split_between_dir and cfg.cht_between is not None:
-            jobs.append((cfg.split_between_dir, int(adj_cfd["large"])))
+            between_dim = adj_cfd.get("between", adj_cfd["large"])
+            jobs.append(
+                (
+                    cfg.split_between_dir,
+                    "between",
+                    None if auto_geometry_from_dir_proc else int(between_dim),
+                )
+            )
     else:
-        jobs = [("", int(adj_cfd))]
+        jobs = [("", "root", None if auto_geometry_from_dir_proc else int(adj_cfd))]
 
+    base_ph = int(cfg.geometry.patch_height or cfg.hspc.patch_height)
+    patch_height_by_split: dict[str, int] = {}
+    post_proc_rescale_by_split: dict[str, int | None] = {}
+    cht_final_dim_by_split: dict[str, int] = {}
+
+    
     roi_dfs = []
-    for split_name, final_dim in jobs:
-        root = inf_dir if split_name == "" else (inf_dir / split_name)
+    for split_name, split_key, final_dim in jobs:
 
-        _, _, roi_df = dir_image_proc_cht(
+        patch_height_arg = None if auto_geometry_from_dir_proc else int(rt["adj_patch_height"])      
+        root = inf_dir if split_name == "" else (inf_dir / split_name)
+        patch_height_used, cht_final_dim_used, roi_df = dir_image_proc_cht(
             root_dir=root,
             cht_train_dir=root / "crop_and_rotated",
             patch_dir=root / "patches",
             patch_height=int(rt["adj_patch_height"]),
-            cht_final_dim=int(final_dim),
+            cht_final_dim=final_dim,
             print_img=False,
             create_weight_maps=False,
             rotation_marigin=None,
@@ -154,13 +118,38 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             hspc_rgb_to_grey=cfg.hspc.rgb_to_grey,
             gpu_enabled=gpu_enabled,
             write_patch_files=write_patch_files,
-            output_mode=output_mode,  
+            output_mode=output_mode,
             write_crop_and_rotated=bool(getattr(args, "write_crop_and_rotated", False)),
             nd2_rgb_index=getattr(args, "nd2_rgb_index", None),
             cht_nd2_chan=getattr(args, "cht_nd2_chan", None),
-            hspc_nd2_chan=getattr(args, "hspc_nd2_chan", None),            
+            hspc_nd2_chan=getattr(args, "hspc_nd2_chan", None),    
         )
+
+        patch_height_by_split[split_name or "root"] = int(patch_height_used)
+        post_proc_rescale_by_split[split_name or "root"] = (
+            int(patch_height_used) if int(patch_height_used) != base_ph else None
+        )
+        cht_final_dim_by_split[split_key] = int(cht_final_dim_used)
         roi_dfs.append(roi_df)
         
+    if auto_geometry_from_dir_proc and patch_height_by_split:
+        rt["adj_patch_height_by_split"] = patch_height_by_split
+        rt["hspc_post_proc_rescale_by_split"] = post_proc_rescale_by_split
+        rt["adj_patch_height"] = max(patch_height_by_split.values())
+        rt["hspc_post_proc_rescale"] = (
+            int(rt["adj_patch_height"]) if int(rt["adj_patch_height"]) != base_ph else None
+        )
+        if isinstance(adj_cfd, dict):
+            updated_cfd = dict(adj_cfd)
+            updated_cfd.update(cht_final_dim_by_split)
+            rt["adj_cht_final_dim"] = updated_cfd
+        elif "root" in cht_final_dim_by_split:
+            rt["adj_cht_final_dim"] = int(cht_final_dim_by_split["root"])
+        print(
+            "Adjusted run geometry from dir_image_proc_cht: "
+            f"patch_height={rt['adj_patch_height']} cht_final_dim={rt['adj_cht_final_dim']}"
+        )
+
     roi_dfs = [df for df in roi_dfs if df is not None and len(df) > 0]
-    return pd.concat(roi_dfs, ignore_index=True) if roi_dfs else None
+    rt["roi_meta_df"] = pd.concat(roi_dfs, ignore_index=True) if roi_dfs else None
+    return rt

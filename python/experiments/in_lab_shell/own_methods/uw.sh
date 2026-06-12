@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=uw
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:blackwell:1
+#SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=128G
-#SBATCH --time=48:00:00
+#SBATCH --time=72:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
 
@@ -19,10 +19,10 @@ REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
 CONDA_ENV="zf_cht_cell_counter_test"
 
-JSON_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/uw_images/full_sweep_alt/configs"
-RESULTS_ROOT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/uw_images/full_sweep_alt/shot_results_alt"
+JSON_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/uw_images/full_sweep_upd/configs"
+RESULTS_ROOT="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/uw_images/full_sweep_upd/shot_results_upd"
 TAIL_PARALLEL=2
-HSPC_PARALLEL=3
+HSPC_PARALLEL=4
 export ZF_DEBUG_MODEL_INPUT_COLLECTION=1
 
 # Optional comma-separated basenames (without .json) to skip.
@@ -34,6 +34,9 @@ SKIP_HSPC_COMBOS="${SKIP_HSPC_COMBOS:-}"
 # Optional comma-separated scale values to run (e.g. "2" or "2,4").
 # Matches basenames like k_2_tail / cb_2_hspc / none_2_tail.
 RUN_ONLY_SCALES="${RUN_ONLY_SCALES:-}"
+# Optional comma-separated LR key suffixes to run (e.g. "lr3em05" or "lr3em05,lr1em05").
+# Empty means run all LRs and also run configs without an LR suffix.
+RUN_ONLY_LRS="${RUN_ONLY_LRS:-}"
 
 while (($# > 0)); do
   case "$1" in
@@ -64,12 +67,37 @@ while (($# > 0)); do
       RUN_ONLY_SCALES="${1#*=}"
       shift
       ;;
+    RUN_ONLY_LRS)
+      [ $# -ge 2 ] || { echo "ERROR: missing value for RUN_ONLY_LRS" >&2; exit 2; }
+      RUN_ONLY_LRS="$2"
+      shift 2
+      ;;
+    RUN_ONLY_LRS=*)
+      RUN_ONLY_LRS="${1#*=}"
+      shift
+      ;;
+    JSON_DIR)
+      [ $# -ge 2 ] || { echo "ERROR: missing value for JSON_DIR" >&2; exit 2; }
+      JSON_DIR="$2"
+      shift 2
+      ;;
+    JSON_DIR=*)
+      JSON_DIR="${1#*=}"
+      shift
+      ;;
+    RESULTS_ROOT)
+      [ $# -ge 2 ] || { echo "ERROR: missing value for RESULTS_ROOT" >&2; exit 2; }
+      RESULTS_ROOT="$2"
+      shift 2
+      ;;
+    RESULTS_ROOT=*)
+      RESULTS_ROOT="${1#*=}"
+      shift
+      ;;
     *)
       echo "ERROR: unsupported argument '$1'" >&2
-      echo "Usage: sbatch uw.sh [SKIP_CHT_COMBOS value] [SKIP_HSPC_COMBOS value] [RUN_ONLY_SCALES value]" >&2
-      echo "   or: sbatch uw.sh [SKIP_CHT_COMBOS=value] [SKIP_HSPC_COMBOS=value] [RUN_ONLY_SCALES=value]" >&2
-      exit 2
-      ;;
+      echo "Usage: sbatch uw.sh [SKIP_CHT_COMBOS value] [SKIP_HSPC_COMBOS value] [RUN_ONLY_SCALES value] [RUN_ONLY_LRS value]" >&2
+      echo "   or: sbatch uw.sh [SKIP_CHT_COMBOS=value] [SKIP_HSPC_COMBOS=value] [RUN_ONLY_SCALES=value] [RUN_ONLY_LRS=value] [JSON_DIR=path] [RESULTS_ROOT=path]" >&2      exit 2
   esac
 done
 
@@ -80,8 +108,15 @@ if ! command -v conda >/dev/null 2>&1; then
   exit 1
 fi
 
+if [ ! -d "$JSON_DIR" ]; then
+  echo "ERROR: JSON_DIR does not exist: $JSON_DIR" >&2
+  exit 1
+fi
+
 mkdir -p "$RESULTS_ROOT"/tail "$RESULTS_ROOT"/hspc
 cd "$SRC"
+echo "Using JSON_DIR=$JSON_DIR"
+echo "Using RESULTS_ROOT=$RESULTS_ROOT"
 
 run_config () {
   local cfg="$1"
@@ -104,6 +139,7 @@ run_group () {
   local label="$4"
   local skip_csv="${5:-}"
   local only_scales_csv="${6:-}"
+  local only_lrs_csv="${7:-}"
 
   local -a cfgs=()
   mapfile -t cfgs < <(find "$JSON_DIR" -maxdepth 1 -type f -name "$pattern" | sort)
@@ -142,7 +178,7 @@ run_group () {
     local scale
     for cfg in "${cfgs[@]}"; do
       base="$(basename "$cfg" .json)"
-      scale="$(awk -F'_' '{print $(NF-1)}' <<< "$base")"
+      scale="$(awk -F'_' '{print $2}' <<< "$base")"
       if [ -z "${allowed_scales[$scale]:-}" ]; then
         echo "[$label] FILTER $base (scale=$scale not in RUN_ONLY_SCALES)"
         continue
@@ -155,6 +191,31 @@ run_group () {
   if [ "${#cfgs[@]}" -eq 0 ]; then
     echo "[$label] No configs found for pattern: $pattern"
     return 0
+  fi
+
+  if [ -n "$only_lrs_csv" ]; then
+    local -A allowed_lrs=()
+    local item base lr_key
+    IFS=',' read -r -a items <<< "$only_lrs_csv"
+    for item in "${items[@]}"; do
+      item="${item//[[:space:]]/}"
+      [ -n "$item" ] && allowed_lrs["$item"]=1
+    done
+
+    local -a filtered=()
+    for cfg in "${cfgs[@]}"; do
+      base="$(basename "$cfg" .json)"
+      lr_key=""
+      if [[ "$base" =~ _(lr[0-9]+e[m]?[0-9]+)_(tail|hspc)$ ]]; then
+        lr_key="${BASH_REMATCH[1]}"
+      fi
+      if [ -z "$lr_key" ] || [ -z "${allowed_lrs[$lr_key]:-}" ]; then
+        echo "[$label] FILTER $base (lr=${lr_key:-none} not in RUN_ONLY_LRS)"
+        continue
+      fi
+      filtered+=("$cfg")
+    done
+    cfgs=("${filtered[@]}")
   fi
 
   echo "[$label] Found ${#cfgs[@]} configs, running max $max_parallel in parallel"
@@ -193,8 +254,8 @@ run_group () {
 }
 
 echo "=== Stage 1: CHT tail configs ==="
-run_group "*_tail.json" "$TAIL_PARALLEL" "$RESULTS_ROOT/tail" "TAIL" "$SKIP_CHT_COMBOS" "$RUN_ONLY_SCALES"
+run_group "*_tail.json" "$TAIL_PARALLEL" "$RESULTS_ROOT/tail" "TAIL" "$SKIP_CHT_COMBOS" "$RUN_ONLY_SCALES" "$RUN_ONLY_LRS"
 
 echo "=== Stage 2: HSPC configs ==="
-run_group "*_hspc.json" "$HSPC_PARALLEL" "$RESULTS_ROOT/hspc" "HSPC" "$SKIP_HSPC_COMBOS" "$RUN_ONLY_SCALES"
+run_group "*_hspc.json" "$HSPC_PARALLEL" "$RESULTS_ROOT/hspc" "HSPC" "$SKIP_HSPC_COMBOS" "$RUN_ONLY_SCALES" "$RUN_ONLY_LRS"
 echo "All stages complete."

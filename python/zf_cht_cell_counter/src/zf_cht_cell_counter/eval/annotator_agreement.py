@@ -950,6 +950,12 @@ def compute_annot_agreement_two_seg_dirs(
                 }
             )
         rows.append(row)
+
+        total_tp += tp
+        total_fp += fp
+        total_fn += fn
+        total_count_one += count_first_annotator
+        total_count_two += count_second_annotator
         
         if save_overlap_img:
             bg_path = first_root_dir / f"{root_name}.png"

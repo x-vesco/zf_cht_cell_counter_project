@@ -409,8 +409,9 @@ def cli(args: argparse.Namespace) -> int:
     run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
 
     if args.mode == "full":
-        roi_df = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
-    
+        rt = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
+        roi_df = rt.get("roi_meta_df")
+        
         combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df)
     
         combined_df, exp_var = finalize_and_export_cellcounts(

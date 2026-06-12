@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=sd_ns_cbd
+#SBATCH --job-name=sd_cs_50
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
@@ -18,7 +18,7 @@ export PERCENTS="50"
 export FINAL_HW=
 export SCALE_FACTOR=
 export NO_CHT=1
-export IMG_TYPE=combined
+export IMG_TYPE=chem_screen
 export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/all_img_split'
 
 unset LD_LIBRARY_PATH

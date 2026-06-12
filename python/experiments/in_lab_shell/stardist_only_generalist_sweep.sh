@@ -82,8 +82,8 @@ run_one() {
     run_tag="noscale"
   fi
 
-  local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/TEST_stardist_${run_tag}"
-  local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/TEST_stardist_${run_tag}"
+  local model_dir="$MODEL_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/upd_gpu_stardist_${run_tag}"
+  local output_dir="$OUTPUT_DIR/gen_swp/${SPLIT_TYPE}/${IMG_TYPE}/upd_gpu_stardist_${run_tag}"
   local val_save_dir="$output_dir/${VAL_SAVE_SUBDIR}"
   mkdir -p "$model_dir" "$output_dir"
 

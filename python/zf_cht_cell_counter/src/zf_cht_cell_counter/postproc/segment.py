@@ -161,9 +161,9 @@ def segment_cells_watershed_from_probs_rel(
     med_cell_area: float,
     ninety_five_perc_area: float,
     cht_binary_np: Optional[np.ndarray] = None,
-    thr_relative: float = 0.1, ## multiply number to max intensity
-    minsize_frac_area: float = 0.4, ## minimal fraction of median area
-    min_distance_frac_radius: float = 0.25, ## minimum frac of cell radius to count as diff points in watershed
+    thr_relative: float = 0.5, ## multiply number to max intensity
+    minsize_frac_area: float = 0.25, ## minimal fraction of median area
+    min_distance_frac_radius: float = 0.5, ## minimum frac of cell radius to count as diff points in watershed
     niter: int = 20,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 

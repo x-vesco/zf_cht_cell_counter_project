@@ -743,22 +743,32 @@ def save_stitched_seg_weight_panel(
     seg_view = seg[row_slice, ...]
     weight_view = weight[row_slice, ...]
     seg_rgb = randomized_label_map(seg_view, seed=seed)
+    save_dir = Path(save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
 
-    fig = plt.figure(figsize=(12, 8), constrained_layout=False)
-    
+    view_h, view_w = raw_view.shape[:2]
+    # Keep each image panel at the image aspect ratio, then stack the three
+    # panels tightly.  A narrow left column is reserved for the weight colorbar.
+    image_width_in = 8.0
+    image_height_in = image_width_in * view_h / max(view_w, 1)
+    fig = plt.figure(
+        figsize=(image_width_in * 1.08, image_height_in * 3.0),
+        constrained_layout=False,
+    )
+
     gs = fig.add_gridspec(
         nrows=3,
         ncols=2,
-        width_ratios=(1.0, 0.05),   # narrow colorbar
+        width_ratios=(0.055, 1.0),
         height_ratios=(1, 1, 1),
-        wspace=0.005,
+        wspace=0.01,
         hspace=0.0,
     )
     
-    ax_img = fig.add_subplot(gs[0, 0])
-    ax_seg = fig.add_subplot(gs[1, 0])
-    ax_wgt = fig.add_subplot(gs[2, 0])
-    cax = fig.add_subplot(gs[:, 1])
+    cax = fig.add_subplot(gs[:, 0])
+    ax_img = fig.add_subplot(gs[0, 1])
+    ax_seg = fig.add_subplot(gs[1, 1])
+    ax_wgt = fig.add_subplot(gs[2, 1])
     
     imshow_kwargs = dict(
         interpolation="nearest",
@@ -799,11 +809,11 @@ def save_stitched_seg_weight_panel(
     
     # remove all outer whitespace
     fig.subplots_adjust(
-        left=0,
-        right=1,
-        bottom=0,
-        top=1,
-        wspace=0.005,
+        left=0.055,
+        right=1.0,
+        bottom=0.0,
+        top=1.0,
+        wspace=0.01,
         hspace=0.0,
     )
     
@@ -812,7 +822,8 @@ def save_stitched_seg_weight_panel(
     fig.savefig(
         save_path,
         dpi=300,
-        pad_inches=0,
-        bbox_inches=None,   # better for fixed tight layout
-    )
+        pad_inches=0.01,
+        bbox_inches="tight",
+        )
     plt.close(fig)
+    return save_path

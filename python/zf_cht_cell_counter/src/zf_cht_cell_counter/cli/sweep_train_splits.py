@@ -30,7 +30,8 @@ NON_SWEEP_KEYS = {
     "geom_config",
     "model_variants",
     "patch_dir",
-    "hspc_patch_dir",    
+    "hspc_patch_dir",  
+    "disable_tmp_dir",    
 }
 
 TRAIN_DEFAULTS = {
@@ -454,7 +455,8 @@ def _run_tail_combo(
         chosen_split_cutoff is None
         or (original_split_cutoff is not None and original_split_cutoff == chosen_split_cutoff)
     )
-    if DISABLE_TMP_DIR:
+    disable_tmp_dir = _to_bool(merged.get("disable_tmp_dir", DISABLE_TMP_DIR))
+    if disable_tmp_dir:
         use_temp_split = False
     temp_ctx = tempfile.TemporaryDirectory(prefix=f"tail_split_{run_tag}_") if use_temp_split else nullcontext(None)
     with temp_ctx as tmp_dir:

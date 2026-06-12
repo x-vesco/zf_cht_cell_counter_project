@@ -72,6 +72,19 @@ def apply_model_overrides(
 
     return d
 
+@dataclass(frozen=True)
+class TrainingRunMeta:
+    """Training setup extracted from a flat ``best_*.json`` or bundle section.
+
+    ``dataset_characterization`` intentionally keeps only train/test counts so
+    downstream summaries do not duplicate image/file lists or dataset figures.
+    ``hyperparameters`` keeps scalar training inputs while excluding result
+    metrics, file paths, hardware/runtime summaries, and run bookkeeping.
+    """
+
+    dataset_characterization: Dict[str, Any] = field(default_factory=dict)
+    hyperparameters: Dict[str, Any] = field(default_factory=dict)
+    
 ModelKind = Literal["cht", "hspc"]
 @dataclass(frozen=True)
 class ModelMeta:
@@ -88,9 +101,133 @@ class ModelMeta:
     med_cell_area: Optional[float] = None
     ninety_five_perc_area: Optional[float] = None
     extra: Dict[str, Any] = field(default_factory=dict)
+    training_run: TrainingRunMeta = field(default_factory=TrainingRunMeta)    
 
 def _truthy_path(x: Any) -> bool:
     return isinstance(x, str) and x.strip().lower() not in ("", "none", "null")
+
+DATASET_CHARACTERIZATION_KEYS = ("train_size", "test_size")
+
+RESULT_KEY_PREFIXES = ("final_", "best_")
+RESULT_KEYS = {
+    "epochs_completed",
+    "training_metrics_summary",
+}
+
+FILEPATH_KEYS = {
+    "dataset_source",
+    "model_path",
+    "best_model_path",
+    "metric_csv",
+    "ap_metrics_csv",
+}
+
+DATASET_DETAIL_KEYS = {
+    "train_files",
+    "test_files",
+    "val_files",
+    "validation_files",
+    "mask_suffix",
+    "med_cell_area",
+    "ninety_five_perc_area",
+}
+
+RUN_BOOKKEEPING_KEYS = {
+    "date",
+    "time",
+    "mach_date_time",
+    "user",
+    "host",
+    "gpu_type",
+}
+
+
+def _is_scalar_json_value(value: Any) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _is_filepath_key(key: str) -> bool:
+    return key.endswith("_path") or key.endswith("_csv") or key in FILEPATH_KEYS
+
+
+def _is_result_key(key: str) -> bool:
+    return key in RESULT_KEYS or key.startswith(RESULT_KEY_PREFIXES)
+
+
+def _extract_training_run_meta(model_dict: Mapping[str, Any]) -> TrainingRunMeta:
+    """Extract manuscript-friendly training setup from a model JSON payload."""
+
+    dataset_characterization = {
+        key: model_dict[key]
+        for key in DATASET_CHARACTERIZATION_KEYS
+        if key in model_dict
+    }
+
+    excluded = (
+        set(DATASET_CHARACTERIZATION_KEYS)
+        | DATASET_DETAIL_KEYS
+        | RUN_BOOKKEEPING_KEYS
+        | {"extra"}
+    )
+    hyperparameters: Dict[str, Any] = {}
+    for key, value in model_dict.items():
+        if key in excluded or _is_filepath_key(key) or _is_result_key(key):
+            continue
+        if not _is_scalar_json_value(value):
+            continue
+        hyperparameters[key] = value
+
+    return TrainingRunMeta(
+        dataset_characterization=dataset_characterization,
+        hyperparameters=hyperparameters,
+    )
+
+
+def training_metadata_from_model_json(model_json: Union[str, Path]) -> TrainingRunMeta:
+    """Read one flat ``best_*.json`` and return only training setup metadata."""
+
+    return _extract_training_run_meta(_read_json(Path(model_json).expanduser().resolve()))
+
+
+def collect_training_metadata_from_defaults(
+    *,
+    keyence_global: Mapping[str, Any] = KEYENCE_GLOBAL_DEFAULT,
+    cs_global: Mapping[str, Any] = CS_GLOBAL_DEFAULT,
+    combined_global: Mapping[str, Any] = COMBINED_GLOBAL_DEFAULT,
+    model_root: Union[str, Path] = MODEL_ROOT_DEFAULT,
+    hf_id: str = HF_ID_DEFAULT,
+    hf_repo: str = HF_REPO_DEFAULT,
+) -> Dict[str, Dict[str, TrainingRunMeta]]:
+    """Load training metadata for configured Keyence, chem-screen, and combined models.
+
+    This follows the model JSONs listed in this module's default dictionaries,
+    including the chem-screen large CHT model when present.
+    """
+
+    configured_sources = {
+        "keyence": keyence_global,
+        "chem_screen": cs_global,
+        "combined": combined_global,
+    }
+    model_keys = ("model_hspc", "model_cht", "model_cht_between", "model_cht_large")
+    collected: Dict[str, Dict[str, TrainingRunMeta]] = {}
+    for dataset_name, source in configured_sources.items():
+        dataset_meta: Dict[str, TrainingRunMeta] = {}
+        for model_key in model_keys:
+            model_json = source.get(model_key)
+            if model_json is None:
+                continue
+            resolved_model_json = get_cached_file(
+                model_pth=model_json,
+                model_root=model_root,
+                hf_id=hf_id,
+                hf_repo=hf_repo,
+            )
+            if resolved_model_json is None:
+                continue
+            dataset_meta[model_key] = training_metadata_from_model_json(resolved_model_json)
+        collected[dataset_name] = dataset_meta
+    return collected
 
 def has_usable_cht_large(bundle: Mapping[str, Any], 
                          model_dict_name: str) -> bool:
@@ -236,16 +373,15 @@ def pipeline_manifest_creator(
             else:
                 d["manifest_cht"] = cht_manifest_json or bundle_json
             return d
-          
-            d = apply_model_overrides(
-                d,
-                cht_img_type=cht_img_type,
-                hspc_img_type=hspc_img_type,
-                keyence_global=KEYENCE_GLOBAL,
-                cs_global=CS_GLOBAL,
-                combined_global=COMBINED_GLOBAL,
-            )
-            return d
+        d = apply_model_overrides(
+            d,
+            cht_img_type=cht_img_type,
+            hspc_img_type=hspc_img_type,
+            keyence_global=KEYENCE_GLOBAL,
+            cs_global=CS_GLOBAL,
+            combined_global=COMBINED_GLOBAL,
+        )
+        return d
 
 
     ## this is for training!!! -- bc does not have img_type
@@ -437,6 +573,7 @@ def load_model(
             med_cell_area=None,
             ninety_five_perc_area=None,
             extra={"name": name, "disabled": True},
+            training_run=TrainingRunMeta(),            
         )
 
     # decide source
@@ -527,6 +664,7 @@ def load_model(
         med_cell_area=(float(local_dict["med_cell_area"]) if local_dict.get("med_cell_area") is not None else None),
         ninety_five_perc_area=(float(local_dict["ninety_five_perc_area"]) if local_dict.get("ninety_five_perc_area") is not None else None),
         extra=extra,
+        training_run=TrainingRunMeta(),
     )
 
 
