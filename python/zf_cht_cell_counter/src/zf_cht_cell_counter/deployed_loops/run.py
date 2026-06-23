@@ -191,20 +191,14 @@ def test_unet(model_path,
                     compute_pos_weight=compute_pos_weight
                     )
 
-    # using Adam optomizer 
-    if implementation == "small_UNet":
-        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "attention":
-        model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "r2unet":
-        model = model_arch.R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "resnet18_resunet":
-        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet18", rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "resnet50_resunet":
-        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet50", rgb_to_grey=rgb_to_grey).to(device)
-    else:    
-        model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-
+    # using Adam optomizer + selected model architecture
+    model = model_arch.build_model(
+        implementation=implementation,
+        in_channels=3,
+        num_classes=1,
+        rgb_to_grey=rgb_to_grey,
+    ).to(device)
+    
     ## loading in state dict -- this rn will be epoch 20
     model.load_state_dict(torch.load(model_path))
     
@@ -515,20 +509,14 @@ def run_unet(model_path,
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # using Adam optomizer 
-    if implementation == "small_UNet":
-        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "attention":
-        model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "r2unet":
-        model = model_arch.R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "resnet18_resunet":
-        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet18", rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "resnet50_resunet":
-        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet50", rgb_to_grey=rgb_to_grey).to(device)
-    else:    
-        model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-
+    # using Adam optomizer + selected model architecture
+    model = model_arch.build_model(
+        implementation=implementation,
+        in_channels=3,
+        num_classes=1,
+        rgb_to_grey=rgb_to_grey,
+    ).to(device)
+    
     ## loading in state dict
     model.load_state_dict(torch.load(model_path))
     
@@ -676,15 +664,13 @@ def run_split_cht_unet(
             self.model.eval()
     
         def _build_model(self):
-            if self.implementation == "attention":
-                return model_arch.Attention_Unet(3, 1, rgb_to_grey=self.rgb_to_grey)
-            elif self.implementation == "r2unet":
-                return model_arch.R2U_Net(3, 1, t=2, rgb_to_grey=self.rgb_to_grey)
-            elif self.implementation == "small_UNet":
-                return model_arch.small_UNet(3, 1, rgb_to_grey=self.rgb_to_grey)
-            else:
-                return model_arch.UNet(3, 1, rgb_to_grey=self.rgb_to_grey)
-    
+            return model_arch.build_model(
+                implementation=self.implementation,
+                in_channels=3,
+                num_classes=1,
+                rgb_to_grey=self.rgb_to_grey,
+            )
+            
         def __call__(self, img_tensor: torch.Tensor) -> torch.Tensor:
             img_tensor = img_tensor.float().to(self.device)
             _, _, h_before, w_before = img_tensor.shape

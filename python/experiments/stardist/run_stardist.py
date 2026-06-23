@@ -30,7 +30,32 @@ import argparse
 current_dir = os.path.dirname(__file__)
 experiments_dir = os.path.abspath(os.path.join(current_dir, ".."))
 sys.path.insert(0, experiments_dir)
-from benchmark_comp.benchmark_utils import create_inference_lists, resize_instance_mask_to_hw, load_run_bundle
+from benchmark_comp.benchmark_utils import (
+  create_inference_lists, 
+  resize_instance_mask_to_hw, 
+  load_run_bundle, 
+  start_inference_record, 
+  joint_measure_compute
+  )
+  
+STARDIST_MIN_EDGE = 32
+
+def pad_image_to_min_edge(img: np.ndarray, min_edge: int = STARDIST_MIN_EDGE):
+    """Pad a 2D/HWC image to StarDist's minimum edge, returning crop slices."""
+    h, w = img.shape[:2]
+    pad_h = max(0, int(min_edge) - int(h))
+    pad_w = max(0, int(min_edge) - int(w))
+    top = pad_h // 2
+    bottom = pad_h - top
+    left = pad_w // 2
+    right = pad_w - left
+    if img.ndim == 2:
+        pad_width = ((top, bottom), (left, right))
+        crop_slices = (slice(top, top + h), slice(left, left + w))
+    else:
+        pad_width = ((top, bottom), (left, right), (0, 0))
+        crop_slices = (slice(top, top + h), slice(left, left + w))
+    return np.pad(img, pad_width, mode="constant"), crop_slices
 
 def run_stardist(input_dir: str,
                  model_dir: str,
@@ -52,10 +77,22 @@ def run_stardist(input_dir: str,
     ## need date 
     mdy = strftime("%m%d%Y", gmtime()) 
     ## actual intervals of our epochs                      
-    model_dir = Path(model_dir).expanduser().resolve()
+    model_dir = derived.get("model_dir_resolved") or cfg_args.get("model_dir")
     input_dir = Path(input_dir).expanduser().resolve()
     assert input_dir.exists(), f"INPUT DIR {input_dir} does not exist"
 
+    record = start_inference_record(
+        model_name="stardist",
+        input_dir=input_dir,
+        extra_config={
+            "model_dir": str(model_dir),
+            "local_name": local_name,
+            "batch_size": int(batch_size),
+            "effective_batch_size": 1,
+            "use_gpu": bool(use_gpu),
+        },
+    )
+    
     model = StarDist2D(None, name=local_name, basedir=str(model_dir)) ## reload model
     
     ## data (List[np.ndarray]): image arrays either HW or HWC where C=3
@@ -92,9 +129,36 @@ def run_stardist(input_dir: str,
         inst_path = input_dir / f"{stem}_inst.npy"
         np.save(str(inst_path), pred)
         out_paths.append(str(inst_path))
-
+        
+    joint_measure_compute(
+        rec=record,
+        n_images=len(out_paths),
+        outputs=out_paths,
+        out_path=input_dir / "infer_record_stardist.json",
+    )
     return out_paths
-
+  
+def run_stardist_from_json(*, run_json: Path, input_dir: Path, batch_size: int = 1):
+    bundle = load_run_bundle(Path(run_json).expanduser().resolve())
+    derived = bundle.get("derived", {})
+    cfg_args = bundle.get("args", {})
+    model_dir = derived.get("model_dir_resolved") or cfg_args.get("model_dir")
+    local_name = derived.get("local_name") or cfg_args.get("local_name") or "stardist_vers_fluo_finetune"
+    rgb_to_grey = derived.get("rgb_to_grey") or cfg_args.get("rgb_to_grey") or "pick_red"
+    final_hw = derived.get("final_hw") if "final_hw" in derived else cfg_args.get("final_hw", 256)
+    scale_factor = derived.get("scale_factor") if "scale_factor" in derived else cfg_args.get("scale_factor", None)
+    if model_dir is None:
+        raise RuntimeError("Could not find model_dir in run_json.json (derived.model_dir_resolved or args.model_dir).")
+    return run_stardist(
+        input_dir=str(input_dir),
+        model_dir=str(model_dir),
+        local_name=local_name,
+        rgb_to_grey=rgb_to_grey,
+        final_hw=final_hw,
+        scale_factor=scale_factor,
+        batch_size=int(batch_size),
+    )
+    
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run Stardist inference on a patch directory and write *_inst.npy predictions."
@@ -117,6 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional override output dir. Default: input_dir"
     )
+    parser.add_argument("--batch_size", type=int, default=1, help="Accepted for benchmark sweeps; current StarDist path predicts one image at a time.")    
     return parser
   
 def cli(args: argparse.Namespace) -> int:
@@ -146,7 +211,8 @@ def cli(args: argparse.Namespace) -> int:
                              local_name=local_name,
                              rgb_to_grey=rgb_to_grey,
                              final_hw=final_hw, 
-                             scale_factor=scale_factor
+                             scale_factor=scale_factor,
+                             batch_size=int(args.batch_size)
                              )
 
     # inference record

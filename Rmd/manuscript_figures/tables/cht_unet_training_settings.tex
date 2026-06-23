@@ -4,11 +4,11 @@
 \label{tab:cht-unet-training-settings}
 \begin{tabular}{llcccccccccc}
 \hline
-Dataset & Model & Training images & Tuning images & Input size & Initialization & Positive class weight & Percentile normalization & Rotation $-30^{\circ}$ to $+30^{\circ}$ & Batch size & Learning rate & Early stopping patience \\
+Dataset & Model & Input size & Initialization & Positive class weight & Percentile normalization & Rotation (−30° to +30°) & Batch size & Learning rate & Early stopping patience \\
 \hline
-Keyence & CHT &  84 & 10 &  640 & Random & 5.12 & No & No & 4 & $1 \times 10^{-4}$ & 10 \\
-Chem Screen & CHT & 158 & 20 & 1024 & Random & 10.89 & No & Yes & 4 & $1 \times 10^{-4}$ & 10 \\
-Chem Screen & Large-image CHT fine-tune &  23 &  3 & 1024 & Chem Screen CHT checkpoint & 13.27 & No & Yes & 2 & $1 \times 10^{-5}$ &  5 \\
+Keyence & CHT &  640 & Random & 5.12 & No & No & 4 & $1 \times 10^{-4}$ & 10 \\
+Chem Screen & CHT & 1024 & Random & 10.89 & No & Yes & 4 & $1 \times 10^{-4}$ & 10 \\
+Chem Screen & Large-image CHT fine-tune & 1024 & Chem Screen CHT checkpoint & 13.27 & No & Yes & 2 & $1 \times 10^{-5}$ &  5 \\
 \hline
 \end{tabular}
 \end{table}

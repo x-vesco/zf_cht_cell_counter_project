@@ -168,8 +168,13 @@ def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable
         yield {
             "variant_name": "default",
             "starting_model": merged.get("starting_model"),
-            "starting_model_hparams_only": merged.get("starting_model_hparams_only", TRAIN_DEFAULTS["starting_model_hparams_only"]),            "exclude_rootnames": merged.get("exclude_rootnames", []),
+            "starting_model_hparams_only": merged.get(
+                "starting_model_hparams_only",
+                TRAIN_DEFAULTS["starting_model_hparams_only"],
+            ),
+            "exclude_rootnames": merged.get("exclude_rootnames", []),
             "mask_type": merged.get("mask_type", TRAIN_DEFAULTS["mask_type"]),
+            "overrides": {},            
         }
         return
     if not isinstance(variants, list):
@@ -177,12 +182,20 @@ def _iter_model_variants(exp: Dict[str, Any], combo: Dict[str, Any]) -> Iterable
     for idx, variant in enumerate(variants):
         if not isinstance(variant, dict):
             raise TypeError("Each model_variants entry must be an object.")
+        variant_override_keys = {
+            "name",
+            "starting_model",
+            "starting_model_hparams_only",
+            "exclude_rootnames",
+            "mask_type",
+        }          
         yield {
             "variant_name": str(variant.get("name", f"variant_{idx:02d}")),
             "starting_model": variant.get("starting_model", merged.get("starting_model")),
             "starting_model_hparams_only": variant.get("starting_model_hparams_only", merged.get("starting_model_hparams_only", TRAIN_DEFAULTS["starting_model_hparams_only"])),            
             "exclude_rootnames": variant.get("exclude_rootnames", []),
             "mask_type": variant.get("mask_type", merged.get("mask_type", TRAIN_DEFAULTS["mask_type"])),
+            "overrides": {k: v for k, v in variant.items() if k not in variant_override_keys},            
         }
 
 def _default_train_kwargs(exp: Dict[str, Any], 
@@ -613,6 +626,8 @@ def run_sweep(
             variant_exp = dict(variant_defaults)
             variant_exp.update(exp)
             variant_exp["mask_type"] = mask_type
+            variant_overrides = variant.get("overrides", {})
+            variant_exp.update(variant_overrides)            
             variant_exp["starting_model"] = variant["starting_model"]
             variant_exp["starting_model_hparams_only"] = _to_bool(variant.get("starting_model_hparams_only", False))
             variant_exp["starting_model"] = None if variant_exp["starting_model_hparams_only"] else source_model_ref
@@ -627,7 +642,14 @@ def run_sweep(
                     variant_exp["starting_model"]
                 )              
                 tail_result = _run_tail_combo(exp=variant_exp, combo=combo, run_tag=run_tag, dry_run=dry_run)
-                result = {"exp_name": exp_name, "combo_idx": combo_idx, "variant_name": variant_name, **combo, **tail_result}
+                result = {
+                    "exp_name": exp_name,
+                    "combo_idx": combo_idx,
+                    "variant_name": variant_name,
+                    **variant_overrides,
+                    **combo,
+                    **tail_result,
+                }
                 rows.append(result)
                 continue
 
@@ -637,6 +659,7 @@ def run_sweep(
                         "exp_name": exp_name,
                         "combo_idx": combo_idx,
                         "variant_name": variant_name,
+                        **variant_overrides,                        
                         **combo,
                         "best_model_path": None,
                         "best_test_loss": None,
@@ -658,6 +681,7 @@ def run_sweep(
                     "exp_name": exp_name,
                     "combo_idx": combo_idx,
                     "variant_name": variant_name,
+                    **variant_overrides,                    
                     **combo,
                     "best_model_path": str(best_model),
                     "best_test_loss": run_meta.get("best_test_loss"),
@@ -674,6 +698,7 @@ def run_sweep(
                     "exp_name": exp_name,
                     "combo_idx": combo_idx,
                     "variant_name": variant_name,
+                    **variant_overrides,                    
                     **combo,
                     "best_model_path": None,
                     "best_test_loss": None,

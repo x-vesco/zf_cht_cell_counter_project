@@ -1,10 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=sf8_ms_cs
+#SBATCH --job-name=sf8_cp_cs
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=24
+#SBATCH --cpus-per-task=12
 #SBATCH --mem=120G
 #SBATCH --time=48:00:00
 #SBATCH --output=%x_%j.out

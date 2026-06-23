@@ -35,6 +35,8 @@ DEFAULT_SPLIT_ROLE_MAP: dict[str, str] = {
 }
 
 DEFAULT_DATE_REGEXES: tuple[str, ...] = (
+    # Examples: 10.10.25, 10.24.25, 10.10.2025.
+    r"(?<!\d)(?P<date>\d{1,2}[.]\d{1,2}[.]\d{2,4})(?!\d)",
     # Examples: P9_08292025, P9-08292025.
     r"(?P<prefix>P\d+)[_-](?P<date>\d{8})(?!\d)",
     # Examples: runx_mcherry_inX_mtd_96hpf_07022024_red_41.png.
@@ -50,7 +52,9 @@ SEG_MASK_SUFFIXES: tuple[str, ...] = (
     "_cellseg.npy",
 )
 
-
+DEFAULT_IMAGING_TIME = "72hpf"
+IMAGING_TIME_REGEX = r"(?P<imaging_time>\d+)\s*(?P<time_unit>[hd]pf)(?=$|[^A-Za-z0-9])"
+TREATMENT_SOURCE_CHOICES = ("filename", "csv", "all_untreated")
 
 @dataclass(frozen=True)
 class DatasetCharacterization:
@@ -124,12 +128,21 @@ def characterize_dataset_directory(
     include_default_date_regexes: bool = True,
     treatment_regex: str | None = None,
     treatment_patterns: Mapping[str, str] | None = None,
+    treatment_csv: str | Path | None = None,
+    treatment_source: str = "filename",
+    treatment_root_name_col: str = "root_name",
+    treatment_col: str = "treatment",
+    genotype_regex: str | None = None,
+    genotype_patterns: Mapping[str, str] | None = None,
+    default_genotype: str | None = None,    
+    default_treatment: str | None = None,
+    default_imaging_time: str = DEFAULT_IMAGING_TIME,    
     seg_mask_suffixes: Sequence[str] = SEG_MASK_SUFFIXES,
     aug_type: str = "none",
     cutoff_small: int | None = None,
     cutoff_large: int | None = None,
     direction: str = "below",
-    nd2_chan: str | None = None,
+    nd2_chan: str | None = "G",
     nd2_rgb_index: str | None = "GR",
     rgb_to_grey: str = "rgb",
     exclude_rootnames: Sequence[str] | None = None,
@@ -172,6 +185,24 @@ def characterize_dataset_directory(
     treatment_patterns:
         Optional mapping of treatment labels to regular expressions. The first
         matching label is assigned to each filename.
+    treatment_csv:
+        Optional CSV mapping image ``root_name`` values to treatment labels. This
+        supports Chem Screen maps produced by
+        ``python/experiments/training/create_drug_curve_files.py``.
+    treatment_source:
+        Treatment assignment mode. Use ``"filename"`` for regex/pattern matching,
+        ``"csv"`` to match ``treatment_csv`` by root name, or
+        ``"all_untreated"`` to mark every image as untreated.
+    treatment_root_name_col:
+        Root-name column in ``treatment_csv``.
+    treatment_col:
+        Treatment-label column in ``treatment_csv``.
+    default_treatment:
+        Fallback treatment when no filename or CSV match is found. If omitted,
+        unmatched images remain blank except in ``"all_untreated"`` mode.
+    default_imaging_time:
+        Imaging-time label used when a filename does not contain an hpf token.
+        Defaults to ``"72hpf"``.        
     seg_mask_suffixes:
         Candidate instance-mask suffixes searched beside each image base.
     output_dir:
@@ -201,7 +232,12 @@ def characterize_dataset_directory(
     roles = dict(split_role_map or DEFAULT_SPLIT_ROLE_MAP)
     dataset_label = dataset_name or root.name
     date_regexes_to_try = _combine_date_regexes(date_regexes, include_default_date_regexes)
-
+    treatment_lookup = _load_treatment_lookup(
+        treatment_csv,
+        treatment_source=treatment_source,
+        root_name_col=treatment_root_name_col,
+        treatment_col=treatment_col,
+    )
     _print_if(
         verbose,
         f"[dataset_characterization] Starting dataset='{dataset_label}' root='{root}'",
@@ -215,7 +251,11 @@ def characterize_dataset_directory(
         verbose,
         "[dataset_characterization] Date regexes: " + "; ".join(date_regexes_to_try),
     )
-
+    _print_if(
+            verbose,
+            f"[dataset_characterization] Treatment source: {treatment_source}"
+            + (f" ({len(treatment_lookup)} CSV root_name match(es))" if treatment_lookup else ""),
+        )
     image_rows: list[dict[str, Any]] = []
     cell_rows: list[dict[str, Any]] = []
     missing_splits: list[str] = []
@@ -317,19 +357,29 @@ def characterize_dataset_directory(
                     f"[dataset_characterization] WARNING: no imaging date matched for "
                     f"split='{split_name}' image='{path.name}'. Date regexes={date_regexes_to_try}",
                 )
-            treatment_value = extract_treatment(
-                path.name,
+            imaging_time = extract_imaging_time(path.name, default=default_imaging_time)
+            treatment_value = resolve_treatment(
+                path,
+                treatment_source=treatment_source,
+                treatment_lookup=treatment_lookup,
                 treatment_regex=treatment_regex,
                 treatment_patterns=treatment_patterns,
+                default_treatment=default_treatment,                
             )
-
+            genotype_value = extract_genotype(
+                path.name,
+                genotype_regex=genotype_regex,
+                genotype_patterns=genotype_patterns,
+                default_genotype=default_genotype,
+            )
+            
             if verbose and print_every > 0 and (idx + 1 == 1 or (idx + 1) % print_every == 0 or idx + 1 == split_image_count):
                 _print_if(
                     True,
                     f"[dataset_characterization] Processed {idx + 1}/{split_image_count} "
                     f"images in split='{split_name}' latest='{path.name}' "
                     f"HSPCs={seg_metrics['n_instances']} HxW={height}x{width} "
-                    f"date={date_value} treatment={treatment_value}",
+                    f"date={date_value} imaging_time={imaging_time} treatment={treatment_value}",
                 )
 
             image_rows.append(
@@ -339,12 +389,14 @@ def characterize_dataset_directory(
                     "split_role": split_role,
                     "image_name": path.name,
                     "image_path": str(path),
+                    "imaging_time": imaging_time,                    
                     "height_px": height,
                     "width_px": width,
                     "image_area_px": image_area_px,
                     "hw": f"{height}x{width}",
                     "imaging_date": date_value,
                     "treatment": treatment_value,
+                    "genotype": genotype_value,                    
                     "seg_mask_path": str(seg_mask_path) if seg_mask_path else None,
                     "has_seg_mask": seg_mask_path is not None,
                     "hspc_instances": seg_metrics["n_instances"],
@@ -416,11 +468,7 @@ def _resolve_output_dir(output_dir: str | Path, dataset_root: Path) -> Path:
     so ``output_dir="tables"`` writes to ``dataset_root/tables``.
     """
 
-    out = Path(output_dir).expanduser()
-    if not out.is_absolute():
-        out = dataset_root / out
-    return out.resolve()
-
+    return Path(output_dir).expanduser().resolve()
 
 def _verify_written_paths(paths: Mapping[str, Path]) -> None:
     """Raise a clear error if a requested output file was not written."""
@@ -448,26 +496,6 @@ def _combine_date_regexes(
             deduped.append(pattern)
     return tuple(deduped)
 
-
-def extract_imaging_date(
-    text: str,
-    regexes: Sequence[str] | None = None,
-    *,
-    include_default_date_regexes: bool = True,
-) -> str | None:
-    """Extract an imaging date from a filename or path.
-
-    The defaults match both project-style names such as ``P9_08292025`` and
-    generic eight-digit date tokens such as ``96hpf_07022024_red``.
-    """
-
-    return extract_first_match(
-        text,
-        _combine_date_regexes(regexes, include_default_date_regexes),
-        group_name="date",
-    )
-
-
 def extract_first_match(
     text: str,
     regexes: Sequence[str],
@@ -487,6 +515,62 @@ def extract_first_match(
         return match.group(0)
     return None
 
+def extract_imaging_time(text: str, *, default: str = DEFAULT_IMAGING_TIME) -> str:
+    """Extract an hpf or dpf imaging-time token from a filename."""
+
+    match = re.search(IMAGING_TIME_REGEX, text, flags=re.IGNORECASE)
+    if not match:
+        return default
+    return f"{match.group('imaging_time')}{match.group('time_unit').lower()}"
+
+def resolve_treatment(
+    path: str | Path,
+    *,
+    treatment_source: str = "filename",
+    treatment_lookup: Mapping[str, str] | None = None,
+    treatment_regex: str | None = None,
+    treatment_patterns: Mapping[str, str] | None = None,
+    default_treatment: str | None = None,
+) -> str | None:
+    """Resolve a treatment label from all-untreated, CSV, or filename matching."""
+
+    if treatment_source == "all_untreated":
+        return "untreated"
+    path = Path(path)
+    if treatment_source == "csv":
+        treatment = (treatment_lookup or {}).get(path.with_suffix("").name)
+        return treatment if treatment is not None else default_treatment
+    treatment = extract_treatment(
+        path.name,
+        treatment_regex=treatment_regex,
+        treatment_patterns=treatment_patterns,
+    )
+    return treatment if treatment is not None else default_treatment
+
+def extract_genotype(
+    text: str,
+    *,
+    genotype_regex: str | None = None,
+    genotype_patterns: Mapping[str, str] | None = None,
+    default_genotype: str | None = None,
+) -> str | None:
+    """Extract a genotype label from a filename using user-provided patterns."""
+
+    if genotype_patterns:
+        for label, pattern in genotype_patterns.items():
+            if re.search(pattern, text, flags=re.IGNORECASE):
+                return label
+
+    if genotype_regex:
+        match = re.search(genotype_regex, text, flags=re.IGNORECASE)
+        if match:
+            if "genotype" in match.groupdict():
+                return match.group("genotype")
+            if match.groups():
+                return match.group(1)
+            return match.group(0)
+
+    return default_genotype
 
 def extract_treatment(
     text: str,
@@ -510,6 +594,39 @@ def extract_treatment(
             return match.group(0)
     return None
 
+def _load_treatment_lookup(
+    treatment_csv: str | Path | None,
+    *,
+    treatment_source: str,
+    root_name_col: str,
+    treatment_col: str,
+) -> dict[str, str]:
+    """Load a root_name -> treatment map from an optional treatment CSV."""
+
+    if treatment_source not in TREATMENT_SOURCE_CHOICES:
+        raise ValueError(
+            f"treatment_source must be one of {TREATMENT_SOURCE_CHOICES}, got {treatment_source!r}"
+        )
+    if treatment_source != "csv":
+        return {}
+    if treatment_csv is None:
+        raise ValueError("treatment_csv is required when treatment_source='csv'")
+
+    csv_path = Path(treatment_csv).expanduser().resolve()
+    if not csv_path.is_file():
+        raise FileNotFoundError(f"treatment_csv does not exist: {csv_path}")
+    df = pd.read_csv(csv_path)
+    missing = [col for col in (root_name_col, treatment_col) if col not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required column(s) in {csv_path}: {', '.join(missing)}")
+
+    lookup: dict[str, str] = {}
+    for row in df[[root_name_col, treatment_col]].dropna().itertuples(index=False):
+        root_name = str(row[0]).strip()
+        treatment = str(row[1]).strip()
+        if root_name and treatment:
+            lookup[root_name] = treatment
+    return lookup
 
 def _find_existing_suffix(base: Path, suffixes: Sequence[str]) -> Path | None:
     for suffix in suffixes:
@@ -591,6 +708,8 @@ def _summarize_split(
     hw_distribution = _value_count_string(split_df.get("hw", pd.Series(dtype=str)))
     date_distribution = _value_count_string(split_df.get("imaging_date", pd.Series(dtype=str)))
     treatment_distribution = _value_count_string(split_df.get("treatment", pd.Series(dtype=str)))
+    genotype_distribution = _value_count_string(split_df.get("genotype", pd.Series(dtype=str)))    
+    imaging_time_distribution = _value_count_string(split_df.get("imaging_time", pd.Series(dtype=str)))    
 
     return {
         "dataset_name": dataset_name,
@@ -622,7 +741,9 @@ def _summarize_split(
         "images_with_seg_masks": int(split_df["has_seg_mask"].sum()) if "has_seg_mask" in split_df else 0,
         "images_with_cht_masks": int(split_df["has_cht_mask"].sum()) if "has_cht_mask" in split_df else 0,
         "imaging_day_distribution": date_distribution,
+        "imaging_time_distribution": imaging_time_distribution,        
         "treatment_distribution": treatment_distribution,
+        "genotype_distribution": genotype_distribution,        
     }
 
 
@@ -680,24 +801,39 @@ def _reporting_recommendations(missing_splits: Sequence[str]) -> list[str]:
         recommendations.append(f"Missing expected split directories: {', '.join(missing_splits)}.")
     return recommendations
   
+out_dir = "~/network/X/Labs/Blaser/staff/xavier/manuscripts/zf_im/figs/r_table/csvs"
+
 # k_summary = characterize_dataset_directory(
 #     "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split",
 #     dataset_name="Keyence",
+#     treatment_source = "all_untreated",
 #     treatment_patterns={
 #         "dmso": r"dmso|vehicle",
 #         "drug_a": r"drug[_-]?a",
 #     },
 #     date_regexes=(r"(?P<prefix>P\d+)[_-](?P<date>\d{8})",),
-#     output_dir="/home/OSUMC.EDU/vesc06/network/Labs/Blaser/staff/xavier/manuscripts/zf_im/figs/r_table",
+#     output_dir=out_dir,
+# )
+# 
+# cs_summary = characterize_dataset_directory(
+#     "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/all_img_split",
+#     dataset_name="Chem Screen",
+#     treatment_csv="/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_dirs/cs_drug_map.csv",
+#     treatment_source="csv",
+#     date_regexes=(r"(?P<prefix>P\d+)[_-](?P<date>\d{8})",),
+#     output_dir=out_dir,
 # )
 
-cs_summary = characterize_dataset_directory(
-    "/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/all_img_split",
-    dataset_name="Chem screen",
-    treatment_patterns={
-        "dmso": r"dmso|vehicle",
-        "drug_a": r"drug[_-]?a",
+uw_summary = characterize_dataset_directory(
+    "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/uw_images_alt/all_img_split",
+    dataset_name="CD41-GFP flk-mCherry",
+    date_regexes=(
+        r"(?<!\d)(?P<date>\d{1,2}[.]\d{1,2}[.]\d{2,4})(?!\d)",
+    ),
+    genotype_patterns={
+        "adrb3a-hetxhom": r"(?:^|[_-])adrb3a[-_]?hetxhom(?:[_-]|$)",
+        "WT": r"(?:^|[_-])WT(?:[_-]|$)",
     },
-    date_regexes=(r"(?P<prefix>P\d+)[_-](?P<date>\d{8})",),
-    output_dir="/home/OSUMC.EDU/vesc06/network/Labs/Blaser/staff/xavier/manuscripts/zf_im/figs/r_table",
+    default_genotype="unknown",
+    output_dir=out_dir,
 )

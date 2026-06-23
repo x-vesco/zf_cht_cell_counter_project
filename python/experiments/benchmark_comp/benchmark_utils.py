@@ -952,18 +952,19 @@ def save_val_preds(
         if seg_p.exists() and img_path.exists():
             copy2(seg_p, save_dir / seg_p.name)
             copy2(img_path, save_dir / img_path.name)
-            pred_og  = resize_instance_mask_to_hw(mask_hw=pred, hw=og_hw)
+            pred_og = resize_instance_mask_to_hw(mask_hw=pred, hw=og_hw)
             np.save(out_inst, pred_og)
             
             if save_overlap == True:
                 bg_img = str(img_path) if img_path.exists() else None
                 root_name = img_path.stem
                 use_gt_mask = _load_seg_npy(seg_p)
-                # Save both visualization styles when overlap images are requested.
+                # Use the same resized prediction that is written to disk so
+                # overlap visualizations compare masks in the GT/image frame.                
                 for roi_style in ("bbox", "outline"):
                     map_tp_fp_fn(
                         gt_masks=use_gt_mask,
-                        pred_masks=pred,
+                        pred_masks=pred_og,
                         iou_threshold=float(0.5),
                         roi_style=roi_style,
                         background=bg_img,

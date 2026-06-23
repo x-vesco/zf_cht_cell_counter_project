@@ -262,19 +262,13 @@ def train_unet(root_dir,
         raise ValueError(f"Train images must be square, got H={H}, W={W}")
     train_dim = int(H)
     
-    # using Adam optomizer 
-    if implementation == "small_UNet":
-        model = model_arch.small_UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "attention":
-        model = model_arch.Attention_Unet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "r2unet":
-        model = model_arch.R2U_Net(in_channels=3, out_channels=1, t=2, rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "resnet18_resunet":
-        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet18", rgb_to_grey=rgb_to_grey).to(device)
-    elif implementation == "resnet50_resunet":
-        model = model_arch.ResUNet(in_channels=3, out_channels=1, backbone="resnet50", rgb_to_grey=rgb_to_grey).to(device)
-    else:    
-        model = model_arch.UNet(in_channels=3, num_classes=1, rgb_to_grey=rgb_to_grey).to(device)
+    # using AdamW optomizer + selected model 
+    model = model_arch.build_model(
+        implementation=implementation,
+        in_channels=3,
+        num_classes=1,
+        rgb_to_grey=rgb_to_grey,
+    ).to(device)
     
     ## loads in previous model if is not None 
     if starting_model is not None:

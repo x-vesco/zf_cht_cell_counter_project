@@ -21,6 +21,14 @@ def _env_flag(name: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "t", "yes", "y", "on"}
+
+def _env_path(name: str) -> Optional[str]:
+    """Return a path-like CLI default from an environment variable."""
+    value = os.environ.get(name)
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None  
   
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Run a pre-trained model to quantify the number of HSPCs in a given CHT image')
@@ -272,6 +280,69 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help='GPU usage mode for CHT full-image preprocessing.',
     )
+    parser.add_argument(
+        '--crop_rot_bbox_svg_dir',
+        type=str,
+        default=_env_path("ZF_CROP_ROT_BBOX_SVG_DIR"),
+        help=(
+            'Optional directory for crop/rotated bounding-box SVG visualizations. '
+            'Can also be set with ZF_CROP_ROT_BBOX_SVG_DIR.'
+        ),
+    )
+    parser.add_argument(
+        '--cht_bbox_svg_dir',
+        type=str,
+        default=_env_path("ZF_CHT_BBOX_SVG_DIR"),
+        help=(
+            'Optional directory for CHT bounding-box SVG visualizations. '
+            'Can also be set with ZF_CHT_BBOX_SVG_DIR.'
+        ),
+    )
+    parser.add_argument(
+        '--patch_bbox_svg_dir',
+        type=str,
+        default=_env_path("ZF_PATCH_BBOX_SVG_DIR"),
+        help=(
+            'Optional directory for patch bounding-box SVG visualizations. '
+            'Can also be set with ZF_PATCH_BBOX_SVG_DIR.'
+        ),
+    )    
+    parser.add_argument(
+        '--patch_label_viz_dir',
+        type=str,
+        default=_env_path("ZF_PATCH_LABEL_VIZ_DIR"),
+        help=(
+            'Optional directory for patch label panel visualizations. '
+            'Can also be set with ZF_PATCH_LABEL_VIZ_DIR.'
+        ),
+    )
+    parser.add_argument(
+        '--label_color_viz_dir',
+        type=str,
+        default=_env_path("ZF_LABEL_COLOR_VIZ_DIR"),
+        help=(
+            'Optional directory for colorized label-map visualizations. '
+            'Can also be set with ZF_LABEL_COLOR_VIZ_DIR.'
+        ),
+    )
+    parser.add_argument(
+        '--label_bw_viz_dir',
+        type=str,
+        default=_env_path("ZF_LABEL_BW_VIZ_DIR"),
+        help=(
+            'Optional directory for black-and-white label-map visualizations. '
+            'Can also be set with ZF_LABEL_BW_VIZ_DIR.'
+        ),
+    )
+    parser.add_argument(
+        '--rgb_border_viz_dir',
+        type=str,
+        default=_env_path("ZF_RGB_BORDER_VIZ_DIR"),
+        help=(
+            'Optional directory for RGB border overlay visualizations. '
+            'Can also be set with ZF_RGB_BORDER_VIZ_DIR.'
+        ),
+    )    
     return parser
 
   ## the actual compiled commands
@@ -291,7 +362,13 @@ def cli(args: argparse.Namespace) -> int:
         clear_existing_cht_masks,
     )
     from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
-
+    from zf_cht_cell_counter.utils.file_io import _collect_model_input_paths
+    from zf_cht_cell_counter.utils.measure_compute import (
+        InferenceBenchmarkConfig,
+        benchmark_inference_callable,
+        write_benchmark_table,
+    )
+    
     img_dir = Path(args.img_dir).expanduser().resolve()
     ## where images will be moved and then model ran 
     ## do not want to overwrite original images
@@ -405,15 +482,60 @@ def cli(args: argparse.Namespace) -> int:
                 )
     
     rt = compute_runtime_adjustments(args=args, inf_dir=inf_dir, cfg=cfg)
-    # run CHT segmentation
-    run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
-
-    if args.mode == "full":
-        rt = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
-        roi_df = rt.get("roi_meta_df")
-        
-        combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df)
+    benchmark_rows = []
+    benchmark_cfg = InferenceBenchmarkConfig(warmup_runs=0, repeat_runs=1)
     
+    # run CHT segmentation
+    input_count = len(_collect_model_input_paths(inf_dir))
+    if args.benchmark_compute:
+        row, _ = benchmark_inference_callable(
+            run_fn=lambda: run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt),
+            strategy='u-net',
+            stage='cht_segmentation',
+            input_scope='full_img',
+            n_inputs=input_count,
+            batch_size=int(args.batch_size),
+            config=benchmark_cfg,
+            notes='Production run_count CHT U-Net pass; repeat_runs=1 to avoid rewriting pipeline outputs.',
+        )
+        benchmark_rows.append(row)
+    else:
+        run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
+        
+    if args.mode == "full":
+        if args.benchmark_compute:
+            row, rt = benchmark_inference_callable(
+                run_fn=lambda: build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt),
+                strategy='u-net',
+                stage='cht_crop_rotate_patch',
+                input_scope='cht_crop',
+                n_inputs=input_count,
+                batch_size=None,
+                config=benchmark_cfg,
+                notes='CHT crop, rotation, and patch extraction from cht_patching.py.',
+            )
+            benchmark_rows.append(row)
+        else:
+            rt = build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
+        roi_df = rt.get("roi_meta_df")
+        patch_dirs = [p for p in inf_dir.rglob('patches') if p.is_dir()]
+        patch_count = sum(len(_collect_model_input_paths(p)) for p in patch_dirs)
+
+        if args.benchmark_compute:
+            row, combined_df = benchmark_inference_callable(
+                run_fn=lambda: run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df),
+                strategy='u-net',
+                stage='hspc_segmentation',
+                input_scope='patch',
+                n_inputs=patch_count,
+                batch_size=int(args.batch_size),
+                config=benchmark_cfg,
+                notes='Production run_count HSPC U-Net pass over CHT-derived patches.',
+            )
+            benchmark_rows.append(row)
+        else:
+            combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df)
+        
         combined_df, exp_var = finalize_and_export_cellcounts(
             combined_df=combined_df,
             inf_dir=inf_dir,
@@ -460,7 +582,18 @@ def cli(args: argparse.Namespace) -> int:
                 full_gt_recursive=bool(args.compare_inst_full_gt_recursive),
                 debug=bool(args.compare_inst_debug),                
             )
-          
+
+    if args.benchmark_compute and benchmark_rows:
+        base = inf_dir / str(args.benchmark_name)
+        csv_path, json_path = write_benchmark_table(
+            benchmark_rows,
+            out_csv=base.with_suffix('.csv'),
+            out_json=base.with_suffix('.json'),
+        )
+        print(f"Wrote compute benchmark table: {csv_path}")
+        if json_path is not None:
+            print(f"Wrote compute benchmark JSON: {json_path}")
+            
     return 0 ## ensures ran               
           
 def main(argv: list[str] | None = None) -> int:

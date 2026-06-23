@@ -4,11 +4,11 @@
 \label{tab:hspc-unet-training-settings}
 \begin{tabular}{lccccccccc}
 \hline
-Dataset & Training patches & Tuning patches & Patch size & Initialization & Percentile normalization & Rotation $-30^{\circ}$ to $+30^{\circ}$ & Batch size & Learning rate & Early stopping patience \\
+Dataset & Patch size & Initialization & Positive class weight & Percentile normalization & Rotation (−30° to +30°) & Batch size & Learning rate & Early stopping patience \\
 \hline
-Keyence & 1092 & 130 &  64 & Random & No & No & 32 & $5 \times 10^{-4}$ & 10 \\
-Chem Screen & 2534 & 322 & 128 & Random & Yes & No & 16 & $5 \times 10^{-4}$ & 20 \\
-Combined & 3122 & 392 & 128 & Random & Yes & No & 16 & $1 \times 10^{-3}$ & 20 \\
+Keyence &  64 & Random &  & No & No & 32 & $5 \times 10^{-4}$ & 10 \\
+Chem Screen & 128 & Random &  & Yes & No & 16 & $5 \times 10^{-4}$ & 20 \\
+Combined & 128 & Random &  & Yes & No & 16 & $1 \times 10^{-3}$ & 20 \\
 \hline
 \end{tabular}
 \end{table}

@@ -52,13 +52,14 @@ def run_inference(
     run_json: Path,
     input_dir: Path,
     checkpoint: str = "best",
+    batch_size: int = 1,    
 ):
     record = start_inference_record(
         model_name="micro_sam",
         run_json=run_json,
         input_dir=input_dir,
-        extra_config={"checkpoint": checkpoint},
-    )
+        extra_config={"checkpoint": checkpoint, "batch_size": int(batch_size), "effective_batch_size": 1},
+        )
     
     bundle = load_run_bundle(run_json)
 
@@ -135,11 +136,14 @@ def run_inference(
         outputs=out_paths,
         out_path=input_dir / "infer_record_micro_sam.json",
     )
+    return out_paths
+  
 def build_parser():
     ap = argparse.ArgumentParser("run_micro_sam (inference)")
     ap.add_argument("--run_json", type=str, required=True, help="Path to run_config.json from training")
     ap.add_argument("--input_dir", type=str, required=True, help="Directory of images to segment")
     ap.add_argument("--checkpoint", type=str, default="best", help="best | latest | /path/to/weights.pt")
+    ap.add_argument("--batch_size", type=int, default=1, help="Accepted for benchmarking sweeps; micro-SAM AIS is per-image/tiled, so effective batch size remains 1.")    
     return ap
 
 
@@ -149,9 +153,9 @@ def main(argv=None):
         run_json=Path(args.run_json),
         input_dir=Path(args.input_dir).expanduser().resolve(),
         checkpoint=args.checkpoint,
+        batch_size=int(args.batch_size),        
     )
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

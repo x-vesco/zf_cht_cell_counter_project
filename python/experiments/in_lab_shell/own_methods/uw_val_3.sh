@@ -60,7 +60,10 @@ run_combo_json () {
     --nd2_rgb_index "GR" \
     --patch_output_mode "npy" \
     --write_crop_and_rotated \
-    --compare_inst_full_gt_seg_dir $BASE_DIR
+    --compare_inst_full_gt_seg_dir $BASE_DIR \
+    --crop_rot_bbox_svg_dir "${tr_save_dir}/crop_rot_bbox" \
+    --cht_bbox_svg_dir "${tr_save_dir}/cht_bbox_svg_dir" \
+    --patch_bbox_svg_dir "${tr_save_dir}/patch_bbox"
 }
 
 mapfile -t json_files < <(find "$ALT_JSON_DIR" -maxdepth 1 -type f -name '*.json' | sort)

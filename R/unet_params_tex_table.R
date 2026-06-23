@@ -204,13 +204,11 @@ make_cht_unet_settings_table_df <- function(cht_training_hyperparams_df) {
   data.frame(
     Dataset = pretty_dataset_name(x$dataset),
     Model = ifelse(x$model_key == "model_cht_large", "Large-image CHT fine-tune", "CHT"),
-    `Training images` = x$train_size,
-    `Tuning images` = x$test_size,
     `Input size` = x$train_dim,
     Initialization = format_initialization(x$starting_model, x$model_key),
     `Positive class weight` = format_positive_class_weight(x$pos_weight),
     `Percentile normalization` = format_yes_no(contains_token(x$aug_type, "normalize")),
-    `Rotation $-30^{\\circ}$ to $+30^{\\circ}$` = format_yes_no(contains_token(x$aug_type, "rotation")),
+    `Rotation (−30° to +30°)` = format_yes_no(contains_token(x$aug_type, "rotation")),
     `Batch size` = x$batch_size,
     `Learning rate` = format_learning_rate_tex(x$learning_rate),
     `Early stopping patience` = x$number_non_improve,
@@ -222,15 +220,14 @@ make_hspc_unet_settings_table_df <- function(hspc_training_hyperparams_df) {
   x <- hspc_training_hyperparams_df[hspc_training_hyperparams_df$dataset %in% c("keyence", "chem_screen", "combined"), , drop = FALSE]
   x$dataset_order <- match(x$dataset, c("keyence", "chem_screen", "combined"))
   x <- x[order(x$dataset_order), , drop = FALSE]
-
+  print(x$pos_weight)
   data.frame(
     Dataset = pretty_dataset_name(x$dataset),
-    `Training patches` = x$train_size,
-    `Tuning patches` = x$test_size,
     `Patch size` = x$train_dim,
     Initialization = format_initialization(x$starting_model),
+    `Positive class weight` = format_positive_class_weight(x$pos_weight),
     `Percentile normalization` = format_yes_no(contains_token(x$aug_type, "normalize")),
-    `Rotation $-30^{\\circ}$ to $+30^{\\circ}$` = format_yes_no(contains_token(x$aug_type, "rotation")),
+    `Rotation (−30° to +30°)` = format_yes_no(contains_token(x$aug_type, "rotation")),
     `Batch size` = x$batch_size,
     `Learning rate` = format_learning_rate_tex(x$learning_rate),
     `Early stopping patience` = x$number_non_improve,
@@ -338,4 +335,89 @@ hspc_unet_settings_table_df <- make_hspc_unet_settings_table_df(hspc_training_hy
 training_settings_table_paths <- write_unet_training_settings_tables(
   cht_training_hyperparams_df = cht_training_hyperparams_df,
   hspc_training_hyperparams_df = hspc_training_hyperparams_df
+)
+
+make_combined_unet_settings_table_df <- function(
+    cht_unet_settings_table_df,
+    hspc_unet_settings_table_df
+) {
+  cht_tbl <- cht_unet_settings_table_df |>
+    dplyr::mutate(
+      `Mask type` = "CHT",
+      `Input / patch size` = `Input size`
+    ) |>
+    dplyr::select(
+      `Mask type`,
+      Dataset,
+      Model,
+      `Input / patch size`,
+      Initialization,
+      `Positive class weight`,
+      `Percentile normalization`,
+      `Rotation (−30° to +30°)`,
+      `Batch size`,
+      `Learning rate`,
+      `Early stopping patience`
+    )
+
+  hspc_tbl <- hspc_unet_settings_table_df |>
+    dplyr::mutate(
+      `Mask type` = "HSPC",
+      Model = "HSPC",
+      `Input / patch size` = `Patch size`
+    ) |>
+    dplyr::select(
+      `Mask type`,
+      Dataset,
+      Model,
+      `Input / patch size`,
+      Initialization,
+      `Positive class weight`,
+      `Percentile normalization`,
+      `Rotation (−30° to +30°)`,
+      `Batch size`,
+      `Learning rate`,
+      `Early stopping patience`
+    )
+
+  dplyr::bind_rows(cht_tbl, hspc_tbl)
+}
+
+make_combined_unet_gt_table <- function(combined_df) {
+  combined_df |>
+    gt::gt(
+      rowname_col = "Dataset",
+      groupname_col = "Mask type"
+    ) |>
+    gt::fmt_markdown(columns = gt::everything()) |>
+    gt::sub_missing(
+      columns = gt::everything(),
+      missing_text = ""
+    ) |>
+    gt::tab_options(
+      row_group.as_column = TRUE,
+      table.font.size = gt::px(10)
+      )
+}
+
+out_dir <- "~/network/X/Labs/Blaser/staff/xavier/manuscripts/zf_im/figs/r_table"
+
+
+combined_unet_settings_table_df <- make_combined_unet_settings_table_df(
+  cht_unet_settings_table_df = cht_unet_settings_table_df,
+  hspc_unet_settings_table_df = hspc_unet_settings_table_df
+)
+
+combined_unet_settings_gt <- make_combined_unet_gt_table(
+  combined_unet_settings_table_df
+)
+
+gt::gtsave(
+  combined_unet_settings_gt,
+  filename = file.path(path.expand(out_dir), "combined_unet_training_settings.png")
+)
+
+gt::gtsave(
+  combined_unet_settings_gt,
+  filename = file.path(path.expand(out_dir), "combined_unet_training_settings.pdf")
 )

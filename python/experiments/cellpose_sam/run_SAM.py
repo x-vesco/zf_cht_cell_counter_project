@@ -25,14 +25,17 @@ from benchmark_comp.benchmark_utils import (
     resize_instance_mask_to_hw,
     create_inference_lists,
     load_run_bundle,
+    start_inference_record,
+    joint_measure_compute,    
 )
 
 
-def run_SAM(*, run_json: Path, input_dir: Path):
+def run_SAM(*, run_json: Path, input_dir: Path, batch_size: int = 8):
     record = start_inference_record(
           model_name="cellpose_sam",
           run_json=run_json,
           input_dir=input_dir,
+          extra_config={"batch_size": int(batch_size)},          
       )
     bundle = load_run_bundle(run_json)
 
@@ -75,6 +78,7 @@ def run_SAM(*, run_json: Path, input_dir: Path):
         min_size=min_size,
         flow_threshold=flow_threshold,
         cellprob_threshold=cellprob_threshold,
+        batch_size=int(batch_size),        
     )
 
     out_paths = []
@@ -107,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--run_json", type=str, required=True, help="Path to run_config.json from training")
     p.add_argument("--input_dir", type=str, required=True, help="Directory containing test/run patches")
+    p.add_argument("--batch_size", type=int, default=8, help="Cellpose eval batch size")    
     return p
 
 
@@ -115,6 +120,7 @@ def main(argv=None):
     run_SAM(
         run_json=Path(args.run_json).expanduser().resolve(),
         input_dir=Path(args.input_dir).expanduser().resolve(),
+        batch_size=int(args.batch_size),        
     )
     return 0
 

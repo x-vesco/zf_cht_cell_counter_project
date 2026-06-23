@@ -38,6 +38,8 @@ class UpSample(nn.Module):
 
     def forward(self, x1, x2):
         x1 = self.up(x1)
+        if x1.shape[-2:] != x2.shape[-2:]:
+            x1 = F.interpolate(x1, size=x2.shape[-2:], mode="bilinear", align_corners=False)        
         x = torch.cat([x1, x2], 1)
         return self.conv(x)
     
@@ -73,7 +75,8 @@ class UNet(nn.Module):
         self.out = nn.Conv2d(in_channels=64, out_channels=num_classes, kernel_size=1)
 
     def forward(self, x):
-
+        input_size = x.shape[-2:]
+        
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
@@ -92,6 +95,8 @@ class UNet(nn.Module):
         up_4 = self.up_convolution_4(up_3, down_1)
 
         out = self.out(up_4)
+        if out.shape[-2:] != input_size:
+            out = F.interpolate(out, size=input_size, mode="bilinear", align_corners=False)
         return out
 ### small Unet -- maybe b/c ROIs are so small ####
 class small_UNet(nn.Module):
@@ -124,7 +129,8 @@ class small_UNet(nn.Module):
         self.out = nn.Conv2d(in_channels=64, out_channels=num_classes, kernel_size=1)
 
     def forward(self, x):
-
+        input_size = x.shape[-2:]
+        
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
@@ -141,7 +147,110 @@ class small_UNet(nn.Module):
         up_3 = self.up_convolution_3(up_2, down_1)
         
         out = self.out(up_3)
+        if out.shape[-2:] != input_size:
+            out = F.interpolate(out, size=input_size, mode="bilinear", align_corners=False)        
         return out
+
+class VGGBlock(nn.Module):
+    ## FROM CODEX ##
+    def __init__(self, in_channels, middle_channels, out_channels):
+        super().__init__()
+        self.block = nn.Sequential(
+            nn.Conv2d(in_channels, middle_channels, kernel_size=3, padding=1),
+            nn.BatchNorm2d(middle_channels),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(middle_channels, out_channels, kernel_size=3, padding=1),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True),
+        )
+
+    def forward(self, x):
+        return self.block(x)
+
+
+class unet_plus_plus(nn.Module):
+    """
+    FROM CODEX 
+    UNet++ / Nested U-Net with dense skip pathways.
+    This follows the common PyTorch UNet++ layout (x_i_j nodes), where x_i_0
+    is the encoder column and x_i_j concatenates all prior nodes at the same
+    resolution with the upsampled deeper node.
+    """
+    def __init__(self, in_channels=3, num_classes=1, rgb_to_grey: str = "rgb"):
+        super().__init__()
+
+        self.rgb_to_grey = rgb_to_grey
+        if self.rgb_to_grey == "learn_grey":
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            in_channels = 1
+        elif self.rgb_to_grey in {"none", "rgb"}:
+            in_channels = 3
+        elif self.rgb_to_grey in {
+            "stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
+            in_channels = 1
+        else:
+            raise ValueError(f"Unknown rgb_to_grey mode: {self.rgb_to_grey}")
+
+        nb_filter = [32, 64, 128, 256, 512]
+
+        self.pool = nn.MaxPool2d(2, 2)
+
+        self.conv0_0 = VGGBlock(in_channels, nb_filter[0], nb_filter[0])
+        self.conv1_0 = VGGBlock(nb_filter[0], nb_filter[1], nb_filter[1])
+        self.conv2_0 = VGGBlock(nb_filter[1], nb_filter[2], nb_filter[2])
+        self.conv3_0 = VGGBlock(nb_filter[2], nb_filter[3], nb_filter[3])
+        self.conv4_0 = VGGBlock(nb_filter[3], nb_filter[4], nb_filter[4])
+
+        self.conv0_1 = VGGBlock(nb_filter[0] + nb_filter[1], nb_filter[0], nb_filter[0])
+        self.conv1_1 = VGGBlock(nb_filter[1] + nb_filter[2], nb_filter[1], nb_filter[1])
+        self.conv2_1 = VGGBlock(nb_filter[2] + nb_filter[3], nb_filter[2], nb_filter[2])
+        self.conv3_1 = VGGBlock(nb_filter[3] + nb_filter[4], nb_filter[3], nb_filter[3])
+
+        self.conv0_2 = VGGBlock(nb_filter[0] * 2 + nb_filter[1], nb_filter[0], nb_filter[0])
+        self.conv1_2 = VGGBlock(nb_filter[1] * 2 + nb_filter[2], nb_filter[1], nb_filter[1])
+        self.conv2_2 = VGGBlock(nb_filter[2] * 2 + nb_filter[3], nb_filter[2], nb_filter[2])
+
+        self.conv0_3 = VGGBlock(nb_filter[0] * 3 + nb_filter[1], nb_filter[0], nb_filter[0])
+        self.conv1_3 = VGGBlock(nb_filter[1] * 3 + nb_filter[2], nb_filter[1], nb_filter[1])
+
+        self.conv0_4 = VGGBlock(nb_filter[0] * 4 + nb_filter[1], nb_filter[0], nb_filter[0])
+
+        self.final = nn.Conv2d(nb_filter[0], num_classes, kernel_size=1)
+
+    @staticmethod
+    def _up_to(x, skip):
+        return F.interpolate(x, size=skip.shape[-2:], mode="bilinear", align_corners=True)
+
+    def forward(self, x):
+        input_size = x.shape[-2:]
+        if self.rgb_to_grey == "learn_grey" and x.size(1) != 1:
+            x = self.conv_rgb_fluid(x)
+
+        x0_0 = self.conv0_0(x)
+        x1_0 = self.conv1_0(self.pool(x0_0))
+        x0_1 = self.conv0_1(torch.cat([x0_0, self._up_to(x1_0, x0_0)], dim=1))
+
+        x2_0 = self.conv2_0(self.pool(x1_0))
+        x1_1 = self.conv1_1(torch.cat([x1_0, self._up_to(x2_0, x1_0)], dim=1))
+        x0_2 = self.conv0_2(torch.cat([x0_0, x0_1, self._up_to(x1_1, x0_0)], dim=1))
+
+        x3_0 = self.conv3_0(self.pool(x2_0))
+        x2_1 = self.conv2_1(torch.cat([x2_0, self._up_to(x3_0, x2_0)], dim=1))
+        x1_2 = self.conv1_2(torch.cat([x1_0, x1_1, self._up_to(x2_1, x1_0)], dim=1))
+        x0_3 = self.conv0_3(torch.cat([x0_0, x0_1, x0_2, self._up_to(x1_2, x0_0)], dim=1))
+
+        x4_0 = self.conv4_0(self.pool(x3_0))
+        x3_1 = self.conv3_1(torch.cat([x3_0, self._up_to(x4_0, x3_0)], dim=1))
+        x2_2 = self.conv2_2(torch.cat([x2_0, x2_1, self._up_to(x3_1, x2_0)], dim=1))
+        x1_3 = self.conv1_3(torch.cat([x1_0, x1_1, x1_2, self._up_to(x2_2, x1_0)], dim=1))
+        x0_4 = self.conv0_4(torch.cat([x0_0, x0_1, x0_2, x0_3, self._up_to(x1_3, x0_0)], dim=1))
+
+        out = self.final(x0_4)
+        if out.shape[-2:] != input_size:
+            out = F.interpolate(out, size=input_size, mode="bilinear", align_corners=False)
+        return out
+
+UNetPlusPlus = unet_plus_plus
 
 #### ----------------------------------------------------------------------#####
 #### creating attention-U-Net based on this github directory linked below
@@ -186,6 +295,8 @@ class AttentionUpSample(nn.Module):
 
     def forward(self, g, x):
         g_up = self.up(g)
+        if g_up.shape[-2:] != x.shape[-2:]:
+            g_up = F.interpolate(g_up, size=x.shape[-2:], mode="bilinear", align_corners=False)        
         x_att = self.att(g=g_up, x=x)
         x_cat = torch.cat([g_up, x_att], dim=1)
         return self.conv(x_cat)
@@ -222,7 +333,8 @@ class Attention_Unet(nn.Module):
         self.out = nn.Conv2d(in_channels=64, out_channels=num_classes, kernel_size=1)
 
     def forward(self, x):
-
+        input_size = x.shape[-2:]
+        
         # If we have learned grayscale, pass through the learnable conv
         if self.rgb_to_grey == 'learn_grey':
             if x.size(1) != int(1):
@@ -241,6 +353,8 @@ class Attention_Unet(nn.Module):
         up_4 = self.up_att_convolution_4(up_3, down_1)
 
         out = self.out(up_4)
+        if out.shape[-2:] != input_size:
+            out = F.interpolate(out, size=input_size, mode="bilinear", align_corners=False)        
         return out
       
 ## NOW FOR R2U-Net ### code is all from above directory
@@ -393,18 +507,26 @@ class R2U_Net(nn.Module):
 
         # decoding + concat path
         d5 = self.Up5(x5)
+        if d5.shape[-2:] != x4.shape[-2:]:
+            d5 = F.interpolate(d5, size=x4.shape[-2:], mode="bilinear", align_corners=False)        
         d5 = torch.cat((x4,d5),dim=1)
         d5 = self.Up_RRCNN5(d5)
         
         d4 = self.Up4(d5)
+        if d4.shape[-2:] != x3.shape[-2:]:
+            d4 = F.interpolate(d4, size=x3.shape[-2:], mode="bilinear", align_corners=False)        
         d4 = torch.cat((x3,d4),dim=1)
         d4 = self.Up_RRCNN4(d4)
 
         d3 = self.Up3(d4)
+        if d3.shape[-2:] != x2.shape[-2:]:
+            d3 = F.interpolate(d3, size=x2.shape[-2:], mode="bilinear", align_corners=False)        
         d3 = torch.cat((x2,d3),dim=1)
         d3 = self.Up_RRCNN3(d3)
 
         d2 = self.Up2(d3)
+        if d2.shape[-2:] != x1.shape[-2:]:
+            d2 = F.interpolate(d2, size=x1.shape[-2:], mode="bilinear", align_corners=False)        
         d2 = torch.cat((x1,d2),dim=1)
         d2 = self.Up_RRCNN2(d2)
 
@@ -449,16 +571,27 @@ class ResUNet(nn.Module):
     - in_channels: 1 or 3
     - num_classes: output channels (1 for logits mask, or K for multiclass)
     """
-    def __init__(self, in_channels=1, num_classes=1, backbone="resnet18", pretrained=True, rgb_to_grey: str = "rgb"):
-        super().__init__()
-        
+    def __init__(
+        self,
+        in_channels=1,
+        num_classes=1,
+        backbone="resnet18",
+        pretrained=True,
+        rgb_to_grey: str = "rgb",
+        out_channels=None,
+    ):
+        if out_channels is not None:
+            num_classes = out_channels
+            
         ## only needed if doing ResUNet
         from torchvision.models import resnet18, resnet50, ResNet18_Weights, ResNet50_Weights
         assert backbone in ("resnet18", "resnet50")
 
-        self.rgb_to_grey = rgb_to_grey
-        # Handle the two grayscale modes:
-        if self.rgb_to_grey in {"none", "rgb", "rep_red", "rep_green", "rep_blue"}:
+
+        if self.rgb_to_grey == "learn_grey":
+            self.conv_rgb_fluid = nn.Conv2d(3, 1, kernel_size=1)
+            in_channels = 1
+        elif self.rgb_to_grey in {"none", "rgb", "rep_red", "rep_green", "rep_blue"}:
             in_channels = 3
         elif self.rgb_to_grey in {"stdgreyconv", "pick_red", "pick_green", "pick_blue", "auto"}:
             in_channels = 1
@@ -505,6 +638,9 @@ class ResUNet(nn.Module):
         self.head = nn.Conv2d(64, num_classes, kernel_size=1)
 
     def forward(self, x):
+        input_size = x.shape[-2:]
+        if self.rgb_to_grey == "learn_grey" and x.size(1) != 1:
+            x = self.conv_rgb_fluid(x)      
         # ---- encoder forward with skips ----
         # stem
         x0 = self.encoder.relu(self.encoder.bn1(self.encoder.conv1(x)))   # H/2, 64
@@ -520,6 +656,35 @@ class ResUNet(nn.Module):
         d2 = self.dec2(d3, x1)                                             # -> H/4
         d1 = self.dec1(d2, x0)                                             # -> H/2
 
-        out = F.interpolate(d1, scale_factor=2, mode="bilinear", align_corners=False)  # -> HxW
+        out = F.interpolate(d1, size=input_size, mode="bilinear", align_corners=False)  # -> HxW
         out = self.head(out)                                               # logits
         return out
+
+def build_model(implementation="Unet", in_channels=3, num_classes=1, rgb_to_grey="rgb", **kwargs):
+    """Construct a segmentation model from the labels used by train.py/run.py."""
+    implementation = (implementation or "Unet").strip()
+    if implementation in {"Unet", "UNet", "unet"}:
+        return UNet(in_channels=in_channels, num_classes=num_classes, rgb_to_grey=rgb_to_grey)
+    if implementation == "small_UNet":
+        return small_UNet(in_channels=in_channels, num_classes=num_classes, rgb_to_grey=rgb_to_grey)
+    if implementation == "attention":
+        return Attention_Unet(in_channels=in_channels, num_classes=num_classes, rgb_to_grey=rgb_to_grey)
+    if implementation == "r2unet":
+        return R2U_Net(in_channels=in_channels, out_channels=num_classes, t=kwargs.pop("t", 2), rgb_to_grey=rgb_to_grey)
+    if implementation == "resnet18_resunet":
+        return ResUNet(
+            in_channels=in_channels,
+            num_classes=num_classes,
+            backbone="resnet18",
+            rgb_to_grey=rgb_to_grey,
+            **kwargs,
+        )
+    if implementation == "resnet50_resunet":
+        return ResUNet(
+            in_channels=in_channels,
+            num_classes=num_classes,
+            backbone="resnet50",
+            rgb_to_grey=rgb_to_grey,
+            **kwargs,
+        )
+    raise ValueError(f"Unknown model implementation: {implementation}")      

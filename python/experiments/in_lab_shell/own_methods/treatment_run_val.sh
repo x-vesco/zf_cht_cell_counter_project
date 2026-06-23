@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=val_ppl
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:rtx:1
+#SBATCH --gres=gpu:blackwell:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=12
-#SBATCH --mem=120G
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=80G
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
@@ -21,7 +21,7 @@ REPO="/workspace/xavier_workspace/cellpose_r_modeling"
 SRC="$REPO/python/zf_cht_cell_counter/src"
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/combined_dirs/chem_screen_upd"
 CONDA_ENV="zf_cht_cell_counter_test"
-SAVE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/inference/own_methods/full_pipeline/treat_untreat_inf_alt_rot"
+SAVE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/inference/own_methods/full_pipeline/treat_untreat_upd_full_count"
 swp_path="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/treatment_untreat_comb_sweep"
 gpu0_swp="${swp_path}/gpu0"
 gpu1_swp="${swp_path}/gpu1"
@@ -54,7 +54,9 @@ for treatment in "${gpu0_tr[@]}"; do
       --alt_json $json_path \
       --specify_images "config" \
       --file_config_path $config_path \
-      --write_crop_and_rotated
+      --write_crop_and_rotated \
+      --compare_inst_full_gt_seg_dir "$BASE_DIR"
+
 done
 
 for treatment in "${gpu1_tr[@]}"; do
@@ -74,6 +76,7 @@ for treatment in "${gpu1_tr[@]}"; do
       --alt_json $json_path \
       --specify_images "config" \
       --file_config_path $config_path \
-      --write_crop_and_rotated
+      --write_crop_and_rotated \
+      --compare_inst_full_gt_seg_dir "$BASE_DIR"
 done
 

@@ -164,6 +164,7 @@ def build_parser():
                                               found consistently in particular areas of cells
                               - 'r2unet'     : Recurrent Residual U-Net. Reportably better for low-contrast ROIs, 
                                               but has not performed well on benchmarked images
+                              - 'unet_plus_plus' : Nested U-Net with dense skip pathways                                              
                               - 'small_unet' : lightweight U-Net. For limited VRAM or fast inference on large tiles; best for
                                               screening, with small trade-off in fine detail recall""")      
     parser.add_argument('--hspc_model_architecture', metavar='hpsc_implementation', type=str, default="Unet",
@@ -173,6 +174,7 @@ def build_parser():
                                               found consistently in particular areas of cells
                               - 'r2unet'     : Recurrent Residual U-Net. Reportably better for low-contrast ROIs, 
                                               but has not performed well on benchmarked images
+                              - 'unet_plus_plus' : Nested U-Net with dense skip pathways                                              
                               - 'small_unet' : lightweight U-Net. For limited VRAM or fast inference on large tiles; best for
                                               screening, with small trade-off in fine detail recall""")                      
     parser.add_argument("--cutoff", type=int, default=None, help='Pixel size cutoff for routing images to small vs large CHT model.')

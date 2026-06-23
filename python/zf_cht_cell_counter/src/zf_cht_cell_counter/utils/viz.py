@@ -687,7 +687,7 @@ def save_stitched_seg_weight_panel(
     full panel height. No interpolation is used for any image.
 
     Args:
-        file_path: Path to the base stitched image file (e.g. ``.../sample_01.png``).
+        file_path: Path to the base stitched image file, e.g. ``.../sample_01.png``.
             Matching files are resolved as ``.../sample_01_seg.npy`` and
             ``.../sample_01_weight.npy`` in the same directory.
         save_dir: Output directory for the panel PNG.
@@ -695,6 +695,7 @@ def save_stitched_seg_weight_panel(
         seed: Seed forwarded to ``randomized_label_map``.
     """
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
@@ -707,6 +708,7 @@ def save_stitched_seg_weight_panel(
     root_name = raw_path.stem
     seg_path = raw_path.with_name(f"{root_name}_seg.npy")
     weight_path = raw_path.with_name(f"{root_name}_weight.npy")
+
     if not seg_path.exists():
         raise FileNotFoundError(f"Missing seg file: {seg_path}")
     if not weight_path.exists():
@@ -718,19 +720,26 @@ def save_stitched_seg_weight_panel(
 
     if raw.ndim == 2:
         raw = np.stack([raw, raw, raw], axis=-1)
+
     if raw.ndim != 3 or raw.shape[2] not in (3, 4):
         raise ValueError(f"Expected raw image to be HW or HWC(3/4), got {raw.shape}")
+
     if raw.shape[2] == 4:
         raw = raw[..., :3]
 
     if seg.ndim != 2 or weight.ndim != 2:
-        raise ValueError(f"Expected seg/weight arrays to be 2D, got {seg.shape=} and {weight.shape=}")
+        raise ValueError(
+            f"Expected seg/weight arrays to be 2D, got {seg.shape=} and {weight.shape=}"
+        )
+
     if seg.shape != weight.shape:
         raise ValueError(f"seg and weight must match shape, got {seg.shape} vs {weight.shape}")
+
     if raw.shape[:2] != seg.shape:
         raise ValueError(f"raw and seg dimensions must match, got {raw.shape[:2]} vs {seg.shape}")
 
     h = raw.shape[0]
+
     if span is None:
         row_slice = slice(0, h)
     else:
@@ -742,88 +751,100 @@ def save_stitched_seg_weight_panel(
     raw_view = raw[row_slice, ...]
     seg_view = seg[row_slice, ...]
     weight_view = weight[row_slice, ...]
+
     seg_rgb = randomized_label_map(seg_view, seed=seed)
+
     save_dir = Path(save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
 
     view_h, view_w = raw_view.shape[:2]
-    # Keep each image panel at the image aspect ratio, then stack the three
-    # panels tightly.  A narrow left column is reserved for the weight colorbar.
     image_width_in = 8.0
-    image_height_in = image_width_in * view_h / max(view_w, 1)
+    panel_height_in = image_width_in * view_h / max(view_w, 1)
+    total_panel_height_in = 3.0 * panel_height_in
+    
+    # Ratio-based left layout
+    tick_label_width_in = image_width_in / 6.0   # tick-label/text space = 1/6 image width
+    cbar_width_in = image_width_in / 4.0         # colorbar width = 1/4 image width
+    cbar_to_img_gap_in = 0.03 * image_width_in   # small gap
+    right_margin_in = 0.0
+    
+    cbar_tick_fontsize = 56
+    
+    fig_width_in = (
+        tick_label_width_in
+        + cbar_width_in
+        + cbar_to_img_gap_in
+        + image_width_in
+        + right_margin_in
+    )
+    fig_height_in = total_panel_height_in
+    
     fig = plt.figure(
-        figsize=(image_width_in * 1.08, image_height_in * 3.0),
+        figsize=(fig_width_in, fig_height_in),
         constrained_layout=False,
     )
-
-    gs = fig.add_gridspec(
-        nrows=3,
-        ncols=2,
-        width_ratios=(0.055, 1.0),
-        height_ratios=(1, 1, 1),
-        wspace=0.01,
-        hspace=0.0,
-    )
     
-    cax = fig.add_subplot(gs[:, 0])
-    ax_img = fig.add_subplot(gs[0, 1])
-    ax_seg = fig.add_subplot(gs[1, 1])
-    ax_wgt = fig.add_subplot(gs[2, 1])
+    # Convert inch positions to figure fractions
+    x_cbar = tick_label_width_in / fig_width_in
+    w_cbar = cbar_width_in / fig_width_in
     
+    x_img = (tick_label_width_in + cbar_width_in + cbar_to_img_gap_in) / fig_width_in
+    w_img = image_width_in / fig_width_in
+    
+    h_panel = panel_height_in / fig_height_in
+    
+    ax_wgt = fig.add_axes([x_img, 0.0, w_img, h_panel])
+    ax_seg = fig.add_axes([x_img, h_panel, w_img, h_panel])
+    ax_img = fig.add_axes([x_img, 2.0 * h_panel, w_img, h_panel])
+    
+    cax = fig.add_axes([x_cbar, 0.0, w_cbar, 1.0])
     imshow_kwargs = dict(
         interpolation="nearest",
         resample=False,
+        aspect="auto",
     )
-    
+
     ax_img.imshow(raw_view, **imshow_kwargs)
     ax_img.axis("off")
-    
+
     ax_seg.imshow(seg_rgb, **imshow_kwargs)
     ax_seg.axis("off")
-    
+
     w_im = ax_wgt.imshow(
         weight_view,
         cmap="inferno",
-        **imshow_kwargs
+        **imshow_kwargs,
     )
     ax_wgt.axis("off")
-    
+
     cb = fig.colorbar(w_im, cax=cax)
+
     cb.ax.tick_params(
         axis="y",
         which="both",
-        labelsize=12,
-        right=True,
-        left=False,
+        labelsize=cbar_tick_fontsize,
+        right=False,
+        left=True,
         labelright=False,
         labelleft=True,
         direction="out",
         length=2,
-        pad=0,
+        pad=2,
     )
     cb.outline.set_linewidth(0.5)
-    
+
     cax.yaxis.set_ticks_position("left")
     cax.yaxis.set_label_position("left")
     cax.set_xticks([])
-    
-    # remove all outer whitespace
-    fig.subplots_adjust(
-        left=0.055,
-        right=1.0,
-        bottom=0.0,
-        top=1.0,
-        wspace=0.01,
-        hspace=0.0,
-    )
-    
+
     save_path = save_dir / f"{root_name}_seg_weight_panel.png"
-    
+
     fig.savefig(
         save_path,
         dpi=300,
-        pad_inches=0.01,
-        bbox_inches="tight",
-        )
+        pad_inches=0,
+    )
+
     plt.close(fig)
+
     return save_path

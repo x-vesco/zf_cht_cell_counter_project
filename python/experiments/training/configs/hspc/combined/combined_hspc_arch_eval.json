@@ -1,0 +1,53 @@
+{
+  "dataset": "combined_hspc_arch_eval",
+  "mask_type": "hspc",
+  "root_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/patches",
+  "geom_config": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json",
+  "run_validation": true,
+  "validation_patch_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/patches/validation",
+  "validation_image_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/crop_and_rotated/validation",
+  "cht_final_dim": [
+    640,
+    1286
+  ],
+  "stitch_cutoff": 641,
+  "model_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/models/architecture_eval/initial_hparams/combined/hspc",
+  "output_dir": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/architecture_eval/initial_hparams/combined/hspc",
+  "model_variants": [
+    {
+      "name": "small_unet",
+      "implementation": "small_UNet",
+      "batch_size": 32,
+      "starting_model": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json",
+      "starting_model_hparams_only": true
+    },
+    {
+      "name": "attention",
+      "implementation": "attention",
+      "batch_size": 16,
+      "starting_model": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json",
+      "starting_model_hparams_only": true
+    },
+    {
+      "name": "r2unet",
+      "implementation": "r2unet",
+      "batch_size": 4,
+      "starting_model": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json",
+      "starting_model_hparams_only": true
+    },
+    {
+      "name": "unet_plus_plus",
+      "implementation": "unet_plus_plus",
+      "batch_size": 8,
+      "starting_model": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json",
+      "starting_model_hparams_only": true
+    },
+    {
+      "name": "resnet18_resunet",
+      "implementation": "resnet18_resunet",
+      "batch_size": 4,
+      "starting_model": "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/combined/updated_hspc_aug_sweep/combined__combo_003/best_Unet_hspc_pick_red_normalize_original_04152026.json",
+      "starting_model_hparams_only": true
+    }
+  ]
+}

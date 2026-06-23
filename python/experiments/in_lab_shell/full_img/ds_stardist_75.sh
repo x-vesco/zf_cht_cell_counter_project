@@ -16,8 +16,8 @@ set -euo pipefail
 
 export PERCENTS="75"
 export NO_CHT=1
-export IMG_TYPE=chem_screen
-export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/all_img_split'
+export IMG_TYPE=keyence
+export IMG_DIR='/home/OSUMC.EDU/vesc06/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/keyence/all_img_split'
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg
