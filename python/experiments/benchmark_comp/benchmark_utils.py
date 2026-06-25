@@ -937,43 +937,54 @@ def save_val_preds(
         return
 
     from shutil import copy2
-    from PIL import Image
-    
+
     save_dir = Path(save_dir).expanduser().resolve()
     save_dir.mkdir(parents=True, exist_ok=True)
 
-    for pred, img_path, og_hw in zip(preds, img_paths, og_hws):
-        img_path = Path(img_path).expanduser().resolve()
-        # copy matching mask/seg files if they exist beside original image
-        mask_p = img_path.with_name(f"{img_path.stem}_mask.png")
+    resolved_img_paths = [Path(img_path).expanduser().resolve() for img_path in img_paths]
+    for img_path in resolved_img_paths:
+        if not img_path.exists():
+            continue
+
+        # Always seed the validation directory with the source image and
+        # available sidecars. Generalist models may fail to emit an instance
+        # prediction for some patches, but stitching still needs those patch
+        # inputs to preserve the original geometry/order.
+        copy2(img_path, save_dir / img_path.name)
+        for sidecar in (
+            img_path.with_name(f"{img_path.stem}_seg.npy"),
+            img_path.with_name(f"{img_path.stem}_mask.png"),
+            img_path.with_name(f"{img_path.stem}_mask.npy")
+            
+        ):
+            if sidecar.exists():
+                copy2(sidecar, save_dir / sidecar.name)
+
+    for pred, img_path, og_hw in zip(preds, resolved_img_paths, og_hws):
+        if pred is None or not img_path.exists():
+            continue
+          
         seg_p = img_path.with_name(f"{img_path.stem}_seg.npy")
         out_inst = save_dir / f"{img_path.stem}_inst.npy"
+        pred_og = resize_instance_mask_to_hw(mask_hw=pred, hw=og_hw)
+        np.save(out_inst, pred_og)
 
-        if seg_p.exists() and img_path.exists():
-            copy2(seg_p, save_dir / seg_p.name)
-            copy2(img_path, save_dir / img_path.name)
-            pred_og = resize_instance_mask_to_hw(mask_hw=pred, hw=og_hw)
-            np.save(out_inst, pred_og)
-            
-            if save_overlap == True:
-                bg_img = str(img_path) if img_path.exists() else None
-                root_name = img_path.stem
-                use_gt_mask = _load_seg_npy(seg_p)
-                # Use the same resized prediction that is written to disk so
-                # overlap visualizations compare masks in the GT/image frame.                
-                for roi_style in ("bbox", "outline"):
-                    map_tp_fp_fn(
-                        gt_masks=use_gt_mask,
-                        pred_masks=pred_og,
-                        iou_threshold=float(0.5),
-                        roi_style=roi_style,
-                        background=bg_img,
-                        save_path=str(save_dir / f"{root_name}_overlap_{roi_style}.png"),
-                    )
-        ## OPTIONAL
-        if mask_p.exists():
-            copy2(mask_p, save_dir / mask_p.name)
-            
+        if save_overlap == True and seg_p.exists():
+            bg_img = str(img_path)
+            root_name = img_path.stem
+            use_gt_mask = _load_seg_npy(seg_p)
+            # Use the same resized prediction that is written to disk so
+            # overlap visualizations compare masks in the GT/image frame.
+            for roi_style in ("bbox", "outline"):
+                map_tp_fp_fn(
+                    gt_masks=use_gt_mask,
+                    pred_masks=pred_og,
+                    iou_threshold=float(0.5),
+                    roi_style=roi_style,
+                    background=bg_img,
+                    save_path=str(save_dir / f"{root_name}_overlap_{roi_style}.png"),
+                )
+                
 def annot_agree_recreate(
     patch_dir: Optional[Union[Path, str]],
     geom_config: Optional[Union[Path, str]] = None,

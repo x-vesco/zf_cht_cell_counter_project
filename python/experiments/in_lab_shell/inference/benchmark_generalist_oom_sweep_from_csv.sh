@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=gen_oom_swp
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:blackwell:1
+#SBATCH --gres=gpu:rtx:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
@@ -16,5 +16,6 @@ export COMPARISON="throughput"
 export BATCH_SIZES="${BATCH_SIZES:-1,2,4,8,16,32,64}"
 export WARMUP_RUNS="${WARMUP_RUNS:-0}"
 export REPEAT_RUNS="${REPEAT_RUNS:-1}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/inference"
+
 exec "$SCRIPT_DIR/benchmark_generalist_compute_template.sh"

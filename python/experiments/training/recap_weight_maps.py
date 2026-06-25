@@ -23,7 +23,6 @@ def process_patch_dir(patch_dir: Path) -> None:
 
     print(f"[RUN] Processing: {patch_dir}")
 
-
     chosen_weight = compute_pos_weight(
         dir=str(patch_dir),
         mask_type="hspc",

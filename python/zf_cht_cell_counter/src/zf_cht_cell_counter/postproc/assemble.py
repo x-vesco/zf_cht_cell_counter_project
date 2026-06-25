@@ -59,26 +59,55 @@ def assemble_prob_maps(
         return np.pad(arr, pads, mode='constant', constant_values=fill_value)
      
     os.makedirs(target_dir, exist_ok = True)
-    patches = sorted(os.listdir(patch_dir))
-
+    patch_dir_path = Path(patch_dir).expanduser()
+    patch_dir = str(patch_dir_path)
+    patch_dir_entries = sorted(os.listdir(patch_dir))
+    
     if large_img_filepath is not None:
-        large_img_rootname = Path(large_img_filepath).stem
+        large_img_path = Path(large_img_filepath).expanduser()
+        large_img_rootname = large_img_path.stem
+        if not large_img_path.is_absolute() and large_img_dir is not None:
+            large_img_path = Path(large_img_dir).expanduser() / large_img_path
+        large_img_filepath = str(large_img_path)
     elif roi_meta is not None and "root_name" in roi_meta:
         large_img_rootname = str(roi_meta["root_name"])
     else:
         raise ValueError("Need either large_img_filepath or roi_meta['root_name'] for assemble_prob_maps")
 
-    def _patch_idx_for_root(name: str, root: str):
+    def _patch_idx_for_prediction(name: str, root: str):
         m = re.fullmatch(rf"{re.escape(root)}_p(\d+)" + re.escape(ext_interest), name)
         if m is None:
             return None
         return int(m.group(1))
 
-    patches = [
-        nm for nm in os.listdir(patch_dir)
-        if _patch_idx_for_root(nm, large_img_rootname) is not None
-    ]
-    patches.sort(key=lambda nm: _patch_idx_for_root(nm, large_img_rootname))
+    def _patch_idx_for_input(name: str, root: str):
+        if is_blocked_model_input_name(name):
+            return None
+        m = re.fullmatch(rf"{re.escape(root)}_p(\d+)(?:\.[^.]+)?", name)
+        if m is None:
+            return None
+        return int(m.group(1))
+
+    prediction_by_idx = {
+        idx: nm
+        for nm in patch_dir_entries
+        if (idx := _patch_idx_for_prediction(nm, large_img_rootname)) is not None
+    }
+    input_patch_indices = {
+        idx
+        for nm in patch_dir_entries
+        if (idx := _patch_idx_for_input(nm, large_img_rootname)) is not None
+    }
+    patch_indices = sorted(input_patch_indices | set(prediction_by_idx))
+    missing_prediction_indices = [idx for idx in patch_indices if idx not in prediction_by_idx]
+    if missing_prediction_indices:
+        preview = ", ".join(str(idx) for idx in missing_prediction_indices[:10])
+        suffix = "..." if len(missing_prediction_indices) > 10 else ""
+        print(
+            f"[assemble_prob_maps] {large_img_rootname}: "
+            f"{len(missing_prediction_indices)} patches missing {ext_interest}; "
+            f"using empty maps for patch indices {preview}{suffix}"
+        )
 
     if roi_meta is None:
         ## loads as inference
@@ -127,14 +156,13 @@ def assemble_prob_maps(
     cht_seg_nps = []
     img_nps = [] ## for recreating .pngs
     img_norm_nps = [] ## for loading in images for watershed + fps
-    for pth in patches:
-        if not pth.endswith(ext_interest):
-            continue
-          
-        patch_paths.append(pth)
-        patch_base = os.path.join(patch_dir, pth.replace(ext_interest, ""))
+
+    for patch_idx in patch_indices:
+        pth = prediction_by_idx.get(patch_idx)
+        patch_stem = f"{large_img_rootname}_p{patch_idx}"
+        patch_paths.append(pth if pth is not None else f"{patch_stem}{ext_interest}")
+        patch_base = os.path.join(patch_dir, patch_stem)
         img_path = resolve_model_input_path_from_base(patch_base)
-        patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle = True)            
         img_np = path_to_np_rgbconv(
             path=img_path,
             nd2_rgb_index=nd2_rgb_index,
@@ -158,6 +186,13 @@ def assemble_prob_maps(
             aug_type=aug_type
         )
 
+        if pth is None:
+            pred_shape = img_norm.shape[:2]
+            pred_dtype = np.int32 if ext_interest == "_inst.npy" else np.float32
+            patch_np = np.zeros(pred_shape, dtype=pred_dtype)
+        else:
+            patch_np = np.load(os.path.join(patch_dir, pth), allow_pickle=True)
+            
         cht_seg_np, cht_path  = load_binary_cht(
             img_base=patch_base,
             dtype=np.uint8,
@@ -174,9 +209,13 @@ def assemble_prob_maps(
         img_norm_nps.append(img_norm)
         patch_dims.append(patch_np.shape)
         if validation:
-            hspcs_mask_pth = pth.replace(ext_interest, "_seg.npy")
-            hspcs_mask_np = np.load(os.path.join(patch_dir, hspcs_mask_pth), allow_pickle = True)
-            hspcs_mask_np = max_dim_pad(hspcs_mask_np)        
+            hspcs_mask_pth = f"{patch_stem}_seg.npy"
+            hspcs_mask_path = os.path.join(patch_dir, hspcs_mask_pth)
+            if os.path.exists(hspcs_mask_path):
+                hspcs_mask_np = np.load(hspcs_mask_path, allow_pickle=True)
+            else:
+                hspcs_mask_np = np.zeros(patch_np.shape[:2], dtype=np.uint16)
+            hspcs_mask_np = max_dim_pad(hspcs_mask_np)
             hspcs_mask_nps.append(hspcs_mask_np)
     
     if not img_nps or not patch_nps or not img_norm_nps: ## if there are no images/patches we cannot for this sample
@@ -381,14 +420,20 @@ def assemble_probs_per_dir(image_dir: Optional[str],
     '''
     date_mm_dd_yyyy = datetime.now().strftime("%m_%d_%Y")
     
-    if image_dir is not None and not os.path.isdir(image_dir):
-            os.path.expanduser(image_dir)
-        
-    patch_dir = str(patch_dir)
+    image_dir_path = Path(image_dir).expanduser() if image_dir is not None else None
+    patch_dir_path = Path(patch_dir).expanduser()
+    if image_dir_path is not None and not image_dir_path.is_dir():
+        raise FileNotFoundError(f"image_dir does not exist: {image_dir_path}")
+    if not patch_dir_path.is_dir():
+        raise FileNotFoundError(f"patch_dir does not exist: {patch_dir_path}")
 
-    if not os.path.isdir(patch_dir):
-        os.path.expanduser(patch_dir)
+    if image_dir_path is not None:
+        image_dir_path = image_dir_path.resolve()
+    patch_dir_path = patch_dir_path.resolve()
 
+    image_dir = str(image_dir_path) if image_dir_path is not None else None
+    patch_dir = str(patch_dir_path)
+    
     second_target_root = image_dir if image_dir is not None else patch_dir
     if target_dir is None:
         if second_target_root is None:
@@ -435,17 +480,20 @@ def assemble_probs_per_dir(image_dir: Optional[str],
         if debug:
             print(f"[assemble_probs_per_dir] roi_meta_df rows={len(roi_df)}")        
     else:
-        images = sorted(
-            f for f in os.listdir(image_dir)
-            if f.lower().endswith((".nd2", ".png", ".npy"))
-            and not f.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
-            and not is_blocked_model_input_name(f)
-        )      
+        if image_dir_path is None:
+            raise ValueError("image_dir must be provided when roi_meta_df is not used")
+        image_paths = sorted(
+            p for p in image_dir_path.iterdir()
+            if p.is_file()
+            and p.name.lower().endswith((".nd2", ".png", ".npy"))
+            and not p.name.lower().endswith(("_mask.npy", "_mask.png", "_seg.npy", "_weight.npy", "_norm.npy"))
+            and not is_blocked_model_input_name(p.name)
+        )
         iterator = [
-            (Path(img).stem, img, None)
-            for img in images
+            (img_path.stem, str(img_path), None)
+            for img_path in image_paths
         ]
-
+        
     all_probs = []
     all_imgs = []
     all_hspcs = []
