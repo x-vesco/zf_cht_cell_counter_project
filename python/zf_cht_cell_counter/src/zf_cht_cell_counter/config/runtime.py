@@ -117,6 +117,7 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             cht_rgb_to_grey=cfg.cht.rgb_to_grey,
             hspc_rgb_to_grey=cfg.hspc.rgb_to_grey,
             gpu_enabled=gpu_enabled,
+            cht_worker_count=getattr(args, "cht_worker_count", 1),            
             write_patch_files=write_patch_files,
             output_mode=output_mode,
             write_crop_and_rotated=bool(getattr(args, "write_crop_and_rotated", False)),

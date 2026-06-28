@@ -1,10 +1,11 @@
-import os
 import math
 from typing import Optional, Any
 import numpy as np
 import pandas as pd
 from PIL import Image
 from pathlib import Path
+import os
+from concurrent.futures import ThreadPoolExecutor
 
 from skimage.measure import label, regionprops
 from skimage.filters import gaussian, threshold_otsu
@@ -67,6 +68,32 @@ IMG_ALPHA = 0.8
 BDR_ALPHA = 0.6
 BDR_FRAC = 1/16
 
+
+def _resolve_worker_count(worker_count, *, gpu_enabled, n_items: int) -> int:
+    """Choose a safe worker count for per-image CHT preprocessing.
+
+    GPU-backed rotations and morphology are already parallel on-device and can
+    lose performance or exhaust VRAM when several Python workers feed one GPU,
+    so explicit GPU mode defaults to one worker.  CPU mode can benefit from a
+    small thread pool because the workload mixes image I/O with NumPy/scikit-image
+    kernels that commonly release the GIL.
+    """
+    if n_items <= 1:
+        return 1
+    if worker_count is None:
+        return 1
+    if isinstance(worker_count, str):
+        mode = worker_count.strip().lower()
+        if mode in {"", "1", "none", "off", "false", "no"}:
+            return 1
+        if mode == "auto":
+            if gpu_enabled is True or (isinstance(gpu_enabled, str) and gpu_enabled.lower() == "gpu"):
+                return 1
+            cpu_count = os.cpu_count() or 1
+            return max(1, min(n_items, cpu_count, 4))
+        worker_count = int(mode)
+    return max(1, min(int(worker_count), n_items))
+  
 def _to_cpu(arr):
     if HAS_GPU_STACK and isinstance(arr, cp.ndarray):
         return cp.asnumpy(arr)
@@ -144,23 +171,17 @@ def max_foreground_box_center(
         raise ValueError(f"Invalid box size ({box_height}, {box_width}) for mask shape {bw.shape}")
 
     ii = np.pad(bw.astype(np.int32), ((1, 0), (1, 0)), mode="constant").cumsum(0).cumsum(1)
-    best_sum = -1
-    best_minr = 0
-    best_minc = 0
-
-    for minr in range(0, h - bh + 1):
-        maxr = minr + bh
-        row_top = ii[minr, :]
-        row_bot = ii[maxr, :]
-        win = row_bot[bwid:] - row_bot[:-bwid] - row_top[bwid:] + row_top[:-bwid]
-        minc = int(np.argmax(win))
-        s = int(win[minc])
-        if s > best_sum:
-            best_sum = s
-            best_minr = minr
-            best_minc = minc
-    center_r = best_minr + (bh / 2.0)
-    center_c = best_minc + (bwid / 2.0)
+    win_scores = (
+        ii[bh:, bwid:]
+        - ii[:-bh, bwid:]
+        - ii[bh:, :-bwid]
+        + ii[:-bh, :-bwid]
+    )
+    best_flat = int(np.argmax(win_scores))
+    best_minr, best_minc = np.unravel_index(best_flat, win_scores.shape)
+    best_sum = int(win_scores[best_minr, best_minc])
+    center_r = int(best_minr) + (bh / 2.0)
+    center_c = int(best_minc) + (bwid / 2.0)
     if return_score:
         return float(center_r), float(center_c), int(best_sum)
     return float(center_r), float(center_c)
@@ -176,6 +197,9 @@ def find_img_strides(img_width,
         n_patches = int(np.ceil(n_patches_dbl))
         print("n_patches:", n_patches)
 
+    if n_patches <= 1:
+        return [(0, patch_height)]
+      
     real_overlap = 1 - (img_width - patch_height) / (patch_height * (n_patches - 1))
     stride = (1 - real_overlap) * patch_height
     print("stride:", stride)
@@ -405,6 +429,7 @@ def dir_image_proc_cht(root_dir,
                       create_weight_maps = True,
                       rotation_marigin = None,
                       gpu_enabled = "auto",
+                      cht_worker_count = 1,                      
                       write_patch_files: bool = True,
                       output_mode: str = "png",
                       cht_min_object_size: Optional[int] = None,
@@ -477,7 +502,7 @@ def dir_image_proc_cht(root_dir,
   cht_info = {}
   
   img_paths = _collect_model_input_paths(root_dir)
-  for img_path in img_paths:
+  def _process_one_cht_image(img_path):
 
       img_base = str(Path(img_path).with_suffix(""))
       seg_cell_path = f"{img_base}_seg.npy"
@@ -490,8 +515,8 @@ def dir_image_proc_cht(root_dir,
       )
       if mask_image is None:
           print(f"No CHT image found for root: {root_name}")
-          continue
-
+          return None
+        
       cell_seg = None
       if os.path.exists(seg_cell_path):
           cell_seg = _load_seg_mask(seg_cell_path)
@@ -694,7 +719,7 @@ def dir_image_proc_cht(root_dir,
         height = maxr - minr
         width = maxc - minc        
 
-        cht_info[root_name] = {
+        info = {
             "img_path": img_path,
             "cht_mask_path": cht_mask_path,
             "seg_cell_path": seg_cell_path,
@@ -715,7 +740,31 @@ def dir_image_proc_cht(root_dir,
             "center_r": int(round(center_r_robust)),
             "center_c": int(round(center_c_robust)),
             }
-  
+
+        return root_name, info
+
+      return None
+
+  resolved_cht_workers = _resolve_worker_count(
+      cht_worker_count,
+      gpu_enabled=gpu_enabled,
+      n_items=len(img_paths),
+  )
+  if resolved_cht_workers > 1:
+      print(f"Processing CHT localization/rotation with {resolved_cht_workers} workers")
+      with ThreadPoolExecutor(max_workers=resolved_cht_workers) as executor:
+          processed = executor.map(_process_one_cht_image, img_paths)
+          for item in processed:
+              if item is not None:
+                  root_name, info = item
+                  cht_info[root_name] = info
+  else:
+      for img_path in img_paths:
+          item = _process_one_cht_image(img_path)
+          if item is not None:
+              root_name, info = item
+              cht_info[root_name] = info
+              
   if cht_final_dim is None:  
       cht_final_dim = max(info["width"] for info in cht_info.values())
 

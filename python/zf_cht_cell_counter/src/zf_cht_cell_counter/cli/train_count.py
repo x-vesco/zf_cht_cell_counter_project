@@ -76,7 +76,11 @@ def build_parser():
         help='Do not write patch artifacts to disk.',
     )
     parser.add_argument('--cht_gpu_mode', type=str, choices=["auto", "cpu", "gpu"], default="auto",
-                        help='GPU usage mode for CHT full-image preprocessing.')                                
+                        help='GPU usage mode for CHT full-image preprocessing.')
+    parser.add_argument('--cht_worker_count', type=str, default="1",
+                        help=('Worker count for per-image CHT localization/rotation preprocessing. '
+                              'Use 1 for serial execution, an integer for CPU worker-pool execution, '
+                              'or auto to use a small CPU pool while keeping explicit GPU mode serial.'))                        
     parser.add_argument('--model_dir', metavar='model_directory', type=str, default=Path.cwd() / "models",
                         help='''Model directory: Where state-path of fine-tuned model will be saved alongside the associated .json for each model
                                 - If you are looking to reuse this model, the paths of these models will need to reflect this .json

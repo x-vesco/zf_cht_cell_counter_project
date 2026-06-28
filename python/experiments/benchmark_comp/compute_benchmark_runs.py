@@ -19,10 +19,9 @@ import sys
 # a model-specific conda environment.
 _CURRENT_DIR = Path(__file__).resolve().parent
 _SRC_PATH = _CURRENT_DIR.parent.parent / "zf_cht_cell_counter" / "src"
-for _path in (str(_SRC_PATH), str(_CURRENT_DIR.parent)):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
-
+if str(_SRC_PATH) not in sys.path:
+    sys.path.insert(0, str(_SRC_PATH))
+    
 from zf_cht_cell_counter.utils.measure_compute import (
     InferenceBenchmarkConfig,
     InferenceBenchmarkResult,
@@ -31,17 +30,50 @@ from zf_cht_cell_counter.utils.measure_compute import (
     write_benchmark_table,
 )
 
+def _load_function_from_file(
+    module_name: str,
+    file_path: Path,
+    function_name: str,
+    *,
+    hide_experiments_package: Optional[str] = None,
+) -> Callable[..., Any]:
+    """Load a run function while avoiding experiment-package shadowing.
 
-def _load_function_from_file(module_name: str, file_path: Path, function_name: str) -> Callable[..., Any]:
-    spec = importlib.util.spec_from_file_location(module_name, file_path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Could not load {module_name} from {file_path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return getattr(module, function_name)
+    Some benchmark targets have the same top-level package name as their
+    installed dependency (for example ``python/experiments/micro_sam`` versus
+    the conda-installed ``micro_sam`` package).  Loading those files while the
+    experiments directory is on ``sys.path`` can make Python import the local
+    experiment package instead of the conda package.
+    """
 
+    file_path = Path(file_path).resolve()
+    experiments_dir = str(_CURRENT_DIR.parent.resolve())
+    original_sys_path = list(sys.path)
+    try:
+        if hide_experiments_package is not None:
+            sys.path[:] = [
+                path for path in sys.path
+                if str(Path(path or ".").resolve()) != experiments_dir
+            ]
+            loaded = sys.modules.get(hide_experiments_package)
+            loaded_file = getattr(loaded, "__file__", None) if loaded is not None else None
+            if loaded_file is not None and str(Path(loaded_file).resolve()).startswith(experiments_dir):
+                del sys.modules[hide_experiments_package]
+
+        file_parent = str(file_path.parent)
+        if file_parent not in sys.path:
+            sys.path.insert(0, file_parent)
+
+        spec = importlib.util.spec_from_file_location(module_name, file_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Could not load {module_name} from {file_path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return getattr(module, function_name)
+    finally:
+        sys.path[:] = original_sys_path
+        
 RunFactory = Callable[[int], Callable[[], Any]]
-
 
 @dataclass(frozen=True)
 class DatasetBenchmarkSpec:
@@ -194,8 +226,9 @@ def microsam_run_factory(*, run_json: Path, input_dir: Path, checkpoint: str = "
             "microsam_run",
             _CURRENT_DIR.parent / "micro_sam" / "ms_run.py",
             "run_inference",
+            hide_experiments_package="micro_sam"
         )
-
+        
         def _run() -> Any:
             return run_inference(
                 run_json=Path(run_json).expanduser().resolve(),

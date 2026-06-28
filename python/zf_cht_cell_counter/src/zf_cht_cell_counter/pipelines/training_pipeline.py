@@ -284,6 +284,14 @@ def cli(args):
     p95_area = None
     patch_height_local = patch_height
     cht_final_dim_local = None ## refinds max cht_final_dim because this does not control model dim
+    gpu_mode = getattr(args, "cht_gpu_mode", "auto")
+    if gpu_mode == "cpu":
+        gpu_enabled = False
+    elif gpu_mode == "gpu":
+        gpu_enabled = True
+    else:
+        gpu_enabled = "auto"
+        
     roi_meta_frames = []
     for t in ("train", "test", "validation"):
         if t == "train" and cfg.hspc.checkpoint_path is not None and med_cell_area is not None:
@@ -318,6 +326,8 @@ def cli(args):
             nd2_rgb_index = args.nd2_rgb_index,
             cht_nd2_chan = args.cht_nd2_chan,
             hspc_nd2_chan = args.hspc_nd2_chan,
+            gpu_enabled=gpu_enabled,
+            cht_worker_count=getattr(args, "cht_worker_count", 1),            
             write_crop_and_rotated=bool(getattr(args, "write_crop_and_rotated", False)),            
         )
 

@@ -11,7 +11,7 @@
 #SBATCH --error=logs/%x_%j.err
 
 # CSV mode (recommended): CSV_FILE must have header
-# STRATEGY,CONDA_ENV,RUN_JSON,INPUT_DIR,DATASET_NAME,INPUT_SCOPE
+# STRATEGY,CONDA_ENV,RUN_JSON,INPUT_DIR,DATASET_NAME,INPUT_SCOPE[,BATCH_SIZES]
 # Then submit one of the dedicated wrappers:
 #   CSV_FILE=/path/to/generalist_benchmarks.csv sbatch benchmark_generalist_latency_from_csv.sh
 #   CSV_FILE=/path/to/generalist_benchmarks.csv sbatch benchmark_generalist_oom_sweep_from_csv.sh
@@ -23,13 +23,14 @@ set -euo pipefail
 
 COMPARISON="${COMPARISON:-both}"
 BATCH_SIZES="${BATCH_SIZES:-1,2,4,8,16,32,64}"
+ALLOW_CSV_BATCH_SIZES="${ALLOW_CSV_BATCH_SIZES:-0}"
 WARMUP_RUNS="${WARMUP_RUNS:-0}"
 REPEAT_RUNS="${REPEAT_RUNS:-1}"
 CHECKPOINT="${CHECKPOINT:-best}"
 STRICT_STRATEGY_CONDA_ENV="${STRICT_STRATEGY_CONDA_ENV:-1}"
 REPO_DIR="${REPO_DIR:-$HOME/xavier_workspace/cellpose_r_modeling}"
 PY_FILE="$REPO_DIR/python/experiments/benchmark_comp/compute_benchmark_runs.py"
-BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/compute_benchmarks}"
+BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/compute_benchmarks_oom_sweep}"
 LOG_DIR="${LOG_DIR:-logs}"
 COPY_INPUTS="${COPY_INPUTS:-1}"
 REFRESH_INPUT_COPY="${REFRESH_INPUT_COPY:-1}"
@@ -108,6 +109,11 @@ _expand_path() {
   eval "printf '%s' \"$raw\""
 }
 
+_normalize_batch_sizes() {
+  local raw="$1"
+  printf '%s' "$raw" | tr ';|' ',,' | sed -E 's/[[:space:]]*,[[:space:]]*/,/g; s/[[:space:]]+/,/g; s/^,+//; s/,+$//; s/,+/,/g'
+}
+
 _resolve_conda_env_for_strategy() {
   local strategy="$1"
   local requested_env="$2"
@@ -181,6 +187,7 @@ _run_one_row() {
   local input_dir="$4"
   local dataset_name="$5"
   local input_scope="$6"
+  local row_batch_sizes="${7:-}"
 
   strategy="$(_expand_path "$strategy")"
   strategy="${strategy//_/-}"
@@ -196,6 +203,12 @@ _run_one_row() {
   input_dir="$(_expand_path "$input_dir")"
   dataset_name="$(_expand_path "$dataset_name")"
   input_scope="$(_expand_path "$input_scope")"
+  row_batch_sizes="$(_expand_path "$row_batch_sizes")"
+  row_batch_sizes="$(_normalize_batch_sizes "$row_batch_sizes")"
+  local effective_batch_sizes="$BATCH_SIZES"
+  if [[ "$ALLOW_CSV_BATCH_SIZES" == "1" && -n "$row_batch_sizes" ]]; then
+    effective_batch_sizes="$row_batch_sizes"
+  fi
 
   local output_dir="${OUTPUT_DIR:-$BASE_OUTPUT_DIR/${strategy}/${dataset_name}/${input_scope}/${COMPARISON}}"
   mkdir -p "$output_dir"
@@ -206,6 +219,7 @@ _run_one_row() {
   echo "[INFO] original_input_dir=${input_dir}"
   echo "[INFO] run_input_dir=${run_input_dir}"
   echo "[INFO] output_dir=${output_dir}"
+  echo "[INFO] batch_sizes=${effective_batch_sizes}"
 
   _set_stardist_gpu_limit_if_needed "$strategy"
 
@@ -222,7 +236,7 @@ _run_one_row() {
     --dataset_name "$dataset_name" \
     --input_scope "$input_scope" \
     --comparison "$COMPARISON" \
-    --batch_sizes "$BATCH_SIZES" \
+    --batch_sizes "$effective_batch_sizes" \
     --checkpoint "$CHECKPOINT" \
     --warmup_runs "$WARMUP_RUNS" \
     --repeat_runs "$REPEAT_RUNS"; then
@@ -234,8 +248,19 @@ _run_one_row() {
 if [[ -n "${CSV_FILE:-}" ]]; then
   CSV_FILE="$(_expand_path "$CSV_FILE")"
   echo "[INFO] running CSV benchmark plan: $CSV_FILE"
-  tail -n +2 "$CSV_FILE" | while IFS=, read -r STRATEGY CONDA_ENV RUN_JSON INPUT_DIR DATASET_NAME INPUT_SCOPE _REST; do
-    _run_one_row "$STRATEGY" "$CONDA_ENV" "$RUN_JSON" "$INPUT_DIR" "$DATASET_NAME" "$INPUT_SCOPE"
+  python - "$CSV_FILE" <<'PY' | while IFS=$'\t' read -r STRATEGY CONDA_ENV RUN_JSON INPUT_DIR DATASET_NAME INPUT_SCOPE ROW_BATCH_SIZES; do
+import csv
+import sys
+fields = ["STRATEGY", "CONDA_ENV", "RUN_JSON", "INPUT_DIR", "DATASET_NAME", "INPUT_SCOPE", "BATCH_SIZES"]
+with open(sys.argv[1], newline="") as handle:
+    reader = csv.DictReader(handle)
+    missing = [field for field in fields[:6] if field not in (reader.fieldnames or [])]
+    if missing:
+        raise SystemExit(f"CSV_FILE is missing required column(s): {', '.join(missing)}")
+    for row in reader:
+        print("\t".join((row.get(field) or "") for field in fields))
+PY
+    _run_one_row "$STRATEGY" "$CONDA_ENV" "$RUN_JSON" "$INPUT_DIR" "$DATASET_NAME" "$INPUT_SCOPE" "$ROW_BATCH_SIZES"
   done
 else
   _run_one_row \

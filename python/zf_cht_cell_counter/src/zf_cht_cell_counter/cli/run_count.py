@@ -281,6 +281,16 @@ def build_parser() -> argparse.ArgumentParser:
         help='GPU usage mode for CHT full-image preprocessing.',
     )
     parser.add_argument(
+        '--cht_worker_count',
+        type=str,
+        default="1",
+        help=(
+            'Worker count for per-image CHT localization/rotation preprocessing. '
+            'Use 1 for serial execution, an integer for CPU worker-pool execution, '
+            'or auto to use a small CPU pool while keeping explicit GPU mode serial.'
+        ),
+    )    
+    parser.add_argument(
         '--crop_rot_bbox_svg_dir',
         type=str,
         default=_env_path("ZF_CROP_ROT_BBOX_SVG_DIR"),

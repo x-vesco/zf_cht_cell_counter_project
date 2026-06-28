@@ -63,7 +63,8 @@ def run_stardist(input_dir: str,
                  final_hw: Optional[int], 
                  scale_factor: Optional[float],
                  local_name: str = "stardist_vers_fluo_finetune",
-                 use_gpu: bool = True):
+                 use_gpu: bool = True,
+                 batch_size: int = 1):
     '''
     args:
       starting_model_name (str): name of stardist starting model (default: 2D_versatile_fluo)
@@ -75,9 +76,11 @@ def run_stardist(input_dir: str,
       comb_df (pd array): instance segmentation dataframe
     '''    
     ## need date 
-    mdy = strftime("%m%d%Y", gmtime()) 
-    ## actual intervals of our epochs                      
-    model_dir = derived.get("model_dir_resolved") or cfg_args.get("model_dir")
+    ## need date
+    mdy = strftime("%m%d%Y", gmtime())
+    ## StarDist inference currently runs one image at a time. ``batch_size`` is
+    ## accepted so benchmark sweeps can share a common interface across models.
+    model_dir = Path(model_dir).expanduser().resolve()
     input_dir = Path(input_dir).expanduser().resolve()
     assert input_dir.exists(), f"INPUT DIR {input_dir} does not exist"
 
@@ -193,7 +196,7 @@ def cli(args: argparse.Namespace) -> int:
 
     derived = bundle.get("derived", {})
     cfg_args = bundle.get("args", {})
-    model_dir = derived.get("model_dir_resolved") or bundle_args.get("model_dir")
+    model_dir = derived.get("model_dir_resolved") or cfg_args.get("model_dir")
     local_name = derived.get("local_name") or cfg_args.get("local_name") or "stardist_vers_fluo_finetune"
     rgb_to_grey = derived.get("rgb_to_grey") or cfg_args.get("rgb_to_grey") or "pick_red"
     final_hw = derived.get("final_hw") if "final_hw" in derived else cfg_args.get("final_hw", 256)
@@ -237,7 +240,6 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.out_dir is None:
         args.out_dir = args.input_dir
-  
     return cli(args)
 
 if __name__ == "__main__":

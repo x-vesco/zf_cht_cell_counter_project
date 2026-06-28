@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional, Union, Tuple, Dict, Any, List
 import numpy as np
 import pandas as pd
+import shutil
 from PIL import Image
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, resolve_model_input_path_from_base
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg
@@ -74,30 +75,34 @@ def assemble_prob_maps(
     else:
         raise ValueError("Need either large_img_filepath or roi_meta['root_name'] for assemble_prob_maps")
 
-    def _patch_idx_for_prediction(name: str, root: str):
-        m = re.fullmatch(rf"{re.escape(root)}_p(\d+)" + re.escape(ext_interest), name)
-        if m is None:
-            return None
-        return int(m.group(1))
+    def _patch_match(name: str, root: str, suffix_pattern: str):
+        #   <root>_p4 / <root>_p04 and <root>_p_04.
+        m = re.fullmatch(rf"{re.escape(root)}_p_?(\d+)" + suffix_pattern, name)
 
     def _patch_idx_for_input(name: str, root: str):
         if is_blocked_model_input_name(name):
             return None
-        m = re.fullmatch(rf"{re.escape(root)}_p(\d+)(?:\.[^.]+)?", name)
-        if m is None:
-            return None
-        return int(m.group(1))
+        return _patch_match(name, root, r"(?:\.[^.]+)?")
 
-    prediction_by_idx = {
-        idx: nm
-        for nm in patch_dir_entries
-        if (idx := _patch_idx_for_prediction(nm, large_img_rootname)) is not None
-    }
-    input_patch_indices = {
-        idx
-        for nm in patch_dir_entries
-        if (idx := _patch_idx_for_input(nm, large_img_rootname)) is not None
-    }
+    prediction_by_idx = {}
+    prediction_stem_by_idx = {}
+    for nm in patch_dir_entries:
+        match = _patch_idx_for_prediction(nm, large_img_rootname)
+        if match is None:
+            continue
+        idx, stem = match
+        prediction_by_idx[idx] = nm
+        prediction_stem_by_idx[idx] = stem
+
+    input_stem_by_idx = {}
+    for nm in patch_dir_entries:
+        match = _patch_idx_for_input(nm, large_img_rootname)
+        if match is None:
+            continue
+        idx, stem = match
+        input_stem_by_idx.setdefault(idx, stem)
+
+    input_patch_indices = set(input_stem_by_idx)
     patch_indices = sorted(input_patch_indices | set(prediction_by_idx))
     missing_prediction_indices = [idx for idx in patch_indices if idx not in prediction_by_idx]
     if missing_prediction_indices:
@@ -157,11 +162,55 @@ def assemble_prob_maps(
     img_nps = [] ## for recreating .pngs
     img_norm_nps = [] ## for loading in images for watershed + fps
 
+    def _candidate_patch_stems(root: str, idx: int) -> list[str]:
+        return [
+            f"{root}_p{idx}",
+            f"{root}_p{idx:02d}",
+            f"{root}_p_{idx}",
+            f"{root}_p_{idx:02d}",
+        ]
+
+    def _copy_patch_inputs_from_source(src_base: str, dst_base: str) -> None:
+        src_path = Path(resolve_model_input_path_from_base(src_base))
+        dst_path = Path(dst_base + src_path.suffix.lower())
+        if not dst_path.exists():
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_path, dst_path)
+        for suffix in ("_seg.npy", "_mask.png", "_mask.npy", "_norm.npy"):
+            sidecar = src_path.with_name(f"{src_path.stem}{suffix}")
+            if sidecar.exists():
+                shutil.copy2(sidecar, Path(f"{dst_base}{suffix}"))
+
+    def _resolve_patch_input_base(patch_stem: str, patch_idx: int) -> str:
+        candidate_stems = []
+        for stem in [patch_stem, input_stem_by_idx.get(patch_idx), *_candidate_patch_stems(large_img_rootname, patch_idx)]:
+            if stem and stem not in candidate_stems:
+                candidate_stems.append(stem)
+
+        for stem in candidate_stems:
+            base = os.path.join(patch_dir, stem)
+            try:
+                resolve_model_input_path_from_base(base)
+                return base
+            except FileNotFoundError:
+                pass
+
+        if large_img_dir is not None:
+            for stem in candidate_stems:
+                src_base = os.path.join(large_img_dir, stem)
+                try:
+                    dst_base = os.path.join(patch_dir, patch_stem)
+                    _copy_patch_inputs_from_source(src_base, dst_base)
+                    return dst_base
+                except FileNotFoundError:
+                    pass
+        return os.path.join(patch_dir, patch_stem)
+      
     for patch_idx in patch_indices:
         pth = prediction_by_idx.get(patch_idx)
-        patch_stem = f"{large_img_rootname}_p{patch_idx}"
+        patch_stem = input_stem_by_idx.get(patch_idx) or prediction_stem_by_idx.get(patch_idx) or f"{large_img_rootname}_p{patch_idx}"
         patch_paths.append(pth if pth is not None else f"{patch_stem}{ext_interest}")
-        patch_base = os.path.join(patch_dir, patch_stem)
+        patch_base = _resolve_patch_input_base(patch_stem, patch_idx)
         img_path = resolve_model_input_path_from_base(patch_base)
         img_np = path_to_np_rgbconv(
             path=img_path,
