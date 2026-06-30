@@ -185,7 +185,7 @@ def _link_or_copy(src: str | os.PathLike, dst: str | os.PathLike) -> None:
     """Create dst by hardlinking src when possible; fallback to copy2."""
     src = Path(src).expanduser()
     dst = Path(dst).expanduser()
-    if dst.exists():
+    if dst.exists() or dst.is_symlink():
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:

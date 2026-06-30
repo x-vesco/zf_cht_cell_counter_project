@@ -94,10 +94,9 @@ class GeneralistModelSpec:
     checkpoint: str = "best"
 
 
-def normalize_batch_sizes(batch_sizes: Iterable[int]) -> list[int]:
-    """Return sorted unique positive batch sizes."""
-
-    values = sorted({int(bs) for bs in batch_sizes if int(bs) > 0})
+def normalize_batch_sizes(batch_sizes: Iterable[int], *, descending: bool = False) -> list[int]:
+    """Return unique positive batch sizes in ascending or descending order."""
+    values = sorted({int(bs) for bs in batch_sizes if int(bs) > 0}, reverse=descending)
     if not values:
         raise ValueError("At least one positive batch size is required.")
     return values
@@ -196,7 +195,8 @@ def stardist_run_factory(*, run_json: Path, input_dir: Path) -> RunFactory:
     """Create a callable factory for StarDist.
 
     The current StarDist inference function is per image/tiled; ``batch_size`` is
-    accepted for table consistency and recorded as requested/effective metadata.
+    interpreted as a multiplier for ``model._guess_n_tiles(img)`` so benchmark
+    sweeps can explore memory/speed trade-offs in tiled prediction.
     """
 
     def _factory(batch_size: int) -> Callable[[], Any]:
@@ -460,13 +460,15 @@ def benchmark_main_latency_per_image(
     output_csv: Path,
     output_json: Optional[Path] = None,
     benchmark_config: Optional[InferenceBenchmarkConfig] = None,
+    internal_batch_size: int = 1,    
     notes: Optional[str] = None,
 ) -> InferenceBenchmarkResult:
-    """Measure the defensible main comparison: batch-size-1 full-pipeline latency.
-
-    The supplied ``run_fn`` should include preprocessing, model inference,
-    post-processing, and final segmentation/count writing.  The resulting
-    ``ms_per_input`` is latency per original full image/embryo.
+    """Measure single-image full-pipeline latency.
+    The supplied ``run_fn`` should process images one at a time while using the
+    requested method-specific internal batch size (for example Cellpose eval
+    patch batch size or micro-SAM embedding/tile batch size). The resulting
+    ``ms_per_input`` is latency per original full image/embryo, not a parallel
+    image-batch latency.
     """
 
     cfg = benchmark_config or InferenceBenchmarkConfig(warmup_runs=0, repeat_runs=1)
@@ -476,14 +478,64 @@ def benchmark_main_latency_per_image(
         stage="full_pipeline_latency",
         input_scope="full_pipeline",
         n_inputs=int(n_full_images),
-        batch_size=1,
+        batch_size=int(internal_batch_size),
         output_path=output_csv,
         config=cfg,
-        notes=f"main=batch_size_1_full_pipeline; dataset={dataset_name}; {notes or ''}".strip(),
-    )
+        notes=f"main=single_image_latency; internal_batch_size={int(internal_batch_size)}; dataset={dataset_name}; {notes or ''}".strip(),    )
     write_benchmark_table([row], out_csv=output_csv, out_json=output_json)
     return row
 
+def benchmark_single_image_latency_sweep(
+    *,
+    run_factory: RunFactory,
+    strategy: str,
+    dataset_name: str,
+    input_dir: Path,
+    batch_sizes: Iterable[int],
+    output_csv: Path,
+    output_json: Optional[Path] = None,
+    input_scope: str = "patches",
+    benchmark_config: Optional[InferenceBenchmarkConfig] = None,
+    stop_on_oom: bool = True,
+    notes: Optional[str] = None,
+) -> list[InferenceBenchmarkResult]:
+    """Sweep method-specific internal batch sizes for single-image latency.
+
+    Each run function is expected to process images one at a time unless its
+    model-specific runner is explicitly configured otherwise. The recorded
+    ``batch_size`` is the internal tile/eval/embedding batch size, not
+    necessarily a parallel image count.
+    """
+
+    rows: list[InferenceBenchmarkResult] = []
+    n_inputs = count_model_inputs(input_dir)
+    cfg = benchmark_config or InferenceBenchmarkConfig(warmup_runs=0, repeat_runs=1)
+    for batch_size in normalize_batch_sizes(batch_sizes):
+        try:
+            row, _ = benchmark_existing_segmentation_run(
+                run_fn=run_factory(batch_size),
+                model_name=strategy,
+                stage="single_image_latency",
+                input_scope=input_scope,
+                n_inputs=n_inputs,
+                batch_size=int(batch_size),
+                output_path=output_csv,
+                config=cfg,
+                notes=(
+                    f"main=single_image_latency_sweep; internal_batch_size={int(batch_size)}; "
+                    f"dataset={dataset_name}; {notes or ''}"
+                ).strip(),
+            )
+        except RuntimeError as exc:
+            if stop_on_oom and is_out_of_memory_error(exc):
+                if strategy.strip().lower().replace("_", "-") == "stardist":
+                    continue              
+                break
+            raise
+        rows.append(row)
+
+    write_benchmark_table(rows, out_csv=output_csv, out_json=output_json)
+    return rows
 
 def benchmark_supplementary_throughput_sweep(
     *,
@@ -498,18 +550,24 @@ def benchmark_supplementary_throughput_sweep(
     input_scope: str = "patches",
     benchmark_config: Optional[InferenceBenchmarkConfig] = None,
     stop_on_oom: bool = True,
+    descending: bool = True,
+    stop_when_descending_speed_plateaus: bool = True,
+    min_throughput_improvement_fraction: float = 0.0,    
     notes: Optional[str] = None,
 ) -> list[InferenceBenchmarkResult]:
     """Run the supplementary practical throughput sweep and stop at OOM.
-
-    This answers: if hundreds of embryos are processed on the same GPU, which
-    method finishes fastest and what peak VRAM does that fastest stable run use?
+    By default, larger batch sizes are tried first; OOMs are skipped until the
+    first stable batch size, then plateau stopping can stop after a smaller
+    stable batch fails to improve throughput. Set ``descending=False`` to use
+    the legacy ascending order that stops at the first OOM.
     """
 
     rows: list[InferenceBenchmarkResult] = []
     n_inputs = count_model_inputs(input_dir)
     cfg = benchmark_config or InferenceBenchmarkConfig(warmup_runs=0, repeat_runs=1)
-    for batch_size in normalize_batch_sizes(batch_sizes):
+    best_throughput: Optional[float] = None
+    min_improvement = max(float(min_throughput_improvement_fraction), 0.0)
+    for batch_size in normalize_batch_sizes(batch_sizes, descending=descending):
         try:
             row, _ = benchmark_existing_segmentation_run(
                 run_fn=run_factory(batch_size),
@@ -524,10 +582,18 @@ def benchmark_supplementary_throughput_sweep(
             )
         except RuntimeError as exc:
             if stop_on_oom and is_out_of_memory_error(exc):
+                if descending:
+                    continue              
                 break
             raise
         rows.append(row)
-
+        throughput = row.throughput_inputs_per_s
+        if throughput is not None:
+            if best_throughput is not None and descending and stop_when_descending_speed_plateaus:
+                required = best_throughput * (1.0 + min_improvement)
+                if throughput <= required:
+                    break
+            best_throughput = max(best_throughput if best_throughput is not None else throughput, throughput)
     write_benchmark_table(rows, out_csv=output_csv, out_json=output_json)
     return rows
 
@@ -545,6 +611,28 @@ def select_fastest_stable_row(rows: Sequence[InferenceBenchmarkResult]) -> Optio
         ),
     )
 
+def select_highest_stable_batch_row(rows: Sequence[InferenceBenchmarkResult]) -> Optional[InferenceBenchmarkResult]:
+    """Select the completed row with the largest recorded batch size."""
+
+    valid_rows = [row for row in rows if row.batch_size is not None]
+    if not valid_rows:
+        return None
+    return max(valid_rows, key=lambda row: (int(row.batch_size or 0), row.throughput_inputs_per_s or -1.0))
+
+
+def write_highest_stable_batch_summary(
+    *,
+    rows: Sequence[InferenceBenchmarkResult],
+    out_csv: Path,
+    out_json: Optional[Path] = None,
+) -> Optional[InferenceBenchmarkResult]:
+    """Write a one-row summary for the highest completed batch-size setting."""
+
+    highest = select_highest_stable_batch_row(rows)
+    if highest is None:
+        return None
+    write_benchmark_table([highest], out_csv=out_csv, out_json=out_json)
+    return highest
 
 def write_fastest_stable_summary(
     *,
@@ -571,12 +659,12 @@ def run_generalist_main_and_supplementary(
     throughput_input_dir: Optional[Path] = None,
     batch_sizes: Iterable[int] = (1, 2, 4, 8, 16, 32, 64),
     benchmark_config: Optional[InferenceBenchmarkConfig] = None,
+    main_internal_batch_size: int = 1,    
 ) -> dict[str, Any]:
     """Run both requested comparisons for one generalist method.
-
-    Main comparison uses batch size 1 and expects ``full_pipeline_run_factory(1)``
-    to include preprocessing, segmentation, post-processing, and final count
-    writing. Supplementary comparison sweeps batch sizes on the selected model
+    Main comparison processes images one at a time and records the
+    method-specific internal batch size used by ``full_pipeline_run_factory``.
+    Supplementary comparison sweeps internal batch sizes on the selected model
     input directory, typically the generated patch directory.
     """
 
@@ -585,16 +673,18 @@ def run_generalist_main_and_supplementary(
     output_dir.mkdir(parents=True, exist_ok=True)
     if n_full_images is None:
         n_full_images = count_model_inputs(dataset.full_img_dir)
-    main_csv = output_dir / f"{dataset.name}_{strategy}_main_latency_b1.csv"
-    main_json = output_dir / f"{dataset.name}_{strategy}_main_latency_b1.json"
+    main_internal_batch_size = max(1, int(main_internal_batch_size))
+    main_csv = output_dir / f"{dataset.name}_{strategy}_single_image_latency_internal_b{main_internal_batch_size}.csv"
+    main_json = output_dir / f"{dataset.name}_{strategy}_single_image_latency_internal_b{main_internal_batch_size}.json"
     main_row = benchmark_main_latency_per_image(
-        run_fn=full_pipeline_run_factory(1),
+        run_fn=full_pipeline_run_factory(main_internal_batch_size),
         strategy=strategy,
         dataset_name=dataset.name,
         n_full_images=int(n_full_images),
         output_csv=main_csv,
         output_json=main_json,
         benchmark_config=benchmark_config,
+        internal_batch_size=main_internal_batch_size,        
     )
 
     sweep_rows: list[InferenceBenchmarkResult] = []
@@ -661,6 +751,7 @@ def run_generalist_benchmark_cli(args: Any) -> dict[str, Any]:
         warmup_runs=int(args.warmup_runs),
         repeat_runs=int(args.repeat_runs),
         synchronize_cuda=not bool(args.no_cuda_sync),
+        collect_gpu_with_tensorflow=not bool(args.no_tensorflow_gpu_memory),        
     )
     factory = generalist_factory_for_strategy(
         strategy=strategy,
@@ -671,24 +762,39 @@ def run_generalist_benchmark_cli(args: Any) -> dict[str, Any]:
 
     results: dict[str, Any] = {}
     if args.comparison in {"main", "both"}:
-        count_csv = output_dir / f"{dataset_name}_{strategy}_{input_scope}_main_counts.csv"
-        main_run = wrap_with_final_count_output(
-            run_fn=factory(1),
-            instance_dir=input_dir,
-            count_csv=count_csv,
-        )
-        n_images = int(args.n_full_images) if args.n_full_images is not None else count_model_inputs(input_dir)
-        results["main"] = benchmark_main_latency_per_image(
-            run_fn=main_run,
+        def main_latency_run_factory(batch_size: int) -> Callable[[], Any]:
+            return wrap_with_final_count_output(
+                run_fn=factory(batch_size),
+                instance_dir=input_dir,
+                count_csv=output_dir / f"{dataset_name}_{strategy}_{input_scope}_main_counts_internal_b{int(batch_size)}.csv",
+            )
+
+        main_rows = benchmark_single_image_latency_sweep(
+            run_factory=main_latency_run_factory,
             strategy=strategy,
             dataset_name=dataset_name,
-            n_full_images=n_images,
-            output_csv=output_dir / f"{dataset_name}_{strategy}_{input_scope}_main_latency_b1.csv",
-            output_json=output_dir / f"{dataset_name}_{strategy}_{input_scope}_main_latency_b1.json",
+            input_dir=input_dir,
+            batch_sizes=batch_sizes,
+            output_csv=output_dir / f"{dataset_name}_{strategy}_{input_scope}_single_image_latency_sweep.csv",
+            output_json=output_dir / f"{dataset_name}_{strategy}_{input_scope}_single_image_latency_sweep.json",
+            input_scope=input_scope,            
             benchmark_config=bench_cfg,
+            stop_on_oom=not bool(args.no_stop_on_oom),            
             notes=f"input_scope={input_scope}; includes final *_inst.npy count CSV writing",
         )
 
+        results["main"] = main_rows
+        results["main_fastest_stable"] = write_fastest_stable_summary(
+            rows=main_rows,
+            out_csv=output_dir / f"{dataset_name}_{strategy}_{input_scope}_single_image_latency_fastest_stable.csv",
+            out_json=output_dir / f"{dataset_name}_{strategy}_{input_scope}_single_image_latency_fastest_stable.json",
+        )
+        results["main_highest_stable_batch"] = write_highest_stable_batch_summary(
+            rows=main_rows,
+            out_csv=output_dir / f"{dataset_name}_{strategy}_{input_scope}_single_image_latency_highest_stable_batch.csv",
+            out_json=output_dir / f"{dataset_name}_{strategy}_{input_scope}_single_image_latency_highest_stable_batch.json",
+        )
+        
     if args.comparison in {"throughput", "both"}:
         sweep_rows = benchmark_supplementary_throughput_sweep(
             run_factory=factory,
@@ -702,6 +808,9 @@ def run_generalist_benchmark_cli(args: Any) -> dict[str, Any]:
             input_scope=input_scope,
             benchmark_config=bench_cfg,
             stop_on_oom=not bool(args.no_stop_on_oom),
+            descending=not bool(getattr(args, "ascending_batch_sweep", False)),
+            stop_when_descending_speed_plateaus=not bool(getattr(args, "no_stop_when_descending_speed_plateaus", False)),
+            min_throughput_improvement_fraction=float(args.min_throughput_improvement_fraction),            
         )
         results["throughput"] = sweep_rows
         results["fastest_stable"] = write_fastest_stable_summary(
@@ -717,7 +826,7 @@ def build_parser() -> Any:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Run generalist compute benchmarks: main batch-size-1 latency and/or throughput sweep."
+        description="Run generalist compute benchmarks: single-image latency sweeps and/or internal-batch throughput sweeps."
     )
     parser.add_argument("--strategy", required=True, choices=["cellpose-sam", "stardist", "microsam", "micro-sam"])
     parser.add_argument("--run_json", required=True, help="Run config JSON for the selected model.")
@@ -732,9 +841,12 @@ def build_parser() -> Any:
     parser.add_argument("--warmup_runs", type=int, default=0)
     parser.add_argument("--repeat_runs", type=int, default=1)
     parser.add_argument("--no_cuda_sync", action="store_true")
+    parser.add_argument("--no_tensorflow_gpu_memory", action="store_true", help="Disable TensorFlow get_memory_info peak GPU memory collection for StarDist.")    
     parser.add_argument("--no_stop_on_oom", action="store_true")
+    parser.add_argument("--ascending_batch_sweep", action="store_true", help="Use the legacy smallest-to-largest throughput sweep and stop at the first OOM.")
+    parser.add_argument("--no_stop_when_descending_speed_plateaus", action="store_true", help="In the default descending sweep, keep testing smaller stable batch sizes even if throughput does not improve.")
+    parser.add_argument("--min_throughput_improvement_fraction", type=float, default=0.0, help="Minimum fractional throughput gain required to continue the default descending plateau sweep.")    
     return parser
-
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()

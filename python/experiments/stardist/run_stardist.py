@@ -40,6 +40,23 @@ from benchmark_comp.benchmark_utils import (
   
 STARDIST_MIN_EDGE = 32
 
+def scale_n_tiles_for_batch_factor(n_tiles, batch_factor: int, n_dim: int):
+    """Scale StarDist n_tiles as if train_batch_size increased by batch_factor.
+
+    StarDist guesses tiles as ceil(size / (patch_size * train_batch_size **
+    (1 / n_dim))).  For an OOM/capacity sweep, ``batch_factor`` is treated as
+    a relative increase in that batch-size term, so spatial tile counts shrink
+    by batch_factor ** (1 / n_dim).  The resulting n_tiles values remain
+    positive integers for ``predict_instances``.
+    """
+    batch_factor = max(1, int(batch_factor))
+    root = float(batch_factor) ** (1.0 / float(max(1, int(n_dim))))
+    def _scale_one(tile):
+        return max(1, int(np.ceil(float(tile) / root)))
+    if isinstance(n_tiles, int):
+        return _scale_one(n_tiles)
+    return tuple(_scale_one(tile) for tile in n_tiles)
+  
 def pad_image_to_min_edge(img: np.ndarray, min_edge: int = STARDIST_MIN_EDGE):
     """Pad a 2D/HWC image to StarDist's minimum edge, returning crop slices."""
     h, w = img.shape[:2]
@@ -84,6 +101,7 @@ def run_stardist(input_dir: str,
     input_dir = Path(input_dir).expanduser().resolve()
     assert input_dir.exists(), f"INPUT DIR {input_dir} does not exist"
 
+    n_tiles_factor = max(1, int(batch_size))
     record = start_inference_record(
         model_name="stardist",
         input_dir=input_dir,
@@ -92,6 +110,7 @@ def run_stardist(input_dir: str,
             "local_name": local_name,
             "batch_size": int(batch_size),
             "effective_batch_size": 1,
+            "stardist_n_tiles_batch_factor": n_tiles_factor,            
             "use_gpu": bool(use_gpu),
         },
     )
@@ -119,10 +138,17 @@ def run_stardist(input_dir: str,
         stem = Path(root).stem
         padded_img, crop_slices = pad_image_to_min_edge(img)
         
+        guessed_n_tiles = model._guess_n_tiles(padded_img)
+        n_tiles = scale_n_tiles_for_batch_factor(
+            guessed_n_tiles,
+            batch_factor=n_tiles_factor,
+            n_dim=int(getattr(model.config, "n_dim", 2)),
+        )
+        print(f"[INFO] StarDist {stem}: guessed_n_tiles={guessed_n_tiles}, n_tiles_batch_factor={n_tiles_factor}, n_tiles={n_tiles}")        
         pred_padded, _ = model.predict_instances(
             padded_img,
-            n_tiles=model._guess_n_tiles(padded_img),
-            show_tile_progress=False
+            n_tiles=n_tiles,
+            show_tile_progress=False,
             )
         pred = pred_padded[crop_slices]
 
@@ -184,9 +210,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional override output dir. Default: input_dir"
     )
-    parser.add_argument("--batch_size", type=int, default=1, help="Accepted for benchmark sweeps; current StarDist path predicts one image at a time.")    
+    parser.add_argument("--batch_size", type=int, default=1, help="StarDist relative batch factor around model._guess_n_tiles(img); larger values use fewer/larger tiles.")    
     return parser
-  
+
 def cli(args: argparse.Namespace) -> int:
     run_cfg_path = Path(args.run_json).expanduser().resolve()
     bundle = load_run_bundle(run_cfg_path)

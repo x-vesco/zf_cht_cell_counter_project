@@ -76,9 +76,16 @@ def assemble_prob_maps(
         raise ValueError("Need either large_img_filepath or roi_meta['root_name'] for assemble_prob_maps")
 
     def _patch_match(name: str, root: str, suffix_pattern: str):
-        #   <root>_p4 / <root>_p04 and <root>_p_04.
-        m = re.fullmatch(rf"{re.escape(root)}_p_?(\d+)" + suffix_pattern, name)
+        # Match <root>_p4 / <root>_p04 / <root>_p_04 and return
+        # (numeric patch index, patch stem without the prediction/input suffix).
+        m = re.fullmatch(rf"({re.escape(root)}_p_?([0-9]+))" + suffix_pattern, name)
+        if m is None:
+            return None
+        return int(m.group(2)), m.group(1)
 
+    def _patch_idx_for_prediction(name: str, root: str):
+        return _patch_match(name, root, re.escape(ext_interest))
+      
     def _patch_idx_for_input(name: str, root: str):
         if is_blocked_model_input_name(name):
             return None

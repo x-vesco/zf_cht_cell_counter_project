@@ -143,15 +143,19 @@ _set_stardist_gpu_limit_if_needed() {
     unset STARDIST_GPU_MEMORY_LIMIT_MB || true
     return 0
   fi
-  local total_mib
-  total_mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d ' ')"
-  if [[ -z "$total_mib" ]]; then
-    echo "[WARN] Could not query GPU memory for StarDist; leaving STARDIST_GPU_MEMORY_LIMIT_MB unset." >&2
+  local physical_total_mib reference_total_mib
+  physical_total_mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d ' ')"
+  reference_total_mib="${STARDIST_GPU_REFERENCE_TOTAL_MB:-48000}"
+  if [[ -z "$physical_total_mib" ]]; then
+    echo "[WARN] Could not query GPU memory for StarDist; using reference total ${reference_total_mib} MB." >&2
+  fi
+  if ! [[ "$reference_total_mib" =~ ^[0-9]+$ && "$reference_total_mib" -gt 0 ]]; then
+    echo "[WARN] Invalid STARDIST_GPU_REFERENCE_TOTAL_MB=${reference_total_mib}; leaving STARDIST_GPU_MEMORY_LIMIT_MB unset." >&2
     unset STARDIST_GPU_MEMORY_LIMIT_MB || true
     return 0
   fi
-  export STARDIST_GPU_MEMORY_LIMIT_MB="$(( total_mib * 8 / 10 ))"
-  echo "[INFO] StarDist GPU memory limit set to ${STARDIST_GPU_MEMORY_LIMIT_MB} MB (80% of ${total_mib} MB)."
+  export STARDIST_GPU_MEMORY_LIMIT_MB="$(( reference_total_mib * 8 / 10 ))"
+  echo "[INFO] StarDist GPU memory limit set to ${STARDIST_GPU_MEMORY_LIMIT_MB} MB (80% of ${reference_total_mib} MB reference; physical GPU reports ${physical_total_mib:-unknown} MB)."
 }
 
 _prepare_input_dir() {
@@ -208,6 +212,9 @@ _run_one_row() {
   local effective_batch_sizes="$BATCH_SIZES"
   if [[ "$ALLOW_CSV_BATCH_SIZES" == "1" && -n "$row_batch_sizes" ]]; then
     effective_batch_sizes="$row_batch_sizes"
+  fi
+  if [[ "$COMPARISON" == "throughput" && "$strategy" == "stardist" ]]; then
+    echo "[INFO] strategy=${strategy} interprets BATCH_SIZES as StarDist n_tiles multipliers around model._guess_n_tiles(img)."
   fi
 
   local output_dir="${OUTPUT_DIR:-$BASE_OUTPUT_DIR/${strategy}/${dataset_name}/${input_scope}/${COMPARISON}}"

@@ -102,6 +102,37 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Optional reproducible manifest config JSON with keys like hspc/cht/between/large/cutoff(s)/cutoff_manifest_json.')    
     parser.add_argument('--batch_size', type=int, default=1,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
+    parser.add_argument(
+        '--benchmark_compute',
+        action='store_true',
+        help='Record compute timing rows for production run_count U-Net stages.',
+    )
+    parser.add_argument(
+        '--benchmark_name',
+        type=str,
+        default='run_count_compute_benchmark',
+        help='Output basename for --benchmark_compute CSV/JSON written in inf_dir.',
+    )
+    parser.add_argument(
+        '--benchmark_stages',
+        type=str,
+        choices=['all', 'cht', 'hspc'],
+        default='all',
+        help=(
+            'Limit --benchmark_compute to selected production U-Net stage(s). '
+            'Use hspc with an inf_dir that already contains CHT-derived patches to '
+            'avoid rerunning cht_patching.py during batch-size probes.'
+        ),
+    )
+    parser.add_argument(
+        '--skip_cht_patching',
+        action='store_true',
+        help=(
+            'In --mode full, reuse existing patches/crop_and_rotated outputs in inf_dir '
+            'instead of calling cht_patching.py. Intended for HSPC batch-size benchmarking '
+            'after preprocessing has already populated inf_dir.'
+        ),
+    ) 
     parser.add_argument('--cht_nd2_chan', type=str, default="R", choices = ["R", "G", "B", "GREY"], 
                         help='Channel Color ["R" (red), "G" (green), "B" (blue), or GREY] for .nd2 files for CHT tissue reporting transgene')
     parser.add_argument('--hspc_nd2_chan', type=str, default="G", choices = ["R", "G", "B", "GREY"], 
@@ -480,8 +511,12 @@ def cli(args: argparse.Namespace) -> int:
             ),
         )
 
+    benchmark_stage = getattr(args, 'benchmark_stages', 'all')
+    run_cht_stage = benchmark_stage in {'all', 'cht'}
+    run_hspc_stage = benchmark_stage in {'all', 'hspc'}
+    
     tf_dict, parse_var_df, tf_df, config_df = resolve_image_selection(args, img_dir, inf_dir)
-    if not args.keep_existing_cht_masks:
+    if run_cht_stage and not args.keep_existing_cht_masks:
         removed_masks = clear_existing_cht_masks(inf_dir)
         if removed_masks > 0:
             print(f"Removed {removed_masks} existing *_mask.png/*_mask.npy files before CHT inference.")
@@ -497,7 +532,7 @@ def cli(args: argparse.Namespace) -> int:
     
     # run CHT segmentation
     input_count = len(_collect_model_input_paths(inf_dir))
-    if args.benchmark_compute:
+    if run_cht_stage and args.benchmark_compute:
         row, _ = benchmark_inference_callable(
             run_fn=lambda: run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt),
             strategy='u-net',
@@ -509,11 +544,15 @@ def cli(args: argparse.Namespace) -> int:
             notes='Production run_count CHT U-Net pass; repeat_runs=1 to avoid rewriting pipeline outputs.',
         )
         benchmark_rows.append(row)
-    else:
+    elif run_cht_stage:
         run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
+    else:
+        print('Skipping CHT segmentation because --benchmark_stages=hspc was requested.')
         
     if args.mode == "full":
-        if args.benchmark_compute:
+        if getattr(args, 'skip_cht_patching', False) or (args.benchmark_compute and benchmark_stage == 'hspc'):
+            print('Skipping CHT crop/rotate/patch preprocessing; reusing existing patches in inf_dir.')
+        elif args.benchmark_compute:            
             row, rt = benchmark_inference_callable(
                 run_fn=lambda: build_patches_for_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt),
                 strategy='u-net',
@@ -531,7 +570,10 @@ def cli(args: argparse.Namespace) -> int:
         patch_dirs = [p for p in inf_dir.rglob('patches') if p.is_dir()]
         patch_count = sum(len(_collect_model_input_paths(p)) for p in patch_dirs)
 
-        if args.benchmark_compute:
+        if not run_hspc_stage:
+            combined_df = None
+            print('Skipping HSPC segmentation because --benchmark_stages=cht was requested.')
+        elif args.benchmark_compute:
             row, combined_df = benchmark_inference_callable(
                 run_fn=lambda: run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df),
                 strategy='u-net',
@@ -546,16 +588,17 @@ def cli(args: argparse.Namespace) -> int:
         else:
             combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df)
         
-        combined_df, exp_var = finalize_and_export_cellcounts(
-            combined_df=combined_df,
-            inf_dir=inf_dir,
-            date_mm_dd_yyyy=date_mm_dd_yyyy,
-            img_dir=img_dir,
-            specify_images=args.specify_images,
-            parse_var_df=parse_var_df,
-            tf_df=tf_df,
-            config_df=config_df,
-        )
+        if combined_df is not None:
+            combined_df, exp_var = finalize_and_export_cellcounts(
+                combined_df=combined_df,
+                inf_dir=inf_dir,
+                date_mm_dd_yyyy=date_mm_dd_yyyy,
+                img_dir=img_dir,
+                specify_images=args.specify_images,
+                parse_var_df=parse_var_df,
+                tf_df=tf_df,
+                config_df=config_df,
+            )
     
         if args.roi_dir is not None:
             roi_dir = Path(args.roi_dir).expanduser().resolve()

@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import sys
 import platform
 import subprocess
 import time
@@ -407,7 +408,7 @@ class InferenceBenchmarkConfig:
     synchronize_cuda: bool = True
     empty_cuda_cache: bool = False
     collect_gpu_with_nvidia_smi: bool = True
-
+    collect_gpu_with_tensorflow: bool = True
 
 @dataclass
 class InferenceBenchmarkResult:
@@ -511,6 +512,85 @@ def _query_nvidia_smi_for_current_process() -> tuple[Optional[str], Optional[flo
     except (ValueError, IndexError):
         return gpu_name, None, "unavailable"
 
+def _tensorflow_gpu_memory_enabled(strategy: str, enabled: bool) -> bool:
+    if not enabled:
+        return False
+    env_value = os.getenv("ZF_COLLECT_TENSORFLOW_GPU_MEMORY", "").strip().lower()
+    if env_value in {"0", "false", "no", "n"}:
+        return False
+    if env_value in {"1", "true", "yes", "y"}:
+        return True
+    return strategy.strip().lower().replace("_", "-") == "stardist"
+
+
+def _loaded_tensorflow_module() -> Any:
+    """Return the already-loaded TensorFlow module without importing it."""
+
+    return sys.modules.get("tensorflow")
+
+
+def _tensorflow_gpu_memory_device(tf_module: Any) -> Optional[str]:
+    device_name = os.getenv("ZF_TENSORFLOW_GPU_MEMORY_DEVICE", "GPU:0").strip()
+    logical_gpus = tf_module.config.list_logical_devices("GPU")
+    if not logical_gpus:
+        return None
+    available_names = {device.name for device in logical_gpus}
+    full_name = f"/device:{device_name}" if not device_name.startswith("/device:") else device_name
+    if full_name in available_names:
+        return device_name
+    return logical_gpus[0].name.replace("/device:", "")
+
+
+def _safe_tensorflow_reset_memory_stats(strategy: str, enabled: bool) -> Optional[str]:
+    """Best-effort reset for TensorFlow peak memory stats when TF is loaded."""
+
+    if not _tensorflow_gpu_memory_enabled(strategy, enabled):
+        return None
+    tf_module = _loaded_tensorflow_module()
+    if tf_module is None:
+        return "tensorflow_not_loaded"
+    experimental = getattr(tf_module.config, "experimental", None)
+    if experimental is None or not hasattr(experimental, "reset_memory_stats"):
+        return "tensorflow_reset_memory_stats_unavailable"
+    device = _tensorflow_gpu_memory_device(tf_module)
+    if device is None:
+        return "tensorflow_no_gpu"
+    try:
+        experimental.reset_memory_stats(device)
+    except (ValueError, RuntimeError) as exc:
+        return f"tensorflow_reset_memory_stats_unavailable:{type(exc).__name__}"
+    return "tensorflow_reset_memory_stats"
+
+
+def _query_tensorflow_peak_gpu_memory_gb(strategy: str, enabled: bool) -> tuple[Optional[float], Optional[str]]:
+    """Return TensorFlow peak GPU memory in GB when available.
+
+    TensorFlow exposes current/peak allocator bytes via
+    ``tf.config.experimental.get_memory_info``. This is the closest analogue to
+    PyTorch's allocated peak for StarDist; TensorFlow does not expose a direct
+    reserved-memory counterpart here, so callers should keep reserved memory as
+    ``None`` and use nvidia-smi for process-level VRAM.
+    """
+
+    if not _tensorflow_gpu_memory_enabled(strategy, enabled):
+        return None, None
+    tf_module = _loaded_tensorflow_module()
+    if tf_module is None:
+        return None, "tensorflow_not_loaded"
+    experimental = getattr(tf_module.config, "experimental", None)
+    if experimental is None or not hasattr(experimental, "get_memory_info"):
+        return None, "tensorflow_get_memory_info_unavailable"
+    device = _tensorflow_gpu_memory_device(tf_module)
+    if device is None:
+        return None, "tensorflow_no_gpu"
+    try:
+        info = experimental.get_memory_info(device)
+    except (ValueError, RuntimeError) as exc:
+        return None, f"tensorflow_get_memory_info_unavailable:{type(exc).__name__}"
+    peak_bytes = info.get("peak")
+    if peak_bytes is None:
+        return None, "tensorflow_peak_unavailable"
+    return float(peak_bytes) / (1024.0 ** 3), "tensorflow_get_memory_info_peak"
 
 def benchmark_inference_callable(
     *,
@@ -560,10 +640,14 @@ def benchmark_inference_callable(
     last_output: Any = None
     peak_cpu_bytes = 0
     peak_smi_gb: Optional[float] = None
+    peak_tensorflow_gb: Optional[float] = None    
     gpu_name_smi: Optional[str] = None
     gpu_query_note: Optional[str] = None
 
     _safe_cuda_reset(empty_cache=bool(cfg.empty_cuda_cache))
+    tf_reset_note = _safe_tensorflow_reset_memory_stats(strategy, bool(cfg.collect_gpu_with_tensorflow))
+    if tf_reset_note is not None:
+        gpu_query_note = tf_reset_note    
     for _ in range(repeat_runs):
         _cuda_sync_if_needed(cfg.synchronize_cuda)
         start_wall = time.perf_counter()
@@ -577,7 +661,12 @@ def benchmark_inference_callable(
             gpu_name_smi, smi_gb, gpu_query_note = _query_nvidia_smi_for_current_process()
             if smi_gb is not None:
                 peak_smi_gb = max(peak_smi_gb or 0.0, smi_gb)
-
+        tf_peak_gb, tf_note = _query_tensorflow_peak_gpu_memory_gb(strategy, bool(cfg.collect_gpu_with_tensorflow))
+        if tf_peak_gb is not None:
+            peak_tensorflow_gb = max(peak_tensorflow_gb or 0.0, tf_peak_gb)
+        if tf_note is not None:
+            gpu_query_note = f"{gpu_query_note};{tf_note}" if gpu_query_note else tf_note
+            
     wall_arr = list(map(float, wall_times))
     cpu_arr = list(map(float, cpu_times))
     mean_wall = sum(wall_arr) / len(wall_arr)
@@ -595,7 +684,9 @@ def benchmark_inference_callable(
         gpu_name = torch.cuda.get_device_name(dev)
         peak_alloc_gb = float(torch.cuda.max_memory_allocated(dev)) / (1024.0 ** 3)
         peak_reserved_gb = float(torch.cuda.max_memory_reserved(dev)) / (1024.0 ** 3)
-
+    if peak_tensorflow_gb is not None and (strategy.strip().lower().replace("_", "-") == "stardist" or peak_alloc_gb is None):
+        peak_alloc_gb = peak_tensorflow_gb
+        
     result = InferenceBenchmarkResult(
         strategy=str(strategy),
         stage=str(stage),
@@ -623,7 +714,6 @@ def benchmark_inference_callable(
         notes=notes,
     )
     return result, last_output
-
 
 def benchmark_existing_segmentation_run(
     *,

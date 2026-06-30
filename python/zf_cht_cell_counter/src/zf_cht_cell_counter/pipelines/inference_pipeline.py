@@ -16,7 +16,11 @@ from zf_cht_cell_counter.postproc.assemble import (
 )
 
 from zf_cht_cell_counter.deployed_loops.run import run_unet, run_split_cht_unet
-from zf_cht_cell_counter.utils.file_io import copy_new_dir, copy_new_dir_filewise
+from zf_cht_cell_counter.utils.file_io import (
+    copy_new_dir, 
+    copy_new_dir_filewise,
+    _collect_model_input_paths
+)
 from zf_cht_cell_counter.training.weight_adj_area import resize_patch_height_by_cell
 
 from zf_cht_cell_counter.config.model_setup import load_pipeline_cfg
@@ -150,7 +154,7 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
         output_path=inf_dir,
         aug_type=cfg.cht.aug_type,
         rgb_to_grey=cfg.cht.rgb_to_grey,
-        batch_size=args.batch_size,
+        batch_size=args.batch_size, 
         fract_cell_threshold=0.7,
         mask_type="tail",
         implementation=cfg.cht.architecture,
@@ -180,7 +184,8 @@ def run_hspc_for_split(
     rt: dict[str, Any],
     roi_meta_df: Optional[pd.DataFrame],
     args,
-    ) -> Path:
+    ) -> Optional[Path]:
+
     patches_dir = split_root / "patches"
     crop_dir = split_root / "crop_and_rotated"
 
@@ -188,6 +193,21 @@ def run_hspc_for_split(
         raise FileNotFoundError(f"Split dir missing/empty: {split_root}")
     if not patches_dir.is_dir():
         raise FileNotFoundError(f"Missing patches dir for {split_name}: {patches_dir}")
+    patch_inputs = _collect_model_input_paths(str(patches_dir))
+    is_combined_patch_only = str(getattr(args, "img_type", "")).strip().lower() == "combined"
+    if not patch_inputs and not is_combined_patch_only:
+        print(f"[run_hspc_for_split] Skipping {split_name}: no patch inputs found in {patches_dir}")
+        return None
+    if not patch_inputs and is_combined_patch_only:
+        print(
+            f"[run_hspc_for_split] Proceeding with combined patch-only HSPC despite "
+            f"no model inputs found by the pre-check in {patches_dir}; run_unet will perform final input discovery."
+        )
+    if is_combined_patch_only and not crop_dir.is_dir():
+        print(
+            f"[run_hspc_for_split] Using patch directory as image_dir for combined patch-only HSPC: {patches_dir}"
+        )
+        crop_dir = patches_dir
     if not crop_dir.is_dir():
         if "normalize" in str(cfg.hspc.aug_type).lower():
             raise FileNotFoundError(
@@ -195,6 +215,7 @@ def run_hspc_for_split(
                 "Auto-rebuild fallback is disabled for normalize aug_type because "
                 "normalized crops must come from preprocessing intermediates."
             )
+            
         # Refactor support: if crop_and_rotated imds were skipped, ROI-aligned full images from source metadata/masks on demand.
         rebuilt = rebuild_stitched_from_fullsize(
             source_dir=split_root,
@@ -277,8 +298,30 @@ def run_hspc_splits(*,
 
     adj_cfd = rt["adj_cht_final_dim"]
 
+    def _root_final_dim() -> int:
+        if isinstance(adj_cfd, dict):
+            for key in ("small", "between", "large"):
+                if key in adj_cfd:
+                    return int(adj_cfd[key])
+            return int(next(iter(adj_cfd.values())))
+        return int(adj_cfd)
+
     split_jobs: list[tuple[str, int]] = []
-    if cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
+    root_patches_dir = inf_dir / "patches"
+    root_patch_inputs = (
+        _collect_model_input_paths(str(root_patches_dir))
+        if root_patches_dir.is_dir() else []
+    )
+    force_root_patches = (
+        str(getattr(args, "img_type", "")).strip().lower() == "combined"
+        and (root_patches_dir.is_dir() or root_patches_dir.is_symlink())
+    )
+    if root_patch_inputs or force_root_patches:
+        # Patch-only datasets, such as combined HSPC validation patches, do not
+        # have CHT-derived small/large split directories. Use root-level patches
+        # directly even when the loaded model config has split CHT metadata.
+        split_jobs.append(("", _root_final_dim()))
+    elif cfg.split_small_dir and cfg.split_large_dir and isinstance(adj_cfd, dict):
         split_jobs.append((cfg.split_small_dir, int(adj_cfd["small"])))
         split_jobs.append((cfg.split_large_dir, int(adj_cfd["large"])))
         if cfg.split_between_dir and cfg.cht_between is not None:
@@ -286,8 +329,7 @@ def run_hspc_splits(*,
                 (cfg.split_between_dir, int(adj_cfd.get("between", adj_cfd["large"])))
             )
     else:
-        split_jobs.append(("", int(adj_cfd)))
-
+        split_jobs.append(("", _root_final_dim()))
     dfs = []
     for split_name, final_dim in split_jobs:
         split_root = inf_dir if split_name == "" else (inf_dir / split_name)
@@ -307,7 +349,22 @@ def run_hspc_splits(*,
         if stitched_src.is_dir() and stitched_src.resolve() != stitched_dst.resolve():
             shutil.copytree(stitched_src, stitched_dst, dirs_exist_ok=True)
 
-        dfs.append(pd.read_csv(cellcounts_csv))
+        if cellcounts_csv is None or not Path(cellcounts_csv).exists() or Path(cellcounts_csv).stat().st_size == 0:
+            print(f"[run_hspc_splits] Skipping empty HSPC cell-count CSV for split {split_name or 'root'}: {cellcounts_csv}")
+            continue
+        try:
+            split_df = pd.read_csv(cellcounts_csv)
+        except pd.errors.EmptyDataError:
+            print(f"[run_hspc_splits] Skipping headerless/empty HSPC cell-count CSV for split {split_name or 'root'}: {cellcounts_csv}")
+            continue
+        if split_df.empty and len(split_df.columns) == 0:
+            print(f"[run_hspc_splits] Skipping HSPC cell-count CSV with no columns for split {split_name or 'root'}: {cellcounts_csv}")
+            continue
+        dfs.append(split_df)
+
+    if not dfs:
+        print("[run_hspc_splits] No non-empty HSPC cell-count CSVs were produced; returning an empty DataFrame.")
+        return pd.DataFrame()
 
     return pd.concat(dfs, ignore_index=True)
 

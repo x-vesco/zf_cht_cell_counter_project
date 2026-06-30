@@ -27,6 +27,10 @@ def gen_mask_img(root_dir, json_filename):
     with open(json_filename, "r") as f:
         data = json.load(f)
 
+    if not isinstance(data, dict):
+        print(f"No CHT processing for {json_filename} (not a LabelMe object JSON)")
+        return
+  
     # ---- get polygon points safely ----
     shapes = data.get("shapes", [])
     if not shapes or "points" not in shapes[0]:

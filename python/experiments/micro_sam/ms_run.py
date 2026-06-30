@@ -58,7 +58,7 @@ def run_inference(
         model_name="micro_sam",
         run_json=run_json,
         input_dir=input_dir,
-        extra_config={"checkpoint": checkpoint, "batch_size": int(batch_size), "effective_batch_size": 1},
+        extra_config={"checkpoint": checkpoint, "batch_size": int(batch_size), "embedding_batch_size": int(batch_size)},
         )
     
     bundle = load_run_bundle(run_json)
@@ -106,6 +106,13 @@ def run_inference(
     if len(img_paths) == 0:
         raise RuntimeError(f"No images found in {input_dir}")
 
+    effective_batch_size = max(1, int(batch_size))
+    print(
+        f"[INFO] micro-SAM running {len(img_paths)} image(s) one at a time; "
+        f"batch_size={effective_batch_size} is passed to automatic_instance_segmentation "
+        "for embedding computation over tiles/z-planes and tiled decoder initialization."
+    )
+    
     out_paths = []
     for p in img_paths:
         chw_t = img_rgb_to_tensor(p, device=None, normalize01=False)  # CHW torch.float32
@@ -120,6 +127,7 @@ def run_inference(
             ndim=2,
             tile_shape=tile_shape,
             halo=halo,
+            batch_size=effective_batch_size,            
         ).astype(np.int32, copy=False)
 
         pred, _, _ = relabel_sequential(pred)
@@ -143,9 +151,8 @@ def build_parser():
     ap.add_argument("--run_json", type=str, required=True, help="Path to run_config.json from training")
     ap.add_argument("--input_dir", type=str, required=True, help="Directory of images to segment")
     ap.add_argument("--checkpoint", type=str, default="best", help="best | latest | /path/to/weights.pt")
-    ap.add_argument("--batch_size", type=int, default=1, help="Accepted for benchmarking sweeps; micro-SAM AIS is per-image/tiled, so effective batch size remains 1.")    
+    ap.add_argument("--batch_size", type=int, default=1, help="Batch size for micro-SAM embedding computation over tiles/z-planes and tiled decoder initialization.")
     return ap
-
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
