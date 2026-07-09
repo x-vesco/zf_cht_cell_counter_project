@@ -11,7 +11,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
   ## my modules:
-from zf_cht_cell_counter.preproc.datasets import TailDataset, InferenceDataset
+from zf_cht_cell_counter.preproc.datasets import TailDataset, InferenceDataset, RootGroupedBatchSampler
 import zf_cht_cell_counter.training.model_arch as model_arch
 
 from zf_cht_cell_counter.training.losses import (
@@ -428,6 +428,7 @@ def run_unet(model_path,
              output_mode: str = "png",
              f1_inst_seg_type: str = "fps",
              exclude_rootnames: Optional[list[str]] = None,
+             group_hspc_patches_by_root: bool = False,             
              ):
     """
     Function to load in datasets created by Torchvision transformations,
@@ -504,7 +505,13 @@ def run_unet(model_path,
                                   )
                                   
     record["dataset_inventory"] = {"inference_imgs": _dataset_image_basenames(inf_dataset)}
-    inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)
+    if group_hspc_patches_by_root and mask_type == "hspc":
+        inf_loader = DataLoader(
+            inf_dataset,
+            batch_sampler=RootGroupedBatchSampler(inf_dataset, batch_size=batch_size),
+        )
+    else:
+        inf_loader = DataLoader(inf_dataset, batch_size=batch_size, shuffle=False)
 
     # device should be cuda 
     device = "cuda" if torch.cuda.is_available() else "cpu"

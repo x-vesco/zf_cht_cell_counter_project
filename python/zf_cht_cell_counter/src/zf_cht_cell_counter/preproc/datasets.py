@@ -3,10 +3,10 @@ import math
 import re
 import random
 from pathlib import Path
-from typing import Optional, Literal
+from typing import Optional, Literal, Iterator, Union
 import numpy as np
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, Sampler
 from PIL import Image
 
 import torchvision.transforms as T
@@ -27,6 +27,43 @@ from zf_cht_cell_counter.utils.image_io import (
                                                
 from zf_cht_cell_counter.utils.nd2_io import _require_nd2, resolve_nd2_rgb_to_grey
 from zf_cht_cell_counter.utils.file_io import is_blocked_model_input_name, _collect_model_input_paths
+
+_PATCH_ROOT_RE = re.compile(r"^(?P<root>.+)_p\d+$", re.IGNORECASE)
+
+def patch_root_name(path: Union[str, Path]) -> str:
+    """Return the shared root for patch filenames like ``root_pXX.<ext>``.
+
+    Files that do not match the patch suffix convention fall back to their stem,
+    so enabling root grouping is safe for mixed inputs while still only grouping
+    true sibling patches together.
+    """
+    stem = Path(path).stem
+    match = _PATCH_ROOT_RE.match(stem)
+    return match.group("root") if match else stem
+
+
+class RootGroupedBatchSampler(Sampler[list[int]]):
+    """Yield batches that never mix patch roots.
+
+    This preserves normal high-throughput batching within each root: if a root has
+    40 patches and ``batch_size=16``, the sampler yields 16, 16, and 8 patches.
+    It only starts a new batch when the root changes, avoiding cross-root HSPC
+    stitching/counting side effects without forcing global ``batch_size=1``.
+    """
+
+    def __init__(self, dataset: "InferenceDataset", batch_size: int):
+        if batch_size <= 0:
+            raise ValueError(f"batch_size must be positive, got {batch_size}")
+        self.dataset = dataset
+        self.batch_size = int(batch_size)
+        self.batches = dataset.root_grouped_batches(self.batch_size)
+
+    def __iter__(self) -> Iterator[list[int]]:
+        return iter(self.batches)
+
+    def __len__(self) -> int:
+        return len(self.batches)
+
 
 def _get_spatial_hw(path: str) -> tuple[int, int]:
     """Return image height/width across nd2, npy, tif/tiff, and raster images."""
@@ -234,6 +271,21 @@ class InferenceDataset(Dataset):
             self.image_dir,
             exclude_rootnames=self.exclude_rootnames,
         )
+
+    def patch_root_for_index(self, idx: int) -> str:
+        return patch_root_name(self.image_paths[idx])
+
+    def root_grouped_batches(self, batch_size: int) -> list[list[int]]:
+        """Build index batches that contain only one ``root_pXX`` patch root."""
+        grouped: dict[str, list[int]] = {}
+        for idx, image_path in enumerate(self.image_paths):
+            grouped.setdefault(patch_root_name(image_path), []).append(idx)
+
+        batches: list[list[int]] = []
+        for indices in grouped.values():
+            for start in range(0, len(indices), batch_size):
+                batches.append(indices[start:start + batch_size])
+        return batches
         
     def __len__(self):
         return len(self.image_paths)

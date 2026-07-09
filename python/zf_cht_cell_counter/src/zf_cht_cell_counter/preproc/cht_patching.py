@@ -1,3 +1,4 @@
+import json
 import math
 from typing import Optional, Any
 import numpy as np
@@ -46,7 +47,7 @@ from zf_cht_cell_counter.utils.image_io import (
 from zf_cht_cell_counter.training.weight_adj_area import (
     compute_pos_weight,
     calc_average_cell_diameter,
-    make_and_save_weights,
+    make_and_save_weights_cv2_additive,
 )
 
 from zf_cht_cell_counter.utils.viz import (
@@ -425,6 +426,8 @@ def dir_image_proc_cht(root_dir,
                       patch_dir = None, 
                       patch_height = None, 
                       cht_final_dim = None, 
+                      geom_config: Optional[str] = None,
+                      geom_dataset_name: Optional[str] = None,                      
                       print_img = True, 
                       create_weight_maps = True,
                       rotation_marigin = None,
@@ -462,7 +465,63 @@ def dir_image_proc_cht(root_dir,
         {cht_train_dir}/{root_file_name}_mask.png
         {cht_train_dir}/{root_file_name}_seg.npy
   """
-  
+
+  def _normalize_geom_dim(value, name: str):
+      if value is None:
+          return None
+      if isinstance(value, np.ndarray):
+          value = value.tolist()
+      if isinstance(value, (list, tuple)):
+          if len(value) == 0:
+              return None
+          if len(value) == 1:
+              return int(value[0])
+          raise ValueError(
+              f"dir_image_proc_cht requires a scalar {name}; got {value!r}. "
+              "Select one dataset with geom_dataset_name when using combined geometry."
+          )
+      if isinstance(value, str):
+          sval = value.strip()
+          if sval == "":
+              return None
+          if (sval.startswith("(") and sval.endswith(")")) or (sval.startswith("[") and sval.endswith("]")):
+              parts = [part.strip() for part in sval[1:-1].split(",") if part.strip()]
+              if len(parts) == 1:
+                  return int(float(parts[0]))
+              raise ValueError(
+                  f"dir_image_proc_cht requires a scalar {name}; got {value!r}. "
+                  "Select one dataset with geom_dataset_name when using combined geometry."
+              )
+          return int(float(sval))
+      return int(value)
+
+  def _resolve_geom_value(config: dict, key: str):
+      value = config.get(key)
+      if isinstance(value, dict):
+          if geom_dataset_name is None:
+              raise ValueError(
+                  f"geom_config field {key!r} is dataset-specific; pass geom_dataset_name. "
+                  f"Available datasets: {sorted(value)}"
+              )
+          if geom_dataset_name not in value:
+              raise KeyError(
+                  f"geom_dataset_name={geom_dataset_name!r} not found in geom_config field {key!r}. "
+                  f"Available datasets: {sorted(value)}"
+              )
+          value = value[geom_dataset_name]
+      return _normalize_geom_dim(value, key)
+
+  if geom_config is not None:
+      geom_path = Path(geom_config).expanduser().resolve()
+      if not geom_path.is_file():
+          raise FileNotFoundError(f"geom_config does not exist: {geom_path}")
+      with geom_path.open("r", encoding="utf-8") as fh:
+          geom = json.load(fh)
+      if patch_height is None:
+          patch_height = _resolve_geom_value(geom, "patch_height")
+      if cht_final_dim is None:
+          cht_final_dim = _resolve_geom_value(geom, "cht_final_dim")
+          
   ## expand path 
   def find_create_dir(dir: Optional[str] = None):
     if dir is None:
@@ -1024,7 +1083,7 @@ def dir_image_proc_cht(root_dir,
                                          )
       avg_diam, ratio = calc_average_cell_diameter(patch_dir,
                                                          cell_ext = "_seg.npy") 
-      make_and_save_weights(patch_dir,  
+      make_and_save_weights_cv2_additive(patch_dir,  
                             sigma=avg_diam, 
                             maximum=chosen_weight.detach().cpu().numpy(), 
                             print_img=False, 

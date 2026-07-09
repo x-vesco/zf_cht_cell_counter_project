@@ -4,7 +4,7 @@ import os
 from zf_cht_cell_counter.training.weight_adj_area import (
     compute_pos_weight,
     calc_average_cell_diameter,
-    make_and_save_weights,
+    make_and_save_weights_cv2_additive,
 )
 
 weight_mode = os.getenv("ALT_VAL_WEIGHTMAP", "sqrt").strip().lower()
@@ -36,7 +36,7 @@ def process_patch_dir(patch_dir: Path) -> None:
     )
     avg_diam = float(avg_diam)
 
-    make_and_save_weights(
+        make_and_save_weights_cv2_additive(
         str(patch_dir),
         sigma=avg_diam,
         maximum=chosen_weight,

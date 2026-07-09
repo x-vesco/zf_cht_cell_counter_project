@@ -103,6 +103,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--batch_size', type=int, default=1,
                         help='Batch size used for predictions - Larger batch sizes increase speed but need greater GPU availability')
     parser.add_argument(
+        '--group_hspc_patches_by_root',
+        action='store_true',
+        help=(
+            'For HSPC segmentation only, keep batches within one root_pXX patch family. '
+            'The requested --batch_size is still used within each root.'
+        ),
+    )    
+    parser.add_argument('--source_image_batch_size', type=int, default=None,
+                        help='Batch size for source/full-image CHT predictions. Use 1 for single-source-image latency. Defaults to --batch_size.')
+    parser.add_argument('--patch_batch_size', type=int, default=None,
+                        help='Batch size for within-image or patch-level HSPC predictions. Defaults to --batch_size.')
+    parser.add_argument(
         '--benchmark_compute',
         action='store_true',
         help='Record compute timing rows for production run_count U-Net stages.',
@@ -511,6 +523,9 @@ def cli(args: argparse.Namespace) -> int:
             ),
         )
 
+    args.source_image_batch_size = int(args.source_image_batch_size or args.batch_size)
+    args.patch_batch_size = int(args.patch_batch_size or args.batch_size)
+    
     benchmark_stage = getattr(args, 'benchmark_stages', 'all')
     run_cht_stage = benchmark_stage in {'all', 'cht'}
     run_hspc_stage = benchmark_stage in {'all', 'hspc'}
@@ -539,11 +554,12 @@ def cli(args: argparse.Namespace) -> int:
             stage='cht_segmentation',
             input_scope='full_img',
             n_inputs=input_count,
-            batch_size=int(args.batch_size),
+            batch_size=int(args.source_image_batch_size),
             config=benchmark_cfg,
-            notes='Production run_count CHT U-Net pass; repeat_runs=1 to avoid rewriting pipeline outputs.',
+            notes='Production run_count CHT U-Net source-image pass; source_image_batch_size recorded. Use source_image_batch_size=1 for single-image latency.'
+            )
+        benchmark_rows.append(row
         )
-        benchmark_rows.append(row)
     elif run_cht_stage:
         run_cht_inference_cfg(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt)
     else:
@@ -580,10 +596,10 @@ def cli(args: argparse.Namespace) -> int:
                 stage='hspc_segmentation',
                 input_scope='patch',
                 n_inputs=patch_count,
-                batch_size=int(args.batch_size),
+                batch_size=int(args.patch_batch_size),
                 config=benchmark_cfg,
-                notes='Production run_count HSPC U-Net pass over CHT-derived patches.',
-            )
+                notes='Production run_count HSPC U-Net pass over CHT-derived patches; patch_batch_size recorded separately from source-image batching.',
+                )
             benchmark_rows.append(row)
         else:
             combined_df = run_hspc_splits(args=args, inf_dir=inf_dir, cfg=cfg, rt=rt, roi_meta_df=roi_df)

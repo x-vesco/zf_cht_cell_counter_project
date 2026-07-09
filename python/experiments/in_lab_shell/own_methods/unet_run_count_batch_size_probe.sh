@@ -20,10 +20,8 @@
 #   CHEM_SCREEN_IMG_DIR=$BASE_DIR/chem_screen/all_img_split/validation
 #   KEYENCE_IMG_DIR=$BASE_DIR/keyence/all_img_split/validation
 #   COMBINED_IMG_DIR=$BASE_DIR/combined/all_img_split/validation
-#   COMBINED_CROP_ROTATED_DIR=$BASE_DIR/combined/crop_and_rotated
-#   COMBINED_CROP_ROTATED_SPLIT=validation
-#   COMBINED_PATCH_DIR=$BASE_DIR/combined/patches
-#   COMBINED_PATCH_SPLIT=validation  # links COMBINED_PATCH_DIR/$COMBINED_PATCH_SPLIT into new root/patches
+#   COMBINED_CROP_ROTATED_DIR=$BASE_DIR/combined/crop_and_rotated/validation
+#   COMBINED_PATCH_DIR=$BASE_DIR/combined/patches/validation
 #   BASE_INF_DIR=$HOME/network/.../unet_batch_size_probe
 #   DATASETS=chem_screen,keyence,combined
 #   STAGES=cht,hspc
@@ -31,6 +29,7 @@
 #   RUN_CSV=/path/to/runs.csv  # optional columns: DATASETS,STAGES,BATCH_SIZES,CHT_BATCH_SIZES,HSPC_BATCH_SIZES
 #   HSPC_IMG_TYPE=             # optional override; defaults to each dataset's model family
 #   PREP_PATCHES=0             # set to 1 to do one preprocessing/full run if patches are missing
+#   GROUP_HSPC_PATCHES_BY_ROOT=0 # set to 1 to add --group_hspc_patches_by_root to HSPC probes
 #   CONDA_ENV=zf_cht_cell_counter_test
 
 set -euo pipefail
@@ -42,16 +41,15 @@ BASE_INF_DIR="${BASE_INF_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/
 CHEM_SCREEN_IMG_DIR="${CHEM_SCREEN_IMG_DIR:-$BASE_DIR/chem_screen/all_img_split/validation}"
 KEYENCE_IMG_DIR="${KEYENCE_IMG_DIR:-$BASE_DIR/keyence/all_img_split/validation}"
 COMBINED_IMG_DIR="${COMBINED_IMG_DIR:-$BASE_DIR/combined/all_img_split/validation}"
-COMBINED_CROP_ROTATED_DIR="${COMBINED_CROP_ROTATED_DIR:-$BASE_DIR/combined/crop_and_rotated}"
-COMBINED_CROP_ROTATED_SPLIT="${COMBINED_CROP_ROTATED_SPLIT:-validation}"
-COMBINED_PATCH_DIR="${COMBINED_PATCH_DIR:-$BASE_DIR/combined/patches}"
-COMBINED_PATCH_SPLIT="${COMBINED_PATCH_SPLIT:-validation}"
+COMBINED_CROP_ROTATED_DIR="${COMBINED_CROP_ROTATED_DIR:-$BASE_DIR/combined/crop_and_rotated/validation}"
+COMBINED_PATCH_DIR="${COMBINED_PATCH_DIR:-$BASE_DIR/combined/patches/validation}"
 DATASETS="${DATASETS:-chem_screen,keyence}"
 STAGES="${STAGES:-cht,hspc}"
 BATCH_SIZES="${BATCH_SIZES:-1,2}"
 RUN_CSV="${RUN_CSV:-}"
 HSPC_IMG_TYPE="${HSPC_IMG_TYPE:-}"
 PREP_PATCHES="${PREP_PATCHES:-0}"
+GROUP_HSPC_PATCHES_BY_ROOT="${GROUP_HSPC_PATCHES_BY_ROOT:-0}"
 LOG_DIR="${LOG_DIR:-logs}"
 mkdir -p "$LOG_DIR" "$BASE_INF_DIR"
 
@@ -78,12 +76,12 @@ _resolved_split_dir() {
   fi
 }
 
-_resolved_combined_patch_dir() {
-  _resolved_split_dir "$COMBINED_PATCH_DIR" "$COMBINED_PATCH_SPLIT"
+_combined_patch_dir() {
+  printf '%s' "$COMBINED_PATCH_DIR"
 }
 
-_resolved_combined_crop_rotated_dir() {
-  _resolved_split_dir "$COMBINED_CROP_ROTATED_DIR" "$COMBINED_CROP_ROTATED_SPLIT"
+_combined_crop_rotated_dir() {
+  printf '%s' "$COMBINED_CROP_ROTATED_DIR"
 }
 
 _img_dir_for_dataset() {
@@ -100,7 +98,7 @@ _img_dir_for_dataset() {
 
 _patch_dir_for_dataset() {
   case "$1" in
-    combined) _resolved_combined_patch_dir ;;
+    combined) _combined_patch_dir ;;
     *) printf '%s' "" ;;
   esac
 }
@@ -131,7 +129,15 @@ _link_dir_entries() {
   shopt -s nullglob dotglob
   for src_path in "$src_dir"/*; do
     dst_path="$dst_dir/$(basename "$src_path")"
-    if [[ -e "$dst_path" || -L "$dst_path" ]]; then
+    if [[ -L "$dst_path" ]]; then
+      local existing_target
+      existing_target="$(readlink "$dst_path")"
+      if [[ "$existing_target" == "$src_path" && -e "$dst_path" ]]; then
+        continue
+      fi
+      echo "[INFO] Replacing stale combined $label symlink: $dst_path -> $existing_target"
+      rm "$dst_path"
+    elif [[ -e "$dst_path" ]]; then
       continue
     fi
     ln -s "$src_path" "$dst_path"
@@ -140,16 +146,41 @@ _link_dir_entries() {
   echo "[INFO] Linked combined $label entries: $dst_dir -> $src_dir"
 }
 
+_copy_dir_entries() {
+  local src_dir="$1"
+  local dst_dir="$2"
+  local label="$3"
+  if [[ ! -d "$src_dir" ]]; then
+    echo "[ERROR] Combined $label directory does not exist: $src_dir" >&2
+    exit 1
+  fi
+  mkdir -p "$dst_dir"
+  local src_path dst_path
+  shopt -s nullglob dotglob
+  for src_path in "$src_dir"/*; do
+    dst_path="$dst_dir/$(basename "$src_path")"
+    if [[ -L "$dst_path" ]]; then
+      echo "[INFO] Removing stale combined $label symlink before copying: $dst_path -> $(readlink "$dst_path")"
+      rm "$dst_path"
+    elif [[ -e "$dst_path" ]]; then
+      continue
+    fi
+    cp -a "$src_path" "$dst_path"
+  done
+  shopt -u nullglob dotglob
+  echo "[INFO] Copied combined $label entries: $dst_dir <- $src_dir"
+}
+
 _attach_combined_layout() {
   local inf_dir="$1"
   local patch_dir
   local crop_rotated_dir
-  patch_dir="$(_resolved_combined_patch_dir)"
-  crop_rotated_dir="$(_resolved_combined_crop_rotated_dir)"
+  patch_dir="$(_combined_patch_dir)"
+  crop_rotated_dir="$(_combined_crop_rotated_dir)"
   mkdir -p "$inf_dir"
   _link_dir_entries "$COMBINED_IMG_DIR" "$inf_dir" "all_img_split"
-  _link_dir_entries "$patch_dir" "$inf_dir/patches" "patches"
-  _link_dir_entries "$crop_rotated_dir" "$inf_dir/crop_and_rotated" "crop_and_rotated"
+  _copy_dir_entries "$patch_dir" "$inf_dir/patches" "patches"
+  _copy_dir_entries "$crop_rotated_dir" "$inf_dir/crop_and_rotated" "crop_and_rotated"
 }
 
 _attach_patch_dir() {
@@ -244,12 +275,17 @@ _run_probe() {
     fi
   fi
 
-  echo "[INFO] dataset=$dataset stage=$stage batch_size=$batch_size hspc_img_type=$hspc_img_type"
+  echo "[INFO] dataset=$dataset stage=$stage batch_size=$batch_size hspc_img_type=$hspc_img_type group_hspc_patches_by_root=$GROUP_HSPC_PATCHES_BY_ROOT"
   local mode="tail"
   local extra_stage_args=(--benchmark_stages cht)
   if [[ "$stage" == "hspc" ]]; then
     mode="full"
     extra_stage_args=(--benchmark_stages hspc --skip_cht_patching --keep_existing_cht_masks)
+    case "${GROUP_HSPC_PATCHES_BY_ROOT,,}" in
+      1|true|yes|y|on)
+        extra_stage_args+=(--group_hspc_patches_by_root)
+        ;;
+    esac
   fi
 
   conda run --no-capture-output -n "$CONDA_ENV" python -m zf_cht_cell_counter.cli.run_count \

@@ -104,8 +104,9 @@ def resolve_image_selection(args, img_dir: Path, inf_dir: Path):
     return tf_dict, parse_var_df, tf_df, config_df
 
 def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
-    print("[DEBUG run_cht_inference_cfg] args.batch_size =", args.batch_size)
-  
+    source_batch_size = getattr(args, "source_image_batch_size", args.batch_size)
+    print("[DEBUG run_cht_inference_cfg] source_image_batch_size =", source_batch_size)
+    
     # split case if large model exists
     if cfg.cht_large is not None:
         print("Running inference using split CHT models")
@@ -121,7 +122,7 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
             large_model_aug_type=cfg.cht_large.aug_type,
             nd2_chan=args.cht_nd2_chan,
             nd2_rgb_index=args.nd2_rgb_index,
-            batch_size=2,
+            batch_size=source_batch_size,
             small_implementation=cfg.cht.architecture,
             large_implementation=cfg.cht_large.architecture,
             small_cellprob_threshold=cfg.cht.cellprob_threshold,
@@ -154,7 +155,7 @@ def run_cht_inference_cfg(args, inf_dir: Path, cfg, rt: dict[str, Any]) -> None:
         output_path=inf_dir,
         aug_type=cfg.cht.aug_type,
         rgb_to_grey=cfg.cht.rgb_to_grey,
-        batch_size=args.batch_size, 
+        batch_size=source_batch_size,
         fract_cell_threshold=0.7,
         mask_type="tail",
         implementation=cfg.cht.architecture,
@@ -246,7 +247,7 @@ def run_hspc_for_split(
         rgb_to_grey=cfg.hspc.rgb_to_grey,
         med_cell_area=rt["adj_med_cell_area"],
         ninety_five_perc_area=rt["adj_p95_cell_area"],
-        batch_size=args.batch_size,
+        batch_size=getattr(args, "patch_batch_size", args.batch_size),
         fract_cell_threshold=0.7,
         mask_type="hspc",
         implementation=cfg.hspc.architecture,
@@ -259,8 +260,9 @@ def run_hspc_for_split(
             split_name,
             "hspc_post_proc_rescale",
         ),
-        save_inst_maps=getattr(args, "save_inst_npy", False),        
-    )
+        save_inst_maps=getattr(args, "save_inst_npy", False),
+        group_hspc_patches_by_root=getattr(args, "group_hspc_patches_by_root", False),
+        )
 
     ## stitch full-image probability maps first; optional *_inst.npy is then derived
     ## from those full maps in compare_instance_seg(save_inst_maps=True).

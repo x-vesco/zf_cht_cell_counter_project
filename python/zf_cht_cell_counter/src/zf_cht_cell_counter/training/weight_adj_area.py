@@ -6,11 +6,7 @@ from typing import Optional, Union, Sequence
 import numpy as np
 import torch
 from PIL import Image
-
-from statistics import stdev
-
-from skimage.measure import regionprops
-from skimage.segmentation import relabel_sequential
+import cv2
 
 ## better way to load segmentation masks
 from zf_cht_cell_counter.utils.image_io import _load_seg_mask
@@ -110,43 +106,118 @@ def compute_pos_weight(
     print(f"{msg} (pos={pos}, neg={neg})")
     return torch.tensor([pos_weight], dtype=torch.float32, device=device)
 
-def calc_average_cell_diameter(dir, cell_ext = "_seg.npy"):
-    '''
-    Computes the average diameter of cell for given directory
-    args:
-      directory (where all training images/masks are)
-      mask_type (str): hspc or tail -- semantic segmenation ROI
-      sqrt (take square-root of pos_weight) False = neg/(pos*2)
-    '''
-    # calculating average weight for class imbalence
-    if not os.path.exists(dir):
-        dir = os.path.expanduser(dir)
-    
-    all_max_feret_diams = []
-    all_min_ax_lens = []
-    max_feret_min_ax_ratio = []
-    dir_terms = os.listdir(dir)
-    threshold = 124 
-    for filename in dir_terms:
-      if filename.endswith(cell_ext):
-          seg_npy_path = os.path.join(dir, filename)
-          cell_seg = _load_seg_mask(seg_npy_path)
-          rp_cellseg = regionprops(cell_seg)
-          for r in rp_cellseg:
-              all_max_feret_diams.append(r.feret_diameter_max) 
-              all_min_ax_lens.append(r.minor_axis_length) ## approx lower minimum
-              if r.minor_axis_length > 0:
-                  max_feret_min_ax_ratio.append(float(r.feret_diameter_max / r.minor_axis_length))
+def instance_areas(seg: np.ndarray) -> np.ndarray:
+    seg = np.asarray(seg).squeeze()
+
+    if seg.ndim != 2 or seg.size == 0:
+        return np.array([], dtype=np.int64)
+
+    if np.issubdtype(seg.dtype, np.integer):
+        max_label = int(seg.max(initial=0))
+
+        # Fast path for normal instance labels.
+        if max_label <= 100_000:
+            counts = np.bincount(seg.ravel().astype(np.int64, copy=False))
+            areas = counts[1:]  # skip background label 0
+            return areas[areas > 0]
+
+    # Safe fallback for sparse/high-valued labels.
+    labels, counts = np.unique(seg, return_counts=True)
+    return counts[labels != 0]
+
+
+def label_values(seg: np.ndarray) -> np.ndarray:
+    labels = np.unique(seg)
+    return labels[labels != 0]
+
+
+def cv2_max_feret_diameter(mask: np.ndarray) -> float:
+    mask_u8 = (mask > 0).astype(np.uint8)
+
+    contours, _ = cv2.findContours(
+        mask_u8,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_NONE,
+    )
+
+    if not contours:
+        return 0.0
+
+    pts = np.concatenate(contours, axis=0).reshape(-1, 2).astype(np.float32)
+
+    if pts.shape[0] < 2:
+        return 0.0
+
+    hull = cv2.convexHull(pts).reshape(-1, 2).astype(np.float32)
+
+    if hull.shape[0] < 2:
+        return 0.0
+
+    # Pairwise max distance. Cells are small, so this is acceptable.
+    diff = hull[:, None, :] - hull[None, :, :]
+    d2 = np.sum(diff * diff, axis=-1)
+    return float(np.sqrt(np.max(d2)))
+
+
+def moment_minor_axis_length(mask: np.ndarray) -> float:
+    ys, xs = np.nonzero(mask > 0)
+
+    if xs.size < 2:
+        return 0.0
+
+    coords = np.column_stack([xs.astype(np.float64), ys.astype(np.float64)])
+    coords -= coords.mean(axis=0, keepdims=True)
+    cov = np.cov(coords, rowvar=False, bias=True)
+    eigvals = np.linalg.eigvalsh(cov)
+    eigvals = np.maximum(eigvals, 0.0)
+    minor_var = float(np.min(eigvals))
+
+    # Regionprops-style ellipse axis length approximation.
+    return float(4.0 * np.sqrt(minor_var))
+
+def calc_average_cell_diameter_cv2(dir, cell_ext="_seg.npy"):
     sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else 0
     sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else 0
     avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams)  if len(all_max_feret_diams) > 0 else 0
     avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else 0
     print(f"Average cell MAX feret diameter: {avg_max_feret} sd: {sd_max_feret}")
     print(f"Average cell MIN axis length: {avg_min_ax_len} sd: {sd_min_ax_len}")
+
+    dir = Path(os.path.expanduser(str(dir)))
+
+    for p in dir.iterdir():
+        if not p.name.endswith(cell_ext):
+            continue
+
+        cell_seg = _load_seg_mask(p)
+        cell_seg = np.asarray(cell_seg).squeeze()
+
+        if cell_seg.ndim != 2:
+            continue
+
+        for lab in label_values(cell_seg):
+            mask = cell_seg == lab
+
+            feret = cv2_max_feret_diameter(mask)
+            minor = moment_minor_axis_length(mask)
+
+            all_max_feret_diams.append(float(feret))
+            all_min_ax_lens.append(float(minor))
+
+            if minor > 0:
+                max_feret_min_ax_ratio.append(float(feret / minor))
+
+    sd_max_feret = float(np.std(all_max_feret_diams, ddof=1)) if len(all_max_feret_diams) > 1 else 0.0
+    sd_min_ax_len = float(np.std(all_min_ax_lens, ddof=1)) if len(all_min_ax_lens) > 1 else 0.0
+    avg_max_feret = float(np.mean(all_max_feret_diams)) if all_max_feret_diams else 0.0
+    avg_min_ax_len = float(np.mean(all_min_ax_lens)) if all_min_ax_lens else 0.0
+    print(f"Average cell CV2 max Feret-like diameter: {avg_max_feret} sd: {sd_max_feret}")
+    print(f"Average cell CV2 minor-axis-like length: {avg_min_ax_len} sd: {sd_min_ax_len}")
     
     return float(avg_max_feret), max_feret_min_ax_ratio
 
-
+def calc_average_cell_diameter(dir, cell_ext="_seg.npy"):
+    return calc_average_cell_diameter_cv2(dir, cell_ext=cell_ext)
 
 def calc_med_cell_p95(
     mask: Union[np.ndarray, torch.Tensor, str, Path, Sequence],
@@ -184,8 +255,7 @@ def calc_med_cell_p95(
         mask_np = mask_np.astype(np.int32, copy=False) 
 
         # collect component areas
-        for r in regionprops(mask_np):
-            cell_areas.append(r.area)
+        cell_areas.extend(instance_areas(mask_np))
 
     if cell_areas:
         med_cell_area = float(np.median(cell_areas))
@@ -245,10 +315,9 @@ def resize_patch_height_by_cell(
                 hspc_np = hspc_np["masks"]
             
             if hspc_np is None or np.size(hspc_np) == 0:
-                continue ## skip meaningless 
-        
-            cell_areas.extend(r.area for r in regionprops(hspc_np))
-        
+                continue ## skip meaningless
+            cell_areas.extend(instance_areas(hspc_np))    
+            
         if len(cell_areas) < 1:
             print(f"NO CELL AREAS FOUND:Patches keep original dimension {original_ph}x{original_ph}")
             return original_ph
@@ -277,94 +346,290 @@ def resize_patch_height_by_cell(
     return new_ph, comp_area, p95_area
 
 ### adapted from  https://github.com/robomorelli/cell_counting_yellow/blob/master/utils.py
-def make_and_save_weights(dir,  
-                          sigma=4.1, 
-                          maximum=7, 
-                          print_img=False, 
-                          cell_ext = "_seg.npy", 
-                          new_ext = "_weight.npy"):
-    '''
-    create weight maps (_weight.npy) for each patch based on sigma(cell size (flt))
-    and maximum weight value (flt) 
-    args:
-    maximum (flt): typically set to positive weight of cells 
-    print_img(flt): if TRUE, print heatmaps of weights for patch
-    cell_ext (str): the extension of the cell annotation
-    new_ext (str): the extension of new weight maps that wil be saved
-    '''                        
-    import cv2
-    from scipy.ndimage import distance_transform_edt, find_objects
+def label_bboxes_sorted(seg: np.ndarray) -> list[tuple[int, slice, slice]]:
+    seg = np.asarray(seg).squeeze()
+
+    if seg.ndim != 2:
+        raise ValueError(f"Expected 2D segmentation mask, got shape {seg.shape}")
+
+    ys, xs = np.nonzero(seg > 0)
+
+    if ys.size == 0:
+        return []
+
+    labels_at_pixels = seg[ys, xs]
+    labels, inv = np.unique(labels_at_pixels, return_inverse=True)
+
+    h, w = seg.shape
+
+    min_y = np.full(labels.size, h, dtype=np.int64)
+    max_y = np.zeros(labels.size, dtype=np.int64)
+    min_x = np.full(labels.size, w, dtype=np.int64)
+    max_x = np.zeros(labels.size, dtype=np.int64)
+
+    np.minimum.at(min_y, inv, ys)
+    np.maximum.at(max_y, inv, ys)
+    np.minimum.at(min_x, inv, xs)
+    np.maximum.at(max_x, inv, xs)
+
+    boxes = []
+    for i, lab in enumerate(labels):
+        boxes.append((
+            int(lab),
+            slice(int(min_y[i]), int(max_y[i]) + 1),
+            slice(int(min_x[i]), int(max_x[i]) + 1),
+        ))
+
+    return boxes
+
+
+def dilate_rect_cv2(binary: np.ndarray, size: int = 20, anchor=(-1, -1)) -> np.ndarray:
+    binary = (binary > 0).astype(np.uint8)
+
+    kernel = np.ones((int(size), int(size)), dtype=np.uint8)
+
+    return cv2.dilate(
+        binary,
+        kernel,
+        iterations=1,
+        anchor=anchor,
+        borderType=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
+
+
+def make_weight_map_additive_cv2_fullpatch(
+    cell_seg: np.ndarray,
+    sigma: float,
+    maximum: float,
+    *,
+    ring_size: int = 20,
+    dilation_anchor=(-1, -1),
+) -> np.ndarray:
+    cell_seg = np.asarray(cell_seg).squeeze()
+
+    if cell_seg.ndim != 2:
+        raise ValueError(f"Expected 2D cell_seg, got shape {cell_seg.shape}")
+
+    hspcs_binary = (cell_seg > 0).astype(np.uint8)
+
+    if hspcs_binary.max() < 1:
+        return np.ones(cell_seg.shape, dtype=np.float32)
+
+    hspcs_surround = dilate_rect_cv2(
+        hspcs_binary,
+        size=ring_size,
+        anchor=dilation_anchor,
+    )
+
+    hspcs_ring = ((hspcs_surround > 0) & (hspcs_binary == 0)).astype(np.uint8)
+    weighted_mask = np.zeros(cell_seg.shape, dtype=np.float32)
+    boxes = label_bboxes_sorted(cell_seg)
+
+    for _lab, sy, sx in boxes:
+        new_image = np.zeros(cell_seg.shape, dtype=np.uint8)
+
+        new_image[sy, sx] = hspcs_binary[sy, sx]
+        inverted = np.where(new_image == 0, 1, 0).astype(np.uint8)
+        distance = cv2.distanceTransform(
+            inverted,
+            distanceType=cv2.DIST_L2,
+            maskSize=cv2.DIST_MASK_PRECISE,
+        )
+
+        distance = distance.astype(np.float32, copy=False)
+
+        w = np.exp(
+            -((distance ** 2) / (2.0 * (float(sigma) ** 2)))
+        ).astype(np.float32)
+
+        w[distance == 0] = 1.0
+
+        weighted_mask = cv2.add(weighted_mask, w, mask=hspcs_ring)
+
+    full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
+    denom = float(full_weight_mask.max() - full_weight_mask.min())
+
+    if denom <= 0:
+        rescale_mask = np.ones(cell_seg.shape, dtype=np.float32)
+    else:
+        norm_weight_mask = (full_weight_mask - full_weight_mask.min()) / denom
+        rescale_mask = (norm_weight_mask * (float(maximum) - 1.0)) + 1.0
+
+    rescale_mask[hspcs_binary == 1] = float(maximum)
+
+    return rescale_mask.astype(np.float32)
+
+def legacy_ring_mask_skimage_scipy(cell_seg: np.ndarray, ring_size: int = 20) -> np.ndarray:
+    """Recreate the historical skimage ring mask for fallback/validation use."""
     from skimage.morphology import dilation, footprint_rectangle
-    
-    if not os.path.exists(dir):
-      dir = os.path.expanduser(dir)
+    hspcs_binary = (np.asarray(cell_seg).squeeze() > 0).astype(np.uint8)
+    hspcs_inv = cv2.bitwise_not(hspcs_binary)
+    hspcs_surround = dilation(hspcs_binary, footprint_rectangle((ring_size, ring_size)))
+    hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround.astype(np.uint8))
+    return hspcs_ring.astype(np.uint8)
 
-    all_weights = []
-    dir_terms = os.listdir(dir)
+def make_weight_map_legacy_skimage_scipy(
+    cell_seg: np.ndarray,
+    sigma: float,
+    maximum: float,
+    *,
+    ring_size: int = 20,
+) -> np.ndarray:
+    """Historical skimage/SciPy additive weight-map implementation.
 
-    for filename in dir_terms:
-          seg_npy_path = os.path.join(dir, filename)
-          weight_npy_path = seg_npy_path.replace(cell_ext, new_ext)
-          if filename.endswith(cell_ext):
-              cell_seg = _load_seg_mask(seg_npy_path)  
-              ## start of "math" for creating these weight maps 
-              if np.max(cell_seg) < 1:
-                  rescale_mask = np.ones((cell_seg.shape[0], cell_seg.shape[1]), dtype = np.float32)
-              else:
-                  hspcs_binary = (cell_seg > 0).astype(int)
-                  hspcs_mask, _, _ = relabel_sequential(cell_seg) ## b/c crops may not be sequential
-                  hspcs_objs = find_objects(hspcs_mask)
-                  
-                  ## creating areas where appropiate to have weights greater than 1 
-                  hspcs_inv = cv2.bitwise_not(hspcs_binary)
-                  hspcs_surround = dilation(hspcs_binary, footprint_rectangle((20, 20)))
-                  hspcs_ring = cv2.bitwise_and(hspcs_inv, hspcs_surround)
-                  hspcs_ring = hspcs_ring.astype(np.uint8)
-                
-                  ## storage for weights 
-                  weighted_mask = np.zeros((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype = np.float32)
-                
-                  for idx,obj in enumerate(hspcs_objs):
-                      if obj is None:
-                          continue
-                        
-                      new_image = np.zeros_like(hspcs_mask)
-                      new_image[obj[0].start:obj[0].stop,obj[1].start:obj[1].stop] = hspcs_binary[obj]
-                
-                      inverted = np.where(new_image == 0, 1, 0).astype(np.uint8)
-                
-                      distance = distance_transform_edt(inverted)
-                      w = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
-                      w1 = np.zeros((distance.shape[0],distance.shape[1]), dtype=np.float32)
-                
-                      for i in range(distance.shape[0]):
-                
-                          for j in range(distance.shape[1]):
-                
-                              if distance[i, j] != 0:
-                                  w[i, j] = 1.*np.exp((-1 * (distance[i,j]) ** 2) / (2 * (sigma ** 2)))
-                              else:
-                
-                                  w[i, j] = 1
-                
-                          ## only weights in areas close to cells -- but not in ROIs
-                          weighted_mask = cv2.add(weighted_mask, w, mask = hspcs_ring)
-                
-                  # range is 1-max 
-                  full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
-                
-                  norm_weight_mask = (full_weight_mask - full_weight_mask.min()) / (full_weight_mask.max() - full_weight_mask.min())
-                  ## creating file mask where heighest value is heighest value of pos weight
-                  rescale_mask = (norm_weight_mask)*(maximum - 1) + 1
-                  rescale_mask[hspcs_binary == 1] = maximum
-                  ## saving mask as 2d np(float32) array 
-                  rescale_mask = rescale_mask.astype(np.float32)
-                  np.save(weight_npy_path, rescale_mask)
+    This function intentionally keeps the old dependency path and accumulation
+    behavior available as an explicit fallback if validation of the CV2 backend
+    is poor. It is not used by the default production wrapper.
+    """
+    from scipy.ndimage import distance_transform_edt, find_objects
+    from skimage.segmentation import relabel_sequential
 
-                  if print_img:
-                      import matplotlib
-                      matplotlib.use('Agg')   
-                      import matplotlib.pyplot as plt 
+    cell_seg = np.asarray(cell_seg).squeeze()
 
-                      plt.imshow(rescale_mask, cmap='plasma')
-                      plt.show()
+    if cell_seg.ndim != 2:
+        raise ValueError(f"Expected 2D cell_seg, got shape {cell_seg.shape}")
+
+    if np.max(cell_seg) < 1:
+        return np.ones((cell_seg.shape[0], cell_seg.shape[1]), dtype=np.float32)
+
+    hspcs_binary = (cell_seg > 0).astype(np.uint8)
+    hspcs_mask, _, _ = relabel_sequential(cell_seg)
+    hspcs_objs = find_objects(hspcs_mask)
+    hspcs_ring = legacy_ring_mask_skimage_scipy(cell_seg, ring_size=ring_size)
+
+    weighted_mask = np.zeros((hspcs_mask.shape[0], hspcs_mask.shape[1]), dtype=np.float32)
+
+    for obj in hspcs_objs:
+        if obj is None:
+            continue
+
+        new_image = np.zeros_like(hspcs_mask, dtype=np.uint8)
+        new_image[obj[0].start:obj[0].stop, obj[1].start:obj[1].stop] = hspcs_binary[obj]
+
+        inverted = np.where(new_image == 0, 1, 0).astype(np.uint8)
+        distance = distance_transform_edt(inverted)
+        w = np.zeros((distance.shape[0], distance.shape[1]), dtype=np.float32)
+
+        for i in range(distance.shape[0]):
+            for j in range(distance.shape[1]):
+                if distance[i, j] != 0:
+                    w[i, j] = 1.0 * np.exp((-1 * (distance[i, j]) ** 2) / (2 * (sigma ** 2)))
+                else:
+                    w[i, j] = 1
+
+            # Preserve the historical accumulation placement exactly.
+            weighted_mask = cv2.add(weighted_mask, w, mask=hspcs_ring)
+
+    full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
+    norm_weight_mask = (full_weight_mask - full_weight_mask.min()) / (full_weight_mask.max() - full_weight_mask.min())
+    rescale_mask = (norm_weight_mask) * (float(maximum) - 1) + 1
+    rescale_mask[hspcs_binary == 1] = float(maximum)
+
+    return rescale_mask.astype(np.float32)
+
+def make_and_save_weights_cv2_additive(
+    dir,
+    sigma=4.1,
+    maximum=7,
+    print_img=False,
+    cell_ext="_seg.npy",
+    new_ext="_weight.npy",
+    ring_size=20,
+    dilation_anchor=(-1, -1),
+):
+    dir = Path(os.path.expanduser(str(dir)))
+
+    for p in dir.iterdir():
+        if not p.name.endswith(cell_ext):
+            continue
+
+        weight_path = Path(str(p).replace(cell_ext, new_ext))
+
+        cell_seg = _load_seg_mask(p)
+
+        rescale_mask = make_weight_map_additive_cv2_fullpatch(
+            cell_seg,
+            sigma=sigma,
+            maximum=maximum,
+            ring_size=ring_size,
+            dilation_anchor=dilation_anchor,
+        )
+
+        np.save(weight_path, rescale_mask.astype(np.float32), allow_pickle=False)
+
+        if print_img:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+
+            plt.imshow(rescale_mask, cmap="plasma")
+            plt.show()
+
+
+def make_and_save_weights_legacy_skimage_scipy(
+    dir,
+    sigma=4.1,
+    maximum=7,
+    print_img=False,
+    cell_ext="_seg.npy",
+    new_ext="_weight.npy",
+    ring_size=20,
+):
+    dir = Path(os.path.expanduser(str(dir)))
+
+    for p in dir.iterdir():
+        if not p.name.endswith(cell_ext):
+            continue
+
+        weight_path = Path(str(p).replace(cell_ext, new_ext))
+        cell_seg = _load_seg_mask(p)
+        rescale_mask = make_weight_map_legacy_skimage_scipy(
+            cell_seg,
+            sigma=sigma,
+            maximum=maximum,
+            ring_size=ring_size,
+        )
+
+        np.save(weight_path, rescale_mask.astype(np.float32), allow_pickle=False)
+
+        if print_img:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+
+            plt.imshow(rescale_mask, cmap="plasma")
+            plt.show()
+
+
+def make_and_save_weights(
+    dir,
+    sigma=4.1,
+    maximum=7,
+    print_img=False,
+    cell_ext="_seg.npy",
+    new_ext="_weight.npy",
+    backend="cv2",
+):
+    if backend == "legacy":
+        return make_and_save_weights_legacy_skimage_scipy(
+            dir,
+            sigma=sigma,
+            maximum=maximum,
+            print_img=print_img,
+            cell_ext=cell_ext,
+            new_ext=new_ext,
+        )
+
+    if backend != "cv2":
+        raise ValueError(f"Unsupported weight-map backend {backend!r}; use 'cv2' or 'legacy'.")
+
+    return make_and_save_weights_cv2_additive(
+        dir,
+        sigma=sigma,
+        maximum=maximum,
+        print_img=print_img,
+        cell_ext=cell_ext,
+        new_ext=new_ext,
+    )
+
