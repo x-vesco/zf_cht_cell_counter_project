@@ -18,9 +18,8 @@ from typing import Optional
 import cv2
 import numpy as np
 from PIL import Image
-from skimage.filters import gaussian, threshold_otsu
 from skimage.measure import label, regionprops
-from skimage.morphology import area_closing, binary_closing, binary_dilation, disk, remove_small_objects
+from skimage.morphology import binary_closing, binary_dilation, disk, remove_small_objects
 
 from zf_cht_cell_counter.preproc.cht_patching import find_img_strides
 from zf_cht_cell_counter.training.weight_adj_area import (
@@ -149,69 +148,120 @@ def _as_2d_uint8(img: np.ndarray) -> np.ndarray:
         arr = cv2.normalize(arr, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     return arr
 
+_FISH_CENTROID_LEGACY_SIGMA_PX = 2.0
+_FISH_CENTROID_HOLE_AREA = 100
+_FISH_CENTROID_MIN_OBJECT_AREA = 20
 
-def _fast_fish_centroid_cv2(
+def _validate_fish_centroid_method(method: str) -> None:
+    if method != "cv2_legacy_like":
+        raise ValueError(
+            "The ROI-local OpenCV pathway now supports only "
+            "fish_centroid_method='cv2_legacy_like'; speed is controlled with "
+            "fish_centroid_downsample (0 < value <= 1)."
+        )
+
+def _scaled_area_threshold(area: int, scale_x: float, scale_y: float) -> int:
+    return max(1, int(round(float(area) * float(scale_x) * float(scale_y))))
+
+def _gaussian_kernel_size(sigma: float) -> int:
+    radius = int(math.ceil(4.0 * float(sigma)))
+    return max(3, (2 * radius) + 1)
+  
+def _fill_small_holes_cv2(mask: np.ndarray, area_threshold: int) -> np.ndarray:
+    """Fill enclosed background components smaller than ``area_threshold``."""
+    fg = np.asarray(mask, dtype=bool)
+    if fg.size == 0:
+        return fg.copy()
+    bg = (~fg).astype(np.uint8)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bg, connectivity=4)
+    if num_labels <= 1:
+        return fg.copy()
+    border_labels = set(np.unique(labels[0, :]).tolist())
+    border_labels.update(np.unique(labels[-1, :]).tolist())
+    border_labels.update(np.unique(labels[:, 0]).tolist())
+    border_labels.update(np.unique(labels[:, -1]).tolist())
+    out = fg.copy()
+    for label_idx in range(1, num_labels):
+        if label_idx in border_labels:
+            continue
+        if int(stats[label_idx, cv2.CC_STAT_AREA]) < int(area_threshold):
+            out[labels == label_idx] = True
+    return out
+
+def _remove_small_objects_cv2(mask: np.ndarray, min_area: int) -> np.ndarray:
+    """Remove foreground components smaller than ``min_area`` using 4-connectivity."""
+    fg = np.asarray(mask, dtype=bool)
+    if fg.size == 0:
+        return fg.copy()
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg.astype(np.uint8), connectivity=4)
+    out = np.zeros_like(fg, dtype=bool)
+    for label_idx in range(1, num_labels):
+        if int(stats[label_idx, cv2.CC_STAT_AREA]) >= int(min_area):
+            out[labels == label_idx] = True
+    return out
+
+def _fish_centroid_cv2_legacy_like(
     cht_np: np.ndarray,
     *,
-    downsample: float = 0.25,
-    blur_ksize: int = 5,
-    close_radius: int = 2,
-    min_area: int = 20,
-) -> tuple[float, float, bool]:
-    """
-    Estimate fish/body centroid cheaply for rotation-direction logic.
-
-    Returns:
-        y_fish, x_fish, fish_found
-
-    This is intentionally approximate. It is not used as a final biological mask.
-    """
+    downsample: float = 0.5,
+    return_metadata: bool = False,
+) -> tuple[float, float, bool] | tuple[float, float, bool, dict]:
+    """Estimate fish centroid with OpenCV operations matching legacy semantics."""
+    ds = float(downsample)
+    if not (0.0 < ds <= 1.0):
+        raise ValueError("fish_centroid_downsample must satisfy 0 < value <= 1.")
     img_u8 = _as_2d_uint8(cht_np)
-    h, w = img_u8.shape[:2]
-
-    if downsample is not None and float(downsample) > 0 and float(downsample) < 1.0:
-        scale = float(downsample)
-        small = cv2.resize(img_u8, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    orig_h, orig_w = img_u8.shape[:2]
+    resized_w = max(1, int(round(orig_w * ds)))
+    resized_h = max(1, int(round(orig_h * ds)))
+    if resized_w > orig_w or resized_h > orig_h:
+        resized_w, resized_h = orig_w, orig_h
+    if resized_w != orig_w or resized_h != orig_h:
+        work_u8 = cv2.resize(img_u8, (resized_w, resized_h), interpolation=cv2.INTER_AREA)
     else:
-        scale = 1.0
-        small = img_u8
-
-    if blur_ksize is not None and int(blur_ksize) > 1:
-        k = int(blur_ksize)
-        if k % 2 == 0:
-            k += 1
-        small = cv2.GaussianBlur(small, (k, k), 0)
-
-    _, bw = cv2.threshold(small, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-
-    if close_radius is not None and int(close_radius) > 0:
-        k = 2 * int(close_radius) + 1
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-        bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, kernel)
-
-    num_labels, _labels, stats, centroids = cv2.connectedComponentsWithStats(bw, connectivity=8)
-    if num_labels <= 1:
-        return h / 2.0, w / 2.0, False
-
-    areas = stats[1:, cv2.CC_STAT_AREA]
-    valid = np.where(areas >= int(min_area))[0]
-    rel_idx = valid[np.argmax(areas[valid])] if valid.size > 0 else int(np.argmax(areas))
-    label_idx = 1 + int(rel_idx)
-    x_small, y_small = centroids[label_idx]
-    return float(y_small) / scale, float(x_small) / scale, True
-
-
-def _legacy_fish_centroid_skimage(cht_np: np.ndarray) -> tuple[float, float, bool]:
-    z = gaussian(cht_np, sigma=2)
-    x = threshold_otsu(z)
-    bw = remove_small_objects(area_closing(z > x, area_threshold=100), min_size=20)
-    regions_fish = regionprops(label(bw))
-    h, w = cht_np.shape[:2]
-    if not regions_fish:
-        return h / 2.0, w / 2.0, False
-    y_fish, x_fish = max(regions_fish, key=lambda r: r.area).centroid
-    return float(y_fish), float(x_fish), True
-
+        work_u8 = img_u8
+    scale_x = float(resized_w) / float(orig_w)
+    scale_y = float(resized_h) / float(orig_h)
+    sigma_x = _FISH_CENTROID_LEGACY_SIGMA_PX * scale_x
+    sigma_y = _FISH_CENTROID_LEGACY_SIGMA_PX * scale_y
+    kx = _gaussian_kernel_size(sigma_x)
+    ky = _gaussian_kernel_size(sigma_y)
+    work_float = work_u8.astype(np.float32) / 255.0
+    blurred = cv2.GaussianBlur(
+        work_float,
+        (kx, ky),
+        sigmaX=sigma_x,
+        sigmaY=sigma_y,
+        borderType=cv2.BORDER_REPLICATE,
+    )
+    blurred_u8 = np.clip(np.rint(blurred * 255.0), 0, 255).astype(np.uint8)
+    _, bw_u8 = cv2.threshold(blurred_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    hole_area = _scaled_area_threshold(_FISH_CENTROID_HOLE_AREA, scale_x, scale_y)
+    min_object_area = _scaled_area_threshold(_FISH_CENTROID_MIN_OBJECT_AREA, scale_x, scale_y)
+    cleaned = _remove_small_objects_cv2(_fill_small_holes_cv2(bw_u8 > 0, hole_area), min_object_area)
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(cleaned.astype(np.uint8), connectivity=8)
+    fish_found = num_labels > 1
+    if fish_found:
+        areas = stats[1:, cv2.CC_STAT_AREA]
+        label_idx = 1 + int(np.argmax(areas))
+        x_small, y_small = centroids[label_idx]
+        x_fish = float(x_small) / scale_x
+        y_fish = float(y_small) / scale_y
+    else:
+        y_fish = float(orig_h) / 2.0
+        x_fish = float(orig_w) / 2.0
+    meta = {
+        "fish_centroid_downsample_requested": ds,
+        "fish_centroid_scale_x": scale_x,
+        "fish_centroid_scale_y": scale_y,
+        "fish_centroid_sigma_x": sigma_x,
+        "fish_centroid_sigma_y": sigma_y,
+        "fish_centroid_hole_area_scaled": int(hole_area),
+        "fish_centroid_min_object_area_scaled": int(min_object_area),
+    }
+    if return_metadata:
+        return y_fish, x_fish, bool(fish_found), meta
+    return y_fish, x_fish, bool(fish_found)
 
 def _largest_cht_component_cv2(mask_for_regions: np.ndarray) -> Optional[dict]:
     """
@@ -280,11 +330,11 @@ def _measure_geometry(
     cht_min_object_size=None,
     cht_close_radius=None,
     cht_dilate_radius=None,
-    fish_centroid_downsample: float = 0.25,
+    fish_centroid_downsample: float = 0.50,
     fish_centroid_blur_ksize: int = 5,
     fish_centroid_close_radius: int = 2,
     fish_centroid_min_area: int = 20,
-    fish_centroid_method: str = "cv2_downsampled",
+    fish_centroid_method: str = "cv2_legacy_like",
     cht_orientation_method: str = "pca",
     validate_orientation_against_skimage: bool = False,
     canonicalize_long_axis_horizontal: bool = False,
@@ -296,25 +346,24 @@ def _measure_geometry(
         print(f"No CHT image found for root: {root_name}")
         return None
 
+    component0 = time.perf_counter()
     mask_for_regions = _clean_cht_mask(mask_image, cht_min_object_size=cht_min_object_size, cht_close_radius=cht_close_radius, cht_dilate_radius=cht_dilate_radius)
     cht_component = _largest_cht_component_cv2(mask_for_regions)
+    cht_component_seconds = time.perf_counter() - component0    
     if cht_component is None:
         return None
 
     cht_np, _ = load_image_dynamic(path=str(img_path), nd2_rgb_index=nd2_rgb_index, dtype=np.uint8, prefer_norm_npy=False, nd2_channel=cht_nd2_chan, rgb_to_grey=cht_rgb_to_grey, squeeze=True)
-    if fish_centroid_method == "cv2_downsampled":
-        y_fish, x_fish, fish_found = _fast_fish_centroid_cv2(
-            cht_np,
-            downsample=fish_centroid_downsample,
-            blur_ksize=fish_centroid_blur_ksize,
-            close_radius=fish_centroid_close_radius,
-            min_area=fish_centroid_min_area,
-        )
-    elif fish_centroid_method == "skimage_legacy":
-        y_fish, x_fish, fish_found = _legacy_fish_centroid_skimage(cht_np)
-    else:
-        raise ValueError("fish_centroid_method must be 'cv2_downsampled' or 'skimage_legacy'.")
+    _validate_fish_centroid_method(fish_centroid_method)
+    fish0 = time.perf_counter()
+    y_fish, x_fish, fish_found, fish_meta = _fish_centroid_cv2_legacy_like(
+        cht_np,
+        downsample=fish_centroid_downsample,
+        return_metadata=True,
+    )
+    fish_centroid_seconds = time.perf_counter() - fish0
 
+    orientation0 = time.perf_counter()
     component_mask = cht_component["component_mask"]
     pca_orientation = _component_orientation_pca(component_mask)
     skimage_orientation = None
@@ -364,6 +413,7 @@ def _measure_geometry(
     rotated_long_dim = rotated_width
     rotated_short_dim = rotated_height
     bbox_formula_rotated_width, bbox_formula_rotated_height = _rotated_bbox_dims(width, height, rot_angle)
+    orientation_extent_seconds = time.perf_counter() - orientation0    
     return {
         "root_name": root_name, "img_path": str(img_path), "cht_mask_path": str(cht_mask_path),
         "orig_height": int(mask_image.shape[0]), "orig_width": int(mask_image.shape[1]),
@@ -379,6 +429,10 @@ def _measure_geometry(
         "bbox_formula_rotated_height": float(bbox_formula_rotated_height),
         "fish_centroid_method": fish_centroid_method, "fish_found": bool(fish_found),
         "fish_centroid_x": float(x_fish), "fish_centroid_y": float(y_fish),
+        "fish_centroid_seconds": float(fish_centroid_seconds),
+        "cht_component_seconds": float(cht_component_seconds),
+        "orientation_extent_seconds": float(orientation_extent_seconds),
+        **fish_meta,        
         "cht_component_method": "cv2_connected_components",
         "cht_component_area": int(cht_component["area"]),
         "cht_orientation_method": cht_orientation_method,
@@ -407,6 +461,100 @@ def _affine_for_roi(
     inv = np.linalg.inv(H)[:2, :]
     return M, inv
 
+def _max_foreground_box_center_cv2(
+    mask_image: np.ndarray,
+    box_height: int,
+    box_width: int,
+    min_fg_fraction: float = 0.10,
+    return_score: bool = False,
+):
+    """Find the fixed-size window center capturing the most foreground."""
+    bw_orig = np.asarray(mask_image) > 0
+    fg_area = int(np.count_nonzero(bw_orig))
+    if fg_area == 0:
+        raise ValueError("mask_image is empty; no foreground pixels found")
+    min_size = max(1, int(math.ceil(float(min_fg_fraction) * float(fg_area))))
+    bw = _remove_small_objects_cv2(bw_orig, min_size)
+    if int(np.count_nonzero(bw)) == 0:
+        bw = bw_orig
+    h, w = bw.shape
+    bh = int(min(box_height, h))
+    bwid = int(min(box_width, w))
+    if bh <= 0 or bwid <= 0:
+        raise ValueError(f"Invalid box size ({box_height}, {box_width}) for mask shape {bw.shape}")
+    ii = np.pad(bw.astype(np.int32), ((1, 0), (1, 0)), mode="constant").cumsum(0).cumsum(1)
+    scores = ii[bh:, bwid:] - ii[:-bh, bwid:] - ii[bh:, :-bwid] + ii[:-bh, :-bwid]
+    best_flat = int(np.argmax(scores))
+    best_minr, best_minc = np.unravel_index(best_flat, scores.shape)
+    best_sum = int(scores[best_minr, best_minc])
+    center_r = float(best_minr) + (float(bh) / 2.0)
+    center_c = float(best_minc) + (float(bwid) / 2.0)
+    if return_score:
+        return center_r, center_c, best_sum
+    return center_r, center_c
+
+
+def _affine_for_max_foreground_local_roi(
+    complete_mask: np.ndarray,
+    rot_angle: float,
+    rotation_center_x: float,
+    rotation_center_y: float,
+    roi_width: int,
+    roi_height: int,
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Rotate a tight local CHT crop and center the ROI on the max-foreground box."""
+    full_mask = np.asarray(complete_mask) > 0
+    ys, xs = np.nonzero(full_mask)
+    if xs.size == 0:
+        M, Minv = _affine_for_roi(
+            rot_angle,
+            rotation_center_x,
+            rotation_center_y,
+            roi_width,
+            roi_height,
+            rotated_extent_center_x=rotation_center_x,
+            rotated_extent_center_y=rotation_center_y,
+        )
+        return M, Minv, {"local_center_found": False, "local_foreground_score": 0}
+    min_x, max_x = int(xs.min()), int(xs.max()) + 1
+    min_y, max_y = int(ys.min()), int(ys.max()) + 1
+    local = full_mask[min_y:max_y, min_x:max_x].astype(np.uint8)
+    local_cx = float(rotation_center_x) - float(min_x)
+    local_cy = float(rotation_center_y) - float(min_y)
+    h, w = local.shape
+    R = cv2.getRotationMatrix2D((local_cx, local_cy), float(rot_angle), 1.0).astype(np.float64)
+    corners = np.array([[[0.0, 0.0], [float(w), 0.0], [float(w), float(h)], [0.0, float(h)]]], dtype=np.float64)
+    rot_corners = cv2.transform(corners, R)[0]
+    min_rx, min_ry = rot_corners[:, 0].min(), rot_corners[:, 1].min()
+    max_rx, max_ry = rot_corners[:, 0].max(), rot_corners[:, 1].max()
+    canvas_w = max(int(math.ceil(max_rx - min_rx)), int(roi_width), 1)
+    canvas_h = max(int(math.ceil(max_ry - min_ry)), int(roi_height), 1)
+    tx = -float(min_rx) + max(0.0, (float(canvas_w) - float(max_rx - min_rx)) / 2.0)
+    ty = -float(min_ry) + max(0.0, (float(canvas_h) - float(max_ry - min_ry)) / 2.0)
+    R_canvas = R.copy()
+    R_canvas[0, 2] += tx
+    R_canvas[1, 2] += ty
+    local_rot = cv2.warpAffine(local, R_canvas, dsize=(canvas_w, canvas_h), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    center_y, center_x, score = _max_foreground_box_center_cv2(local_rot > 0, roi_height, roi_width, return_score=True)
+    C = np.array([[1.0, 0.0, -float(min_x)], [0.0, 1.0, -float(min_y)], [0.0, 0.0, 1.0]])
+    R3 = np.vstack([R_canvas, [0.0, 0.0, 1.0]])
+    T_roi = np.array([[1.0, 0.0, (float(roi_width) / 2.0) - center_x], [0.0, 1.0, (float(roi_height) / 2.0) - center_y], [0.0, 0.0, 1.0]])
+    H = T_roi @ R3 @ C
+    M = H[:2, :].astype(np.float64)
+    Minv = np.linalg.inv(H)[:2, :].astype(np.float64)
+    info = {
+        "local_center_found": True,
+        "local_crop_min_x": min_x,
+        "local_crop_min_y": min_y,
+        "local_crop_width": int(w),
+        "local_crop_height": int(h),
+        "local_rotated_canvas_width": int(canvas_w),
+        "local_rotated_canvas_height": int(canvas_h),
+        "local_selected_center_x": float(center_x),
+        "local_selected_center_y": float(center_y),
+        "local_foreground_score": int(score),
+    }
+    return M, Minv, info
 
 def _save_png(path: Path, arr: np.ndarray, mode: Optional[str] = None) -> None:
     Image.fromarray(to_uint8_for_pil(arr), mode=mode).save(path)
@@ -481,8 +629,53 @@ def _write_patches(img_roi, cht_mask_roi, hspc_seg_roi, root_name: str, patch_di
     return patches
 
 
-def dir_image_proc_cht_roi_local(root_dir, cht_train_dir, patch_dir=None, patch_height=None, cht_final_dim=None, create_weight_maps=True, gpu_enabled=False, geometry_margin_px=8, benchmark=False, output_mode="npy", rgb_to_grey="pick_red", cht_rgb_to_grey=None, hspc_rgb_to_grey=None, nd2_rgb_index=None, cht_nd2_chan=None, hspc_nd2_chan=None, cht_min_object_size=None, cht_close_radius=None, cht_dilate_radius=None, fish_centroid_downsample: float = 0.25, fish_centroid_blur_ksize: int = 5, fish_centroid_close_radius: int = 2, fish_centroid_min_area: int = 20, fish_centroid_method: str = "cv2_downsampled", cht_orientation_method: str = "pca", validate_orientation_against_skimage: bool = False, canonicalize_long_axis_horizontal: bool = False, weight_scope: str = "dataset", weight_stats_mode: str = "accumulate_during_patch_creation", weight_map_memory_mode: str = "no_cache", validate_weight_stats_against_helpers: bool = False):
-    """Create ROI-local CHT canvases and patches with baseline-compatible names."""
+def dir_image_proc_cht_roi_local(
+    root_dir, 
+    cht_train_dir, 
+    patch_dir=None, 
+    patch_height=None, 
+    cht_final_dim=None, 
+    create_weight_maps=True, 
+    gpu_enabled=False, 
+    geometry_margin_px=8, 
+    benchmark=False, 
+    output_mode="npy", 
+    rgb_to_grey="pick_red", 
+    cht_rgb_to_grey=None, 
+    hspc_rgb_to_grey=None, 
+    nd2_rgb_index=None, 
+    cht_nd2_chan=None, 
+    hspc_nd2_chan=None, 
+    cht_min_object_size=None, 
+    cht_close_radius=None, 
+    cht_dilate_radius=None, 
+    fish_centroid_downsample: float = 0.5, 
+    fish_centroid_blur_ksize: int = 5, 
+    fish_centroid_close_radius: int = 2, 
+    fish_centroid_min_area: int = 20, 
+    fish_centroid_method: str = "cv2_legacy_like", 
+    roi_center_method: str = "max_foreground_local", 
+    cht_orientation_method: str = "pca", 
+    validate_orientation_against_skimage: bool = False, 
+    canonicalize_long_axis_horizontal: bool = False, 
+    weight_scope: str = "dataset", 
+    weight_stats_mode: str = "accumulate_during_patch_creation", 
+    weight_map_memory_mode: str = "no_cache", 
+    validate_weight_stats_against_helpers: bool = False
+    ):
+    """Create ROI-local CHT canvases and patches with baseline-compatible names.
+
+    Intentional differences from the legacy scikit-image pathway remain: OpenCV
+    rasterization, direct source-to-ROI affine transforms, no original-size
+    rotated image intermediate, no resize=False clipping, local binary-mask
+    rotation only for center selection, default half-resolution fish-centroid
+    estimation, and the current ROI-local output dimensions/metadata layout.
+    """
+    _validate_fish_centroid_method(fish_centroid_method)
+    if not (0.0 < float(fish_centroid_downsample) <= 1.0):
+        raise ValueError("fish_centroid_downsample must satisfy 0 < value <= 1.")
+    if roi_center_method not in {"max_foreground_local", "extent_center"}:
+        raise ValueError("roi_center_method must be 'max_foreground_local' or 'extent_center'.")
     _reject_gpu(gpu_enabled)
     root_dir = Path(root_dir).expanduser()
     cht_train_dir = _mkdir(cht_train_dir)
@@ -562,8 +755,27 @@ def dir_image_proc_cht_roi_local(root_dir, cht_train_dir, patch_dir=None, patch_
         before_labels = set(np.unique(cell_seg).tolist()) - {0} if cell_seg is not None else set()
         before_cht = int(np.count_nonzero(mask_image))
 
+        center0 = time.perf_counter()
+        if roi_center_method == "max_foreground_local":
+            M, Minv, center_info = _affine_for_max_foreground_local_roi(
+                mask_image > 0,
+                m["rot_angle"],
+                m["x_mask"],
+                m["y_mask"],
+                roi_width,
+                roi_height,
+            )
+        else:
+            M, Minv = _affine_for_roi(m["rot_angle"], m["x_mask"], m["y_mask"], roi_width, roi_height, rotated_extent_center_x=m["rotated_extent_center_x"], rotated_extent_center_y=m["rotated_extent_center_y"])
+            center_info = {
+                "local_center_found": False,
+                "local_selected_center_x": float(m["rotated_extent_center_x"]),
+                "local_selected_center_y": float(m["rotated_extent_center_y"]),
+                "local_foreground_score": None,
+            }
+        local_center_search_seconds = time.perf_counter() - center0
+        
         warp0 = time.perf_counter()
-        M, Minv = _affine_for_roi(m["rot_angle"], m["x_mask"], m["y_mask"], roi_width, roi_height, rotated_extent_center_x=m["rotated_extent_center_x"], rotated_extent_center_y=m["rotated_extent_center_y"])
         img_roi = cv2.warpAffine(img_np, M, dsize=(roi_width, roi_height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         cht_u16 = (mask_image > 0).astype(np.uint16)
         if cell_seg is not None:
@@ -617,10 +829,9 @@ def dir_image_proc_cht_roi_local(root_dir, cht_train_dir, patch_dir=None, patch_
             "post_affine_cht_width": post_affine_cht_width, "post_affine_cht_height": post_affine_cht_height,
             "post_affine_long_axis_horizontal": post_affine_long_axis_horizontal, "warnings": validation_warnings,
         }
-        meta_entries.append({"root_name": root_name, "source_image_path": str(img_path), "source_mask_path": m["cht_mask_path"], "orig_height": m["orig_height"], "orig_width": m["orig_width"], "roi_height": roi_height, "roi_width": roi_width, "cht_final_dim": int(cht_final_dim), "patch_height": int(patch_height), "rot_angle_deg": float(m["rot_angle"]), "rotated_width": m.get("rotated_width"), "rotated_height": m.get("rotated_height"), "rotated_long_dim": m.get("rotated_long_dim"), "rotated_short_dim": m.get("rotated_short_dim"), "rotated_extent_center_x": m.get("rotated_extent_center_x"), "rotated_extent_center_y": m.get("rotated_extent_center_y"), "extent_method": m.get("extent_method"), "extent_n_points": m.get("extent_n_points"), "canonicalized_long_axis_horizontal": m.get("canonicalized_long_axis_horizontal"), "bbox_formula_rotated_width": m.get("bbox_formula_rotated_width"), "bbox_formula_rotated_height": m.get("bbox_formula_rotated_height"), "rotation_center_x": float(m["x_mask"]), "rotation_center_y": float(m["y_mask"]), "M_src_to_roi": M.tolist(), "M_roi_to_src": Minv.tolist(), "fish_centroid_method": m.get("fish_centroid_method"), "fish_found": bool(m.get("fish_found", False)), "cht_component_method": m.get("cht_component_method"), "cht_orientation_method": m.get("cht_orientation_method"), "orientation_deg": m.get("orientation_deg"), "skimage_orientation_deg": m.get("skimage_orientation_deg"), "pca_orientation_deg": m.get("pca_orientation_deg"), "orientation_abs_diff_deg": m.get("orientation_abs_diff_deg"), "patches": patches, "validation": validation})
+        meta_entries.append({"root_name": root_name, "source_image_path": str(img_path), "source_mask_path": m["cht_mask_path"], "orig_height": m["orig_height"], "orig_width": m["orig_width"], "roi_height": roi_height, "roi_width": roi_width, "cht_final_dim": int(cht_final_dim), "patch_height": int(patch_height), "rot_angle_deg": float(m["rot_angle"]), "rotated_width": m.get("rotated_width"), "rotated_height": m.get("rotated_height"), "rotated_long_dim": m.get("rotated_long_dim"), "rotated_short_dim": m.get("rotated_short_dim"), "rotated_extent_center_x": m.get("rotated_extent_center_x"), "rotated_extent_center_y": m.get("rotated_extent_center_y"), "extent_method": m.get("extent_method"), "extent_n_points": m.get("extent_n_points"), "canonicalized_long_axis_horizontal": m.get("canonicalized_long_axis_horizontal"), "bbox_formula_rotated_width": m.get("bbox_formula_rotated_width"), "bbox_formula_rotated_height": m.get("bbox_formula_rotated_height"), "rotation_center_x": float(m["x_mask"]), "rotation_center_y": float(m["y_mask"]), "roi_center_method": roi_center_method, **center_info, "M_src_to_roi": M.tolist(), "M_roi_to_src": Minv.tolist(), "fish_centroid_method": m.get("fish_centroid_method"), "fish_centroid_downsample_requested": m.get("fish_centroid_downsample_requested"), "fish_centroid_scale_x": m.get("fish_centroid_scale_x"), "fish_centroid_scale_y": m.get("fish_centroid_scale_y"), "fish_centroid_sigma_x": m.get("fish_centroid_sigma_x"), "fish_centroid_sigma_y": m.get("fish_centroid_sigma_y"), "fish_centroid_hole_area_scaled": m.get("fish_centroid_hole_area_scaled"), "fish_centroid_min_object_area_scaled": m.get("fish_centroid_min_object_area_scaled"), "fish_centroid_x": m.get("fish_centroid_x"), "fish_centroid_y": m.get("fish_centroid_y"), "fish_found": bool(m.get("fish_found", False)), "cht_component_method": m.get("cht_component_method"), "cht_orientation_method": m.get("cht_orientation_method"), "orientation_deg": m.get("orientation_deg"), "skimage_orientation_deg": m.get("skimage_orientation_deg"), "pca_orientation_deg": m.get("pca_orientation_deg"), "orientation_abs_diff_deg": m.get("orientation_abs_diff_deg"), "patches": patches, "validation": validation})
         if benchmark:
-            bench_rows.append({"root_name": root_name, "measurement_pass_seconds": float(m.get("measurement_seconds", 0.0)), "roi_affine_warp_seconds": warp_seconds, "patch_generation_seconds": patch_seconds, "patch_weight_writing_seconds": 0.0, "total_image_seconds": time.perf_counter() - total0})
-
+            bench_rows.append({"root_name": root_name, "fish_centroid_seconds": float(m.get("fish_centroid_seconds", 0.0)), "cht_component_seconds": float(m.get("cht_component_seconds", 0.0)), "orientation_extent_seconds": float(m.get("orientation_extent_seconds", 0.0)), "measurement_seconds": float(m.get("measurement_seconds", 0.0)), "measurement_pass_seconds": float(m.get("measurement_seconds", 0.0)), "local_center_search_seconds": local_center_search_seconds, "roi_affine_warp_seconds": warp_seconds, "patch_generation_seconds": patch_seconds, "patch_weight_writing_seconds": 0.0, "total_image_seconds": time.perf_counter() - total0})
     weight_stats = _finalize_weight_stats(weight_stats)
     weight_validation = None
     if validate_weight_stats_against_helpers and patch_dir is not None:
@@ -645,6 +856,6 @@ def dir_image_proc_cht_roi_local(root_dir, cht_train_dir, patch_dir=None, patch_
         make_and_save_weights(str(patch_dir), sigma=weight_stats["avg_diam"], maximum=weight_stats["chosen_weight"], print_img=False, cell_ext="_seg.npy", new_ext="_weight.npy")
     if benchmark:
         with open(parent / "roi_benchmark.csv", "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=["root_name", "measurement_pass_seconds", "roi_affine_warp_seconds", "patch_generation_seconds", "patch_weight_writing_seconds", "total_image_seconds"])
+            writer = csv.DictWriter(f, fieldnames=["root_name", "fish_centroid_seconds", "cht_component_seconds", "orientation_extent_seconds", "measurement_seconds", "measurement_pass_seconds", "local_center_search_seconds", "roi_affine_warp_seconds", "patch_generation_seconds", "patch_weight_writing_seconds", "total_image_seconds"])
             writer.writeheader(); writer.writerows(bench_rows)
     return int(patch_height), int(cht_final_dim), meta
