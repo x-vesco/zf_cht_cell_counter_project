@@ -23,9 +23,13 @@ cbd_gf = str(Path(GDIR / "combined" / "geom_config.json"))
 
 chem_screen_dirs = [
   str(Path(ODIR / "chem_screen" / "cellpose_sam_custom_sf_8" / "validation" / "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
+  str(Path(ODIR / "chem_screen" / "upd_gpu_cellpose_sam_custom_sf_8" / "validation" / "cpsam_070626_lr5e-05_ft0.4_ct0.0")),
   str(Path(ODIR / "chem_screen" / "stardist_75pct")),
 ]
 
+chem_screen_dirs_new = [
+    str(Path(ODIR / "chem_screen" / "upd_gpu_cellpose_sam_custom_sf_8" / "validation" / "cpsam_070626_lr5e-05_ft0.4_ct0.0"))
+]
 keyence_dirs = [
   str(Path(ODIR / "keyence" / "cellpose_sam_custom_sf_8" / "validation" / "cpsam_040726_lr5e-05_ft0.4_ct0.0")),
   str(Path(ODIR / "keyence" / "stardist_75pct")),
@@ -36,12 +40,11 @@ combined_dirs = [
   str(Path(ODIR / "combined" / "stardist_75pct")),
 ]
 
+# chem_screen_dirs_new = [
+#     str(ODIR / "chem_screen" / "micro_sam_custom_sf_8")
+# ]
 combined_dirs_new = [
     str(ODIR / "combined" / "cellpose_sam_custom_sf_8" / "validation" / "cpsam_041026_lr5e-05_ft0.4_ct0.0")
-]
-
-chem_screen_dirs_new = [
-    str(ODIR / "chem_screen" / "micro_sam_custom_sf_8")
 ]
 
 NDIR=Path("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/three_quarter_hspc_aug_sweep_trainfxn").expanduser().resolve()
@@ -164,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     # )
     _run_domain(
         patch_dirs=chem_screen_dirs_new,
-        geom_config=cbd_gf,
+        geom_config=cs_gf,
         partition="validation",
         domain_name="chem_screen",
     )    

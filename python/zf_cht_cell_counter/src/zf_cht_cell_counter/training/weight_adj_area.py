@@ -397,6 +397,47 @@ def dilate_rect_cv2(binary: np.ndarray, size: int = 20, anchor=(-1, -1)) -> np.n
         borderValue=0,
     )
 
+def _accumulate_gaussian_field(
+    weighted_mask: np.ndarray,
+    distance: np.ndarray,
+    hspcs_ring: np.ndarray,
+    sigma: float,
+    *,
+    accumulation_mode: str,
+) -> np.ndarray:
+    distance = distance.astype(np.float32, copy=False)
+
+    if accumulation_mode == "once_per_object":
+        w = np.exp(
+            -((distance ** 2) / (2.0 * (float(sigma) ** 2)))
+        ).astype(np.float32)
+
+        w[distance == 0] = 1.0
+
+        return cv2.add(weighted_mask, w, mask=hspcs_ring)
+
+    if accumulation_mode == "legacy_rowwise":
+        w = np.zeros(distance.shape, dtype=np.float32)
+
+        for i in range(distance.shape[0]):
+            row = distance[i, :].astype(np.float32, copy=False)
+
+            w[i, :] = np.exp(
+                -((row ** 2) / (2.0 * (float(sigma) ** 2)))
+            ).astype(np.float32)
+
+            w[i, row == 0] = 1.0
+
+            # Intentionally preserve historical behavior: add partially filled
+            # w once per row rather than once per completed object field.
+            weighted_mask = cv2.add(weighted_mask, w, mask=hspcs_ring)
+
+        return weighted_mask
+
+    raise ValueError(
+        "accumulation_mode must be 'legacy_rowwise' or 'once_per_object'"
+    )
+    
 
 def make_weight_map_additive_cv2_fullpatch(
     cell_seg: np.ndarray,
@@ -405,6 +446,7 @@ def make_weight_map_additive_cv2_fullpatch(
     *,
     ring_size: int = 20,
     dilation_anchor=(-1, -1),
+    accumulation_mode: str = "legacy_rowwise",
 ) -> np.ndarray:
     cell_seg = np.asarray(cell_seg).squeeze()
 
@@ -437,16 +479,14 @@ def make_weight_map_additive_cv2_fullpatch(
             maskSize=cv2.DIST_MASK_PRECISE,
         )
 
-        distance = distance.astype(np.float32, copy=False)
-
-        w = np.exp(
-            -((distance ** 2) / (2.0 * (float(sigma) ** 2)))
-        ).astype(np.float32)
-
-        w[distance == 0] = 1.0
-
-        weighted_mask = cv2.add(weighted_mask, w, mask=hspcs_ring)
-
+        weighted_mask = _accumulate_gaussian_field(
+            weighted_mask,
+            distance,
+            hspcs_ring,
+            sigma,
+            accumulation_mode=accumulation_mode,
+        )
+        
     full_weight_mask = np.clip(weighted_mask, 1, weighted_mask.max())
     denom = float(full_weight_mask.max() - full_weight_mask.min())
 
@@ -537,6 +577,7 @@ def make_and_save_weights_cv2_additive(
     new_ext="_weight.npy",
     ring_size=20,
     dilation_anchor=(-1, -1),
+    accumulation_mode="legacy_rowwise",
 ):
     dir = Path(os.path.expanduser(str(dir)))
 
@@ -554,6 +595,7 @@ def make_and_save_weights_cv2_additive(
             maximum=maximum,
             ring_size=ring_size,
             dilation_anchor=dilation_anchor,
+            accumulation_mode=accumulation_mode,            
         )
 
         np.save(weight_path, rescale_mask.astype(np.float32), allow_pickle=False)
@@ -601,6 +643,229 @@ def make_and_save_weights_legacy_skimage_scipy(
             plt.imshow(rescale_mask, cmap="plasma")
             plt.show()
 
+def cv2_ring_mask(cell_seg, ring_size=20, dilation_anchor=(-1, -1)):
+    hspcs_binary = (np.asarray(cell_seg).squeeze() > 0).astype(np.uint8)
+
+    hspcs_surround = dilate_rect_cv2(
+        hspcs_binary,
+        size=ring_size,
+        anchor=dilation_anchor,
+    )
+
+    return ((hspcs_surround > 0) & (hspcs_binary == 0)).astype(np.uint8)
+
+
+def make_weight_map_by_backend(
+    cell_seg: np.ndarray,
+    sigma: float,
+    maximum: float,
+    *,
+    backend: str,
+    ring_size: int = 20,
+    dilation_anchor=(-1, -1),
+) -> np.ndarray:
+    if backend == "true_legacy":
+        return make_weight_map_legacy_skimage_scipy(
+            cell_seg,
+            sigma=sigma,
+            maximum=maximum,
+            ring_size=ring_size,
+        )
+
+    if backend == "cv2_legacy_rowwise":
+        return make_weight_map_additive_cv2_fullpatch(
+            cell_seg,
+            sigma=sigma,
+            maximum=maximum,
+            ring_size=ring_size,
+            dilation_anchor=dilation_anchor,
+            accumulation_mode="legacy_rowwise",
+        )
+
+    if backend == "cv2_once_per_object":
+        return make_weight_map_additive_cv2_fullpatch(
+            cell_seg,
+            sigma=sigma,
+            maximum=maximum,
+            ring_size=ring_size,
+            dilation_anchor=dilation_anchor,
+            accumulation_mode="once_per_object",
+        )
+
+    raise ValueError(f"Unknown backend: {backend!r}")
+
+
+def compare_weight_map_backends(
+    dir,
+    sigma=4.1,
+    maximum=7,
+    cell_ext="_seg.npy",
+    ring_size=20,
+    dilation_anchor=(-1, -1),
+    max_files=None,
+    out_csv=None,
+):
+    dir = Path(os.path.expanduser(str(dir)))
+
+    rows = []
+    seg_files = sorted([p for p in dir.iterdir() if p.name.endswith(cell_ext)])
+
+    if max_files is not None:
+        seg_files = seg_files[:int(max_files)]
+
+    backend_names = [
+        "true_legacy",
+        "cv2_legacy_rowwise",
+        "cv2_once_per_object",
+    ]
+    pairs = [
+        ("true_legacy", "cv2_legacy_rowwise"),
+        ("true_legacy", "cv2_once_per_object"),
+        ("cv2_legacy_rowwise", "cv2_once_per_object"),
+    ]
+
+    for p in seg_files:
+        cell_seg = _load_seg_mask(p)
+        cell_seg = np.asarray(cell_seg).squeeze()
+        unique_labels = np.unique(cell_seg)
+        labels = int(len(unique_labels) - (1 if 0 in unique_labels else 0))
+
+        maps = {}
+        for backend in backend_names:
+            maps[backend] = make_weight_map_by_backend(
+                cell_seg,
+                sigma=sigma,
+                maximum=maximum,
+                backend=backend,
+                ring_size=ring_size,
+                dilation_anchor=dilation_anchor,
+            ).astype(np.float32)
+
+        legacy_ring = legacy_ring_mask_skimage_scipy(cell_seg, ring_size=ring_size)
+        cv2_ring = cv2_ring_mask(cell_seg, ring_size=ring_size, dilation_anchor=dilation_anchor)
+        ring_diff = legacy_ring != cv2_ring
+
+        base_row = {
+            "path": str(p),
+            "shape": list(cell_seg.shape),
+            "labels": labels,
+            "ring_diff_pixels": int(np.count_nonzero(ring_diff)),
+            "ring_diff_fraction": float(np.count_nonzero(ring_diff) / ring_diff.size),
+            "true_legacy_min": float(maps["true_legacy"].min()),
+            "true_legacy_max": float(maps["true_legacy"].max()),
+            "cv2_legacy_rowwise_min": float(maps["cv2_legacy_rowwise"].min()),
+            "cv2_legacy_rowwise_max": float(maps["cv2_legacy_rowwise"].max()),
+            "cv2_once_per_object_min": float(maps["cv2_once_per_object"].min()),
+            "cv2_once_per_object_max": float(maps["cv2_once_per_object"].max()),
+        }
+
+        for a, b in pairs:
+            diff = np.abs(maps[a] - maps[b])
+            prefix = f"{a}_vs_{b}"
+            base_row[f"{prefix}_array_equal"] = bool(np.array_equal(maps[a], maps[b]))
+            base_row[f"{prefix}_allclose_1e-5"] = bool(np.allclose(maps[a], maps[b], atol=1e-5, rtol=0))
+            base_row[f"{prefix}_mean_abs_diff"] = float(diff.mean())
+            base_row[f"{prefix}_p95_abs_diff"] = float(np.percentile(diff, 95))
+            base_row[f"{prefix}_max_abs_diff"] = float(diff.max())
+
+        rows.append(base_row)
+
+    if out_csv is not None:
+        import csv
+
+        out_csv = Path(out_csv)
+        out_csv.parent.mkdir(parents=True, exist_ok=True)
+        fieldnames = sorted({k for row in rows for k in row.keys()})
+
+        with open(out_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+
+    return rows
+
+
+def sweep_cv2_dilation_anchors(
+    dir,
+    cell_ext="_seg.npy",
+    ring_size=20,
+    anchors=None,
+    max_files=None,
+):
+    if anchors is None:
+        anchors = [(-1, -1), (9, 9), (10, 10), (9, 10), (10, 9)]
+
+    dir = Path(os.path.expanduser(str(dir)))
+    seg_files = sorted([p for p in dir.iterdir() if p.name.endswith(cell_ext)])
+
+    if max_files is not None:
+        seg_files = seg_files[:int(max_files)]
+
+    results = []
+
+    for anchor in anchors:
+        total_diff = 0
+        total_pixels = 0
+
+        for p in seg_files:
+            cell_seg = _load_seg_mask(p)
+            legacy_ring = legacy_ring_mask_skimage_scipy(cell_seg, ring_size=ring_size)
+            cv2_ring = cv2_ring_mask(cell_seg, ring_size=ring_size, dilation_anchor=anchor)
+            total_diff += int(np.count_nonzero(legacy_ring != cv2_ring))
+            total_pixels += int(legacy_ring.size)
+
+        results.append({
+            "anchor": anchor,
+            "total_ring_diff_pixels": total_diff,
+            "total_ring_diff_fraction": float(total_diff / max(total_pixels, 1)),
+        })
+
+    return sorted(results, key=lambda r: r["total_ring_diff_pixels"])
+
+
+def plot_weight_backend_comparison(
+    seg_path,
+    sigma=4.1,
+    maximum=7,
+    ring_size=20,
+    dilation_anchor=(-1, -1),
+    out_path=None,
+):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    cell_seg = _load_seg_mask(seg_path)
+
+    true_legacy = make_weight_map_by_backend(cell_seg, sigma=sigma, maximum=maximum, backend="true_legacy", ring_size=ring_size, dilation_anchor=dilation_anchor)
+    cv2_legacy = make_weight_map_by_backend(cell_seg, sigma=sigma, maximum=maximum, backend="cv2_legacy_rowwise", ring_size=ring_size, dilation_anchor=dilation_anchor)
+    cv2_correct = make_weight_map_by_backend(cell_seg, sigma=sigma, maximum=maximum, backend="cv2_once_per_object", ring_size=ring_size, dilation_anchor=dilation_anchor)
+
+    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+    ims = [
+        (true_legacy, "true legacy"),
+        (cv2_legacy, "cv2 legacy-rowwise"),
+        (cv2_correct, "cv2 once-per-object"),
+        (cv2_legacy - true_legacy, "cv2 legacy - true legacy"),
+        (cv2_correct - true_legacy, "cv2 correct - true legacy"),
+        (cv2_correct - cv2_legacy, "cv2 correct - cv2 legacy"),
+    ]
+
+    for ax, (arr, title) in zip(axes.ravel(), ims):
+        im = ax.imshow(arr)
+        ax.set_title(title)
+        ax.axis("off")
+        fig.colorbar(im, ax=ax, fraction=0.046)
+
+    fig.suptitle(Path(seg_path).name)
+
+    if out_path is not None:
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_path, dpi=150, bbox_inches="tight")
+
+    plt.close(fig)
+    
 
 def make_and_save_weights(
     dir,
@@ -609,9 +874,9 @@ def make_and_save_weights(
     print_img=False,
     cell_ext="_seg.npy",
     new_ext="_weight.npy",
-    backend="cv2",
-):
-    if backend == "legacy":
+    backend="cv2_legacy_rowwise",
+    ):
+    if backend == "true_legacy":
         return make_and_save_weights_legacy_skimage_scipy(
             dir,
             sigma=sigma,
@@ -621,15 +886,29 @@ def make_and_save_weights(
             new_ext=new_ext,
         )
 
-    if backend != "cv2":
-        raise ValueError(f"Unsupported weight-map backend {backend!r}; use 'cv2' or 'legacy'.")
+    if backend == "cv2_legacy_rowwise":
+        return make_and_save_weights_cv2_additive(
+            dir,
+            sigma=sigma,
+            maximum=maximum,
+            print_img=print_img,
+            cell_ext=cell_ext,
+            new_ext=new_ext,
+            accumulation_mode="legacy_rowwise",
+        )
 
-    return make_and_save_weights_cv2_additive(
-        dir,
-        sigma=sigma,
-        maximum=maximum,
-        print_img=print_img,
-        cell_ext=cell_ext,
-        new_ext=new_ext,
+    if backend == "cv2_once_per_object":
+        return make_and_save_weights_cv2_additive(
+            dir,
+            sigma=sigma,
+            maximum=maximum,
+            print_img=print_img,
+            cell_ext=cell_ext,
+            new_ext=new_ext,
+            accumulation_mode="once_per_object",
+        )
+
+    raise ValueError(
+        f"Unsupported weight-map backend {backend!r}; "
+        "use 'true_legacy', 'cv2_legacy_rowwise', or 'cv2_once_per_object'."
     )
-
