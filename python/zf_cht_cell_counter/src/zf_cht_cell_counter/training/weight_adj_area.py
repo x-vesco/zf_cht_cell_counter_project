@@ -176,13 +176,9 @@ def moment_minor_axis_length(mask: np.ndarray) -> float:
     return float(4.0 * np.sqrt(minor_var))
 
 def calc_average_cell_diameter_cv2(dir, cell_ext="_seg.npy"):
-    sd_max_feret = stdev(all_max_feret_diams) if len(all_max_feret_diams) > 1 else 0
-    sd_min_ax_len = stdev(all_min_ax_lens) if len(all_min_ax_lens) > 1 else 0
-    avg_max_feret = sum(all_max_feret_diams) / len(all_max_feret_diams)  if len(all_max_feret_diams) > 0 else 0
-    avg_min_ax_len = sum(all_min_ax_lens) / len(all_min_ax_lens) if len(all_min_ax_lens) > 0 else 0
-    print(f"Average cell MAX feret diameter: {avg_max_feret} sd: {sd_max_feret}")
-    print(f"Average cell MIN axis length: {avg_min_ax_len} sd: {sd_min_ax_len}")
-
+    all_max_feret_diams = []
+    all_min_ax_lens = []
+    max_feret_min_ax_ratio = []
     dir = Path(os.path.expanduser(str(dir)))
 
     for p in dir.iterdir():
@@ -218,7 +214,7 @@ def calc_average_cell_diameter_cv2(dir, cell_ext="_seg.npy"):
 
 def calc_average_cell_diameter(dir, cell_ext="_seg.npy"):
     return calc_average_cell_diameter_cv2(dir, cell_ext=cell_ext)
-
+  
 def calc_med_cell_p95(
     mask: Union[np.ndarray, torch.Tensor, str, Path, Sequence],
     med_cell_area: Optional[float] = None,

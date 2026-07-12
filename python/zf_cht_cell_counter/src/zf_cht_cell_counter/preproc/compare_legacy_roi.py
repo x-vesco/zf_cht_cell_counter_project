@@ -130,8 +130,17 @@ def compare_roi_geometry(
     *,
     legacy_roi_meta: Optional[str | Path] = None,
     cht_dir_name: str = "cht_train",
+    comparison_label: str = "roi_local",
 ) -> list[dict[str, Any]]:
-    """Compare matching legacy/new CHT masks and write ROI geometry deltas."""
+    """Compare matching legacy/new CHT masks and write ROI geometry deltas.
+
+    The two preprocessors intentionally produce different ROI semantics: the
+    legacy path writes a square, fixed-size crop, while ROI-local writes a CHT
+    region canvas whose width and height are sized independently.  The report
+    therefore records raw deltas as diagnostics, but also annotates the box
+    type so callers do not treat mismatched canvas dimensions as regressions by
+    themselves.
+    """
     legacy_cht_dir = _resolve_cht_dir(legacy_parent, cht_dir_name=cht_dir_name)
     new_cht_dir = _resolve_cht_dir(roi_local_parent, cht_dir_name=cht_dir_name)
     legacy_masks = _mask_files(legacy_cht_dir)
@@ -142,8 +151,15 @@ def compare_roi_geometry(
     rows: list[dict[str, Any]] = []
     for root_name in sorted(set(legacy_masks) | set(new_masks)):
         row: dict[str, Any] = {
+            "comparison_label": comparison_label,          
             "root_name": root_name,
             "matched": root_name in legacy_masks and root_name in new_masks,
+            "legacy_box_type": "square_fixed_legacy_crop",
+            "new_box_type": "cht_region_roi_local_canvas",
+            "box_semantics_match": False,
+            "geometry_delta_interpretation": (
+                "diagnostic_only: legacy masks are square crops; ROI-local masks are CHT-region canvases"
+            ),            
             "legacy_mask_path": str(legacy_masks[root_name]) if root_name in legacy_masks else None,
             "new_mask_path": str(new_masks[root_name]) if root_name in new_masks else None,
         }
@@ -165,6 +181,15 @@ def compare_roi_geometry(
                     else None
                 ),
                 "long_axis_horizontal_changed": row.get("new_long_axis_horizontal") != row.get("legacy_long_axis_horizontal"),
+                "legacy_canvas_is_square": row.get("legacy_canvas_height") == row.get("legacy_canvas_width"),
+                "new_canvas_is_square": row.get("new_canvas_height") == row.get("new_canvas_width"),
+                "new_canvas_area_ratio_over_legacy": (
+                    (float(row["new_canvas_height"]) * float(row["new_canvas_width"]))
+                    / max(float(row["legacy_canvas_height"]) * float(row["legacy_canvas_width"]), 1.0)
+                    if row.get("new_canvas_height") is not None and row.get("new_canvas_width") is not None
+                    and row.get("legacy_canvas_height") is not None and row.get("legacy_canvas_width") is not None
+                    else None
+                ),                
             })
         if root_name in new_meta:
             meta_row = new_meta[root_name]
@@ -174,6 +199,10 @@ def compare_roi_geometry(
                 "new_meta_rotated_width": meta_row.get("rotated_width"),
                 "new_meta_rotated_height": meta_row.get("rotated_height"),
                 "new_meta_extent_method": meta_row.get("extent_method"),
+                "new_meta_fish_centroid_downsample_requested": meta_row.get("fish_centroid_downsample_requested"),
+                "new_meta_fish_centroid_scale_x": meta_row.get("fish_centroid_scale_x"),
+                "new_meta_fish_centroid_scale_y": meta_row.get("fish_centroid_scale_y"),
+                "new_meta_roi_center_method": meta_row.get("roi_center_method"),                
                 "new_meta_cht_foreground_fraction_retained": validation.get("cht_foreground_fraction_retained"),
                 "new_meta_hspc_missing_label_count": validation.get("hspc_missing_label_count"),
             })
@@ -215,6 +244,8 @@ def run_legacy_and_roi_local_comparison(
     geometry_margin_px: int = 8,
     benchmark: bool = False,
     legacy_gpu_enabled: Any = "cpu",
+    fish_centroid_downsample: float = 0.5,
+    roi_local_fullres_output_parent: Optional[str | Path] = None,    
 ) -> list[dict[str, Any]]:
     """Run both preprocessors into separate parents, then compare ROI geometry.
 
@@ -262,26 +293,65 @@ def run_legacy_and_roi_local_comparison(
         gpu_enabled=False,
         geometry_margin_px=geometry_margin_px,
         benchmark=benchmark,
+        fish_centroid_downsample=fish_centroid_downsample,        
         output_mode=output_mode,
         rgb_to_grey=rgb_to_grey,
         cht_rgb_to_grey=rgb_to_grey,
         hspc_rgb_to_grey=rgb_to_grey,
     )
 
-    return compare_roi_geometry(
+    rows = compare_roi_geometry(
         legacy_output_parent,
         roi_local_output_parent,
         output_csv,
         legacy_roi_meta=legacy_roi_meta_path,
         cht_dir_name=cht_dir_name,
+        comparison_label=f"roi_local_downsample_{float(fish_centroid_downsample):g}",        
     )
 
-
+    if roi_local_fullres_output_parent is not None:
+        roi_local_fullres_output_parent = Path(roi_local_fullres_output_parent).expanduser()
+        roi_local_fullres_output_parent.mkdir(parents=True, exist_ok=True)
+        fullres_cht_dir = roi_local_fullres_output_parent / cht_dir_name
+        fullres_patch_dir = roi_local_fullres_output_parent / patch_dir_name if create_patches else None
+        dir_image_proc_cht_roi_local(
+            root_dir=root_dir,
+            cht_train_dir=fullres_cht_dir,
+            patch_dir=fullres_patch_dir,
+            patch_height=patch_height,
+            cht_final_dim=cht_final_dim,
+            create_weight_maps=create_weight_maps,
+            gpu_enabled=False,
+            geometry_margin_px=geometry_margin_px,
+            benchmark=benchmark,
+            fish_centroid_downsample=1.0,
+            output_mode=output_mode,
+            rgb_to_grey=rgb_to_grey,
+            cht_rgb_to_grey=rgb_to_grey,
+            hspc_rgb_to_grey=rgb_to_grey,
+        )
+        fullres_rows = compare_roi_geometry(
+            legacy_output_parent,
+            roi_local_fullres_output_parent,
+            output_csv,
+            legacy_roi_meta=legacy_roi_meta_path,
+            cht_dir_name=cht_dir_name,
+            comparison_label="roi_local_no_downsampling",
+        )
+        rows.extend(fullres_rows)
+        fieldnames = sorted({key for row in rows for key in row.keys()})
+        with Path(output_csv).expanduser().open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+    return rows
+  
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run and/or compare legacy and ROI-local CHT ROI geometry.")
     parser.add_argument("--root_dir", default=None, help="Input directory. If provided, run both preprocessors before comparing.")
     parser.add_argument("--legacy_output_parent", default=None, help="Output parent for a new legacy run.")
     parser.add_argument("--roi_local_output_parent", default=None, help="Output parent for a new ROI-local run.")
+    parser.add_argument("--roi_local_fullres_output_parent", default=None, help="Optional output parent for a second ROI-local run with fish-centroid downsampling disabled (downsample=1.0).")    
     parser.add_argument("--legacy_parent", default=None, help="Existing legacy output parent, or its cht_train directory, for compare-only mode.")
     parser.add_argument("--roi_local_parent", default=None, help="Existing ROI-local output parent, or its cht_train directory, for compare-only mode.")
     parser.add_argument("--output_csv", required=True, help="CSV report path to write.")
@@ -293,6 +363,7 @@ def main() -> None:
     parser.add_argument("--patch_height", type=int, default=None, help="Optional patch-height override passed to both preprocessors.")
     parser.add_argument("--cht_final_dim", type=int, default=None, help="Optional CHT-width override passed to both preprocessors.")
     parser.add_argument("--geometry_margin_px", type=int, default=8, help="ROI-local geometry margin in combined run mode.")
+    parser.add_argument("--fish_centroid_downsample", type=float, default=0.5, help="ROI-local fish-centroid downsample factor for the primary combined run. Use 1.0 for no downsampling.")    
     parser.add_argument("--benchmark", action="store_true", help="Write ROI-local benchmark output in combined run mode.")
     parser.add_argument("--output_mode", choices=["png", "npy"], default="png", help="Output mode passed to both preprocessors in combined run mode.")
     parser.add_argument("--rgb_to_grey", default="pick_red", help="Channel conversion passed to both behaviors; defaults to pick_red.")
@@ -331,6 +402,8 @@ def main() -> None:
             geometry_margin_px=args.geometry_margin_px,
             benchmark=args.benchmark,
             legacy_gpu_enabled=args.legacy_gpu_enabled,
+            fish_centroid_downsample=args.fish_centroid_downsample,
+            roi_local_fullres_output_parent=args.roi_local_fullres_output_parent,            
         )
     else:
         if args.legacy_parent is None or args.roi_local_parent is None:
