@@ -1,0 +1,3 @@
+[submodule "python/zf_cht_cell_counter"]
+	path = python/zf_cht_cell_counter
+	url = https://github.com/x-vesco/zf_cht_cell_counter.git
