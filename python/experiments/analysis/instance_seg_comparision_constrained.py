@@ -406,9 +406,9 @@ uw_grid = {
         }
         
 ownimg_grid = {
-        "min_distance_frac_radius": [0.25, 0.5],
+        "min_distance_frac_radius": [0.25, 0.50, 0.75],
         "minsize_frac_area": [0.25, 0.50],
-        "thr_relative": [0.1, 0.3, 0.5],
+        "thr_relative": [0.1, 0.2, 0.3, 0.4, 0.5, 0.75],
         "rgb_to_grey": ["pick_red"],
         "aug_type": ["original", "normalize_original"],
         }
@@ -422,15 +422,15 @@ ownimg_grid = {
 #          hspc_nd2_chan = "G",
 #          )
 
-run_loop(root_dir=cs_dir,
-         output_dir=output_dir,
-         grid=ownimg_grid,
-         img_type="chem_screen",
-         save_name="chem_screen",
-         nd2_rgb_index = "GR",
-         hspc_nd2_chan = "G",
-         goal_diameter=15,         
-         )
+# run_loop(root_dir=cs_dir,
+#          output_dir=output_dir,
+#          grid=ownimg_grid,
+#          img_type="chem_screen",
+#          save_name="chem_screen",
+#          nd2_rgb_index = "GR",
+#          hspc_nd2_chan = "G",
+#          goal_diameter=15,         
+#          )
 
 run_loop(root_dir=k_dir,
          output_dir=output_dir,

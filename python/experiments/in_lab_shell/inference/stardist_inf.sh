@@ -17,7 +17,7 @@ export NO_CHT=1
 export SPLIT="test"
 
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images"
-PY_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/stardist/sweep_inference_stardist.py"
+PY_FILE="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/stardist/sweep_inference_stardist.py"
 
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg

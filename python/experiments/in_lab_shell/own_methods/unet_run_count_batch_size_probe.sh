@@ -34,7 +34,7 @@
 
 set -euo pipefail
 
-REPO_DIR="${REPO_DIR:-$HOME/xavier_workspace/cellpose_r_modeling}"
+REPO_DIR="${REPO_DIR:-$HOME/xavier_workspace/zf_cht_cell_counter_project}"
 CONDA_ENV="${CONDA_ENV:-zf_cht_cell_counter_test}"
 BASE_DIR="${BASE_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits}"
 BASE_INF_DIR="${BASE_INF_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/unet_batch_size/b_12_probe}"

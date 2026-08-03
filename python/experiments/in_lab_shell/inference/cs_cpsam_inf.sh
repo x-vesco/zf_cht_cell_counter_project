@@ -19,7 +19,7 @@ export NO_CHT=1
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images"
 export SPLIT="test"
 
-PY_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/cellpose_sam/sweep_cpsam_inference.py"
+PY_FILE="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/cellpose_sam/sweep_cpsam_inference.py"
 LOG_DIR="$PWD/logs"
 mkdir -p "$LOG_DIR"
 

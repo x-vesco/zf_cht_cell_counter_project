@@ -15,7 +15,7 @@ set -euo pipefail
 LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"
 
-REPO="/workspace/xavier_workspace/cellpose_r_modeling"
+REPO="/workspace/xavier_workspace/zf_cht_cell_counter_project"
 SRC="$REPO/python/zf_cht_cell_counter/src"
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits"
 SAVE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/gen_swp/inference/own_methods/full_pipeline_latency"

@@ -1,6 +1,6 @@
 library(cowplot)
 library(tidyverse)
-source("~/xavier_workspace/cellpose_r_modeling/R/plot_helpers/hash.R")
+source("~/xavier_workspace/zf_cht_cell_counter_project/R/plot_helpers/hash.R")
 
 clean_3c <- function(path, method, filter_FPS = FALSE) {
   df <- read_csv(path, show_col_types = FALSE)

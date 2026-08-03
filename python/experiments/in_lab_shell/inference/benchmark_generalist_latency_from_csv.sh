@@ -25,7 +25,7 @@ export BATCH_SIZES="${BATCH_SIZES:-1}"
 export WARMUP_RUNS="${WARMUP_RUNS:-0}"
 export REPEAT_RUNS="${REPEAT_RUNS:-1}"
 
-SCRIPT_DIR="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/inference"
+SCRIPT_DIR="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/inference"
 TEMPLATE="$SCRIPT_DIR/benchmark_generalist_compute_template.sh"
 
 test -f "$TEMPLATE" || { echo "Missing template: $TEMPLATE" >&2; exit 1; }

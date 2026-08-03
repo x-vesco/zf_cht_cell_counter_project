@@ -28,4 +28,4 @@ unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg
 unset DISPLAY
 
-bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
+bash /workspace/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh

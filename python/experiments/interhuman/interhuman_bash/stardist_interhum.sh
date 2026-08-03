@@ -24,7 +24,7 @@ source "$(conda info --base)/etc/profile.d/conda.sh"
 
 ## copy & patch
 conda activate zf_cht_cell_counter_test
-cd "$HOME/xavier_workspace/cellpose_r_modeling/python/comparision_analysis"
+cd "$HOME/xavier_workspace/zf_cht_cell_counter_project/python/comparision_analysis"
 python a01_interhuman_before_run.py \
 python "$INTERHUMAN_DIR/a01_interhuman_before_run.py" \
   --original_dir "$COMP_DIR" \

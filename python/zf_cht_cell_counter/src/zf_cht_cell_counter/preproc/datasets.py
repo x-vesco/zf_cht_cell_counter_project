@@ -131,16 +131,16 @@ def size_filter(path, cutoff_small, cutoff_large, direction, verbose=True):
     h, w = _get_spatial_hw(path)
     md = max(h, w)
     if direction == "below":
-        keep = md < cutoff_small
+        keep = md <= cutoff_small
     elif direction == "between":
         if cutoff_large is None:
             raise ValueError("cutoff_large must not be None when direction='between'")
-        keep = cutoff_small <= md < cutoff_large
+        keep = cutoff_small < md < cutoff_large
     elif direction == "above":
         if cutoff_large is not None:
             keep = md >= cutoff_large
         else:
-            keep = md >= cutoff_small
+            keep = md > cutoff_small
     else:
         raise ValueError(f"Unsupported direction: {direction}")
     if verbose:

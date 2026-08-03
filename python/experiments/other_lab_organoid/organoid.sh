@@ -24,7 +24,7 @@ fi
 
 mkdir -p logs
 
-SCRIPT_DIR="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/other_lab_organoid"
+SCRIPT_DIR="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/other_lab_organoid"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 PY_SCRIPT="${SCRIPT_DIR}/organoid_cli.py"
 CONDA_ENV="tail_label"

@@ -24,7 +24,7 @@ export SPLIT="test"
 NUM_WORKERS="${NUM_WORKERS:-2}"
 MAX_COMBOS_PER_MODE="${MAX_COMBOS_PER_MODE:-}"
 
-PY_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/micro_sam/sweep_ms_inference.py"
+PY_FILE="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/micro_sam/sweep_ms_inference.py"
 MODE="ais"
 
 unset LD_LIBRARY_PATH

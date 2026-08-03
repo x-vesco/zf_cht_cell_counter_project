@@ -38,7 +38,7 @@ and average size of cell. Lastly, micro-SAM images were resized to
 512x512 pixels, which allowed for a more comparable size of average ROI.
 
 Each of the scripts that allowed for this analysis can be found at:\
--`~/xavier_workspace/cellpose_r_modeling/python/comparision_analysis`
+-`~/xavier_workspace/zf_cht_cell_counter_project/python/comparision_analysis`
 
 **Images:**
 

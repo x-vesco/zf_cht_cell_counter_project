@@ -420,6 +420,7 @@ def create_crops(img,
 def dir_image_proc_cht(root_dir, 
                       cht_train_dir, 
                       aug_type: Optional[str] = None,
+                      preprocessing_backend: str = "legacy",                      
                       rgb_to_grey: Optional[str] = None,
                       cht_rgb_to_grey: Optional[str] = None,
                       hspc_rgb_to_grey: Optional[str] = None,
@@ -466,6 +467,48 @@ def dir_image_proc_cht(root_dir,
         {cht_train_dir}/{root_file_name}_seg.npy
   """
 
+  backend = (preprocessing_backend or "legacy").strip().lower()
+  if backend in {"cv2", "cv2_roi", "cv2_roi_local", "roi_local"}:
+      from zf_cht_cell_counter.preproc.cht_roi_local import dir_image_proc_cht_roi_local
+
+      roi_gpu_enabled = "cpu" if str(gpu_enabled).strip().lower() == "auto" else gpu_enabled
+      patch_height_used, cht_final_dim_used, roi_meta = dir_image_proc_cht_roi_local(
+          root_dir=root_dir,
+          cht_train_dir=cht_train_dir,
+          patch_dir=patch_dir,
+          patch_height=patch_height,
+          cht_final_dim=cht_final_dim,
+          create_weight_maps=create_weight_maps,
+          gpu_enabled=roi_gpu_enabled,
+          output_mode=output_mode,
+          rgb_to_grey=rgb_to_grey,
+          cht_rgb_to_grey=cht_rgb_to_grey,
+          hspc_rgb_to_grey=hspc_rgb_to_grey,
+          nd2_rgb_index=nd2_rgb_index,
+          cht_nd2_chan=cht_nd2_chan,
+          hspc_nd2_chan=hspc_nd2_chan,
+          cht_min_object_size=cht_min_object_size,
+          cht_close_radius=cht_close_radius,
+          cht_dilate_radius=cht_dilate_radius,
+      )
+      if isinstance(roi_meta, pd.DataFrame):
+          roi_meta_df = roi_meta
+      elif isinstance(roi_meta, dict):
+          roi_meta_df = pd.DataFrame(roi_meta.get("images", []))
+      elif roi_meta is None:
+          roi_meta_df = None
+      else:
+          raise TypeError(
+              "cv2_roi_local preprocessing metadata must be a dict, DataFrame, or None; "
+              f"got {type(roi_meta)!r}."
+          )
+      return patch_height_used, cht_final_dim_used, roi_meta_df      
+  if backend != "legacy":
+      raise ValueError(
+          "preprocessing_backend must be 'legacy' or 'cv2_roi_local' "
+          f"(accepted aliases: cv2, cv2_roi, roi_local); got {preprocessing_backend!r}."
+      )
+      
   def _normalize_geom_dim(value, name: str):
       if value is None:
           return None

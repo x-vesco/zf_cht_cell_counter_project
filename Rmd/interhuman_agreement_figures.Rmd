@@ -115,7 +115,7 @@ Visualized at random images Colors are as follows:
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
 
 import a04_utils as utils
 
@@ -152,7 +152,7 @@ Visualized at random images Colors are as follows:
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
 
 import a04_utils as utils
 

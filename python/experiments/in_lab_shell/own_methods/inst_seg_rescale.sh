@@ -16,8 +16,8 @@ set -euo pipefail
 
 export CONDA_ENV="zf_cht_cell_counter_test"
 
-CS_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/analysis/inst_seg_cs.py"
-K_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/analysis/inst_seg_k.py"
+CS_FILE="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/analysis/inst_seg_cs.py"
+K_FILE="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/analysis/inst_seg_k.py"
 
 mkdir -p logs
 

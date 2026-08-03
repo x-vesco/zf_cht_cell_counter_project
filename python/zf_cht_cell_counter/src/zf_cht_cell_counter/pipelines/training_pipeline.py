@@ -318,6 +318,7 @@ def cli(args):
             patch_dir=inf_dir / "patches" / t,
             patch_height=patch_height_local,
             cht_final_dim=cht_final_dim_local,
+            preprocessing_backend=getattr(args, "cht_preprocessing_backend", "legacy"),            
             print_img=False,
             rotation_marigin=None,
             aug_type=cfg.hspc.aug_type,

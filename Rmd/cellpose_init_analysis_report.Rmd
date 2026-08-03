@@ -55,10 +55,10 @@ There are four hyperparameters that were changed  throughout models:
 **Image Train/Test Split + Training**
 
 -   images were moved to new directory and then split randomly into train and test at: 
--   `~/xavier_workspace/cellpose_r_modeling/R/loading_high_res_annot_files_cellpose.R`
+-   `~/xavier_workspace/zf_cht_cell_counter_project/R/loading_high_res_annot_files_cellpose.R`
 -   *dest:* : `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024_training_images_masks`
 -   images were trained with conda env and a running a python script at:
--   `~/xavier_workspace/cellpose_r_modeling/python/opt_low_res_images_loop.py`
+-   `~/xavier_workspace/zf_cht_cell_counter_project/python/opt_low_res_images_loop.py`
 -   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
 
 **Starting Models & hyperparameters**
@@ -91,10 +91,10 @@ low_res_scatter_plots
 **Image Train/Test Split + Training**
 
 -   images were moved to new directory and then split randomly into train and test at: 
--   `~/xavier_workspace/cellpose_r_modeling/R/loading_low_res_annot_files_cellpose.R`
+-   `~/xavier_workspace/zf_cht_cell_counter_project/R/loading_low_res_annot_files_cellpose.R`
 -   *dest:* : `~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/11132024_training_images_masks`
 -   images were trained with conda env and a running a python script at:
--   `~/xavier_workspace/cellpose_r_modeling/python/opt_high_res_images_loop.py`
+-   `~/xavier_workspace/zf_cht_cell_counter_project/python/opt_high_res_images_loop.py`
 -   *conda env:* `/workspace/python/anaconda3/envs/cellpose/bin/python`
 
 **Starting Models & hyperparameters**
@@ -116,7 +116,7 @@ Note: \textcolor{red}{Red text} for cellpose's default hyperparameters.
 
 ## Visualization of the "Most Accurate for Tests" Model ##
 
--   script for creating visualization:`~/xavier_workspace/cellpose_r_modeling/python/visualizing_high_perform_model.py`
+-   script for creating visualization:`~/xavier_workspace/zf_cht_cell_counter_project/python/visualizing_high_perform_model.py`
 
 This is visualization of the model with most accurate to test data These are the following hyperparameters:  
 

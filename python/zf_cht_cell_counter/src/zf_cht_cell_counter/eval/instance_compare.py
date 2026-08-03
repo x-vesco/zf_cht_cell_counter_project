@@ -34,7 +34,8 @@ def compare_instance_seg(y_pred,
                          save_fps_dir = None, 
                          metric_extras: Optional[dict] = None,
                          ap_region_mask=None,
-                         inst_seg_type_for_saving: str = "fps"):
+                         inst_seg_type_for_saving: str = "fps",
+                         instance_seg_pathway: str = "legacy"):
     '''
     Args:
         y_pred (): binary segmentation probability map
@@ -292,7 +293,8 @@ def compare_instance_seg(y_pred,
                                                           cell_prob=cell_prob, ##iterate thru
                                                           cht_binary_np=cht_binary_np,
                                                           med_cell_area=med_cell_area,
-                                                          ninety_five_perc_area=ninety_five_perc_area
+                                                          ninety_five_perc_area=ninety_five_perc_area,
+                                                          pathway=instance_seg_pathway                                                          
                                                           )
                 
                 if save_inst_maps and float(cell_prob) == float(cellprob_thresholds[0]):
@@ -319,6 +321,7 @@ def compare_instance_seg(y_pred,
                     metric_dict = {
                       "file": img_name,
                       "method": "connected_comp_fps",
+                      "instance_seg_pathway": instance_seg_pathway,                      
                       "cellprob_threshold": cell_prob,
                       "cell_count": cell_count,
                       "sd_max_feret": sd_max_feret,
@@ -358,6 +361,7 @@ def compare_instance_seg(y_pred,
                                 "cellprob_threshold": float(cell_prob),
                                 "epoch": int(epoch),
                                 "inst_seg_type": name,
+                                "instance_seg_pathway": instance_seg_pathway,                                
                                 "train_test": train_test,
                                 "ap": ap,
                                 "tp": tp,

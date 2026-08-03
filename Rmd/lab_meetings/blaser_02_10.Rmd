@@ -12,8 +12,8 @@ library(patchwork)
 
 use_condaenv("tail_label", required = TRUE)
 
-source("~/xavier_workspace/cellpose_r_modeling/R/plot_helpers/hash.R")
-source("~/xavier_workspace/cellpose_r_modeling/R/plot_helpers/plot_generalist_comp.R")
+source("~/xavier_workspace/zf_cht_cell_counter_project/R/plot_helpers/hash.R")
+source("~/xavier_workspace/zf_cht_cell_counter_project/R/plot_helpers/plot_generalist_comp.R")
 ```
 
 ## Documentation for all combined image runs

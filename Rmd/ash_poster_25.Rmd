@@ -75,7 +75,7 @@ import sys, os
 from pathlib import Path
 
 ## point to parent
-sys.path.insert(0, os.path.expanduser('~/xavier_workspace/cellpose_r_modeling/python'))
+sys.path.insert(0, os.path.expanduser('~/xavier_workspace/zf_cht_cell_counter_project/python'))
 
 # Now you can import the package (relative imports inside will work)
 from zf_cht_cell_counter.src.zf_cht_cell_counter import a03_cht_patch_proc as proc
@@ -239,7 +239,7 @@ cax = divider.append_axes("right", size="5%", pad=0.05)
 cb = plt.colorbar(im, cax=cax)
 cb.set_label("probability")
 
-fig.savefig(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/M7_probsmap.png"), dpi=600, bbox_inches="tight", pad_inches=0)
+fig.savefig(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/Rmd/images/ash/M7_probsmap.png"), dpi=600, bbox_inches="tight", pad_inches=0)
 plt.show()
 
 ```
@@ -531,7 +531,7 @@ keyence_example <- make_dense_box(root_dir = all_keyence,
                title = NULL, 
                title_height = 0, 
                title_size = 0,
-               out = "~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/keyence_gallery.png",
+               out = "~/xavier_workspace/zf_cht_cell_counter_project/Rmd/images/ash/p2/keyence_gallery.png",
                gap = 20)
 
 
@@ -551,7 +551,7 @@ chem_screen_example <- make_row_same_height(
   title_height = 120,
   title_size = 80,
   title = "Chemical Screening (Perkin-Elmer Opera Phenix Plus Confocal)",
-  out = "~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/chem_screen_gallery.png"
+  out = "~/xavier_workspace/zf_cht_cell_counter_project/Rmd/images/ash/p2/chem_screen_gallery.png"
 )
 
 ```
@@ -559,7 +559,7 @@ chem_screen_example <- make_row_same_height(
 ```{r}
 
 right_col <- cs_hw_wrap / cs_pix + plot_layout(heights = c(1, 1))  # equal heights
-ggsave("~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/chem_screen_ex.png", right_col, dpi = 500)
+ggsave("~/xavier_workspace/zf_cht_cell_counter_project/Rmd/images/ash/p2/chem_screen_ex.png", right_col, dpi = 500)
 
 ```
 
@@ -568,7 +568,7 @@ ggsave("~/xavier_workspace/cellpose_r_modeling/Rmd/images/ash/p2/chem_screen_ex.
 
 ### 3a -- cellpose training w/o cropping
 ```{r}
-source("~/xavier_workspace/cellpose_r_modeling/R/cm_metrics_analysis_high_res.R")
+source("~/xavier_workspace/zf_cht_cell_counter_project/R/cm_metrics_analysis_high_res.R")
 cm_epoch_no_crop_plot
 
 ```

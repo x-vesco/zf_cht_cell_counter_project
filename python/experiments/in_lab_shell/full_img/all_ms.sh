@@ -22,14 +22,14 @@ unset DISPLAY
   PERCENTS=33.33 NO_CHT=1 IMG_TYPE=chem_screen SPLIT_TYPE=full_img \
   IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/chem_screen/all_img_split \
   MODEL='micro_sam' MICROSAM_GENERALIST_BATCH_SIZE=2 MICROSAM_EAGER_TEST_LOAD=1 \
-  bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
+  bash /workspace/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
 ) &
 
 (
   PERCENTS=33.33 NO_CHT=1 IMG_TYPE=combined SPLIT_TYPE=full_img \
   IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/all_img_split \
   MODEL='micro_sam' MICROSAM_GENERALIST_BATCH_SIZE=2 MICROSAM_EAGER_TEST_LOAD=1 \
-  bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
+  bash /workspace/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
 ) &
 
 wait

@@ -23,7 +23,7 @@ unset DISPLAY
   IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/patches \
   GEOM_CONFIG=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json \
   MODEL='cellpose_sam' CELLPOSE_GENERALIST_BATCH_SIZE=4 CELLPOSE_EAGER_TEST_LOAD=1 \
-  bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
+  bash /workspace/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
 ) &
 
 (
@@ -31,7 +31,7 @@ unset DISPLAY
   IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/patches \
   GEOM_CONFIG=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json \
   MODEL='micro_sam' MICROSAM_GENERALIST_BATCH_SIZE=4 MICROSAM_EAGER_TEST_LOAD=1 \
-  bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
+  bash /workspace/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/ms_cpsam_gen_sweep.sh
 ) &
 
 (
@@ -39,6 +39,6 @@ unset DISPLAY
    SPLIT_TYPE=patches IMG_DIR=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/patches \
    GEOM_CONFIG=$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/combined/geom_config.json \
    TOTAL_MEMORY=24000 MODEL="stardist" \
-   bash /workspace/xavier_workspace/cellpose_r_modeling/python/experiments/in_lab_shell/stardist_only_generalist_sweep.sh
+   bash /workspace/xavier_workspace/zf_cht_cell_counter_project/python/experiments/in_lab_shell/stardist_only_generalist_sweep.sh
 ) &
 wait

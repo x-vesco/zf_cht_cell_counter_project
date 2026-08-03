@@ -15,8 +15,8 @@ editor_options:
 library(reticulate)
 library(tidyverse)
 library(knitr)
-reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
-source("~/xavier_workspace/cellpose_r_modeling/R/instance_seg_analysis.R")
+reticulate::source_python("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis/function_viz_1_image_test.py")
+source("~/xavier_workspace/zf_cht_cell_counter_project/R/instance_seg_analysis.R")
 ```
 
 *TLDR: Moderate results for instance segmentation of HSPCs cells is
@@ -159,7 +159,7 @@ $\color{cyan}{\text{FN}}$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis"))
 
 from function_viz_1_image_test import images_test_1_image_idx
 
@@ -279,7 +279,7 @@ $\color{cyan}{\text{FN}}$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis"))
 
 from function_viz_1_image_test import images_test_1_image_idx
 
@@ -360,7 +360,7 @@ $\color{cyan}{\text{FN}}$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis"))
 
 from function_viz_1_image_test import images_test_1_image_idx
 
@@ -396,7 +396,7 @@ $\color{cyan}{\text{FN}}$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis"))
 
 from function_viz_1_image_test import images_test_1_image_idx
 
@@ -644,7 +644,7 @@ $\color{cyan}{\text{FN}}$
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis"))
 
 from function_viz_1_image_test import images_test_1_image_idx
 

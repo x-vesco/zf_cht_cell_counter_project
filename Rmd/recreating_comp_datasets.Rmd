@@ -15,8 +15,8 @@ editor_options:
 library(reticulate)
 library(tidyverse)
 library(knitr)
-reticulate::source_python("~/xavier_workspace/cellpose_r_modeling/python/cellpose_analysis/function_viz_1_image_test.py")
-source('~/xavier_workspace/cellpose_r_modeling/R/cellpose/cellpose_sam_analysis.R')
+reticulate::source_python("~/xavier_workspace/zf_cht_cell_counter_project/python/cellpose_analysis/function_viz_1_image_test.py")
+source('~/xavier_workspace/zf_cht_cell_counter_project/R/cellpose/cellpose_sam_analysis.R')
 ```
 
 *TLDR: Finding/standardizing image data sets found in foundational

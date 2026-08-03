@@ -1,6 +1,6 @@
-# **cellpose_r_modeling**
+# **zf_cht_cell_counter_project**
 
-The goal of `cellpose_r_modeling` is to train a computer vision model that can accurately count the number of fluorescent cells in zebrafish tails.
+The goal of `zf_cht_cell_counter_project` is to train a computer vision model that can accurately count the number of fluorescent cells in zebrafish tails.
 
 ------------------------------------------------------------------------
 

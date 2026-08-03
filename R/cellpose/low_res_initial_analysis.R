@@ -3,7 +3,7 @@
 ## loading necessary packages
 library(tidyverse)
 
- ## adding an output file from ~/xavier_workspace/cellpose_r_modeling/scripts/python/opt_low_res_images_loop.npy
+ ## adding an output file from ~/xavier_workspace/zf_cht_cell_counter_project/scripts/python/opt_low_res_images_loop.npy
 if (file.exists("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/cellpose_opt_training_results.csv")) {
   print("Training Results are Found")
 } else {

@@ -18,7 +18,7 @@ BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images
 export SPLIT="validation"
 export CONDA_ENV="micro-sam_env"
 
-PY_FILE="$HOME/xavier_workspace/cellpose_r_modeling/python/experiments/micro_sam/sweep_ms_inference.py"
+PY_FILE="$HOME/xavier_workspace/zf_cht_cell_counter_project/python/experiments/micro_sam/sweep_ms_inference.py"
 MODE="ais"
 LOG_DIR="$PWD/logs"
 

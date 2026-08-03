@@ -48,7 +48,12 @@ def compute_runtime_adjustments(
     rt["adj_cht_final_dim"] = None
     return rt
 
-def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
+def build_patches_for_splits(
+    *, 
+    args, inf_dir: Path, 
+    cfg, 
+    rt: dict[str, Any],
+    ):
     gpu_mode = getattr(args, "cht_gpu_mode", "auto")
     auto_geometry_from_dir_proc = args.auto_rescale_cell_area is not None ### if auto rescale then calc on own
     
@@ -110,6 +115,7 @@ def build_patches_for_splits(*, args, inf_dir: Path, cfg, rt: dict[str, Any]):
             patch_dir=root / "patches",
             patch_height=int(rt["adj_patch_height"]),
             cht_final_dim=final_dim,
+            preprocessing_backend=getattr(args, "cht_preprocessing_backend", "legacy"),            
             print_img=False,
             create_weight_maps=False,
             rotation_marigin=None,

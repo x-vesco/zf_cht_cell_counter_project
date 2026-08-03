@@ -15,7 +15,7 @@ set -euo pipefail
 export ZF_DISABLE_NVML=1
 # unset LD_LIBRARY_PATH  # only keep this if needed to avoid CUDA/NVML conflicts
 
-REPO="/workspace/xavier_workspace/cellpose_r_modeling"
+REPO="/workspace/xavier_workspace/zf_cht_cell_counter_project"
 SRC="$REPO/python/zf_cht_cell_counter/src"
 
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/uw_images_alt/all_img_split/validation"

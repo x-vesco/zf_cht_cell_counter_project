@@ -13,7 +13,7 @@
 set -euo pipefail
 
 CONDA_ENV="zf_cht_cell_counter_test"
-REPO="$HOME/xavier_workspace/cellpose_r_modeling"
+REPO="$HOME/xavier_workspace/zf_cht_cell_counter_project"
 
 mkdir -p logs
 

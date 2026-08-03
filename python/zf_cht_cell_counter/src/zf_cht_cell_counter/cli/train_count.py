@@ -68,7 +68,18 @@ def build_parser():
     parser.add_argument('--patch_output_mode', type=str, choices=["png", "npy"], default="png",
                         help='Patch output format used during CHT->HSPC preprocessing.')
     parser.add_argument('--write_crop_and_rotated', action='store_true', default=False,
-                        help='Write crop_and_rotated intermediate files (default: off).')                        
+                        help='Write crop_and_rotated intermediate files (default: off).')   
+    parser.add_argument(
+        '--cht_preprocessing_backend',
+        type=str,
+        choices=["legacy", "cv2_roi_local"],
+        default="legacy",
+        help=(
+            'CHT crop/rotate/patch preprocessing backend. legacy uses the original '
+            'scikit-image full-image rotation path; cv2_roi_local uses the OpenCV '
+            'ROI-local affine path from cht_roi_local.py.'
+        ),
+    )                        
     parser.add_argument(
         '--no_patch_write_files',
         action='store_false',
