@@ -48,7 +48,7 @@ labelling = [
 nd2 = ["nd2>=0.10,<0.11"]
 
 [project.urls]
-Repository = "https://github.com/blaserlab/needtorename.git"
+Repository = "https://github.com/x-vesco/zf_cht_cell_counter.git"
 
 [project.scripts]
 run_count = "zf_cht_cell_counter.cli.run_count:main"
