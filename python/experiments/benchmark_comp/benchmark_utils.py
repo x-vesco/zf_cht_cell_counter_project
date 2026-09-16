@@ -19,7 +19,7 @@ import imageio.v3 as iio
 
 ## to get median cell area calculation
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', '..', 'zf_cht_cell_counter', 'src'))
+src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "zf_cht_cell_counter", "src"))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.utils.image_io import rgb_to_one_channel

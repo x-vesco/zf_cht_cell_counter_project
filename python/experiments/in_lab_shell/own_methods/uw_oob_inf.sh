@@ -9,14 +9,13 @@
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
-
 set -euo pipefail
 
 export ZF_DISABLE_NVML=1
 # unset LD_LIBRARY_PATH  # only keep this if needed to avoid CUDA/NVML conflicts
 
-REPO="/workspace/xavier_workspace/zf_cht_cell_counter_project"
-SRC="$REPO/python/zf_cht_cell_counter/src"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
+SRC="$(dirname "$REPO")/zf_cht_cell_counter/src"
 
 BASE_DIR="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits/uw_images_alt/all_img_split/validation"
 CONDA_ENV="zf_cht_cell_counter_test"

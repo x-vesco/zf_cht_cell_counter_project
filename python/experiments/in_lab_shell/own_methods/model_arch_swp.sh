@@ -17,7 +17,7 @@ LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"
 
 CONDA_ENV="zf_cht_cell_counter_test"
-REPO_DIR="${REPO_DIR:-/workspace/xavier_workspace/zf_cht_cell_counter_project}"
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 BASE_DIR="${BASE_DIR:-${HOME}/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images}"
 CONFIG_DIR="${CONFIG_DIR:-${REPO_DIR}/python/experiments/training/configs}"
 SUMMARY_DIR="${SUMMARY_DIR:-${BASE_DIR}/output/own_lab_sweep/architecture_eval/initial_hparams}"
@@ -37,7 +37,7 @@ SUMMARY_CSV="${SUMMARY_DIR}/${CONFIG_NAME}_summary.csv"
 
 mkdir -p "${SUMMARY_DIR}"
 cd "${REPO_DIR}"
-export PYTHONPATH="${REPO_DIR}/python/zf_cht_cell_counter/src:${PYTHONPATH:-}"
+export PYTHONPATH="$(dirname "${REPO_DIR}")/zf_cht_cell_counter/src:${PYTHONPATH:-}"
 
 echo "[$(date --iso-8601=seconds)] Starting ${CONFIG_NAME}"
 echo "Config: ${CONFIG_PATH}"

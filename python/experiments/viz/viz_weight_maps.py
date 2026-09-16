@@ -1,71 +1,110 @@
-import json
 from pathlib import Path
 
-from zf_cht_cell_counter.config.model_setup import CS_GLOBAL_DEFAULT
-from zf_cht_cell_counter.postproc.assemble import assemble_prob_maps
-from zf_cht_cell_counter.utils.viz import save_stitched_seg_weight_panel
+from zf_cht_cell_counter.utils.file_io import (
+    _collect_model_input_paths,
+)
+from zf_cht_cell_counter.utils.viz import (
+    save_stitched_seg_weight_panel,
+)
 
-example_path = Path(
-    "~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/chem_screen/updated_hspc_aug_sweep/chem_screen__combo_007/validation/patches/M7_12092025_p05.png"
+from zf_cht_cell_counter.training.weight_adj_area import (
+    compute_pos_weight,
+    calc_average_cell_diameter,
+    make_and_save_weights_cv2_additive,
+)
+
+stitched_dir = Path(
+    "~/network/X/Labs/Blaser/share/shared_projects/"
+    "AI_Manuscript_Images/output/own_lab_sweep/chem_screen/"
+    "updated_hspc_aug_sweep/chem_screen__combo_006/"
+    "validation/stitched"
 ).expanduser().resolve()
 
-save_dir = Path( "~/network/X/Labs/Blaser/staff/xavier/manuscripts/zf_im/figs/py_imgs").expanduser().resolve()
-save_stitched_seg_weight_panel(
-    file_path=example_path,
-    save_dir=save_dir
+save_dir = stitched_dir / "panels"
+
+chosen_weight = compute_pos_weight(dir = stitched_dir, 
+                                   mask_type = "hspc", 
+                                   mask_suffix = "_seg.npy", 
+                                   )
+avg_diam, ratio = calc_average_cell_diameter(dir=stitched_dir,
+                                             cell_ext="_seg.npy") 
+make_and_save_weights_cv2_additive(
+  dir=stitched_dir,  
+  sigma=avg_diam, 
+  maximum=chosen_weight.detach().cpu().numpy(), 
+  print_img=False, 
+  cell_ext = "_seg.npy", 
+  new_ext = "_weight.npy"
+  )
+  
+print(f"Weights have been produced with a maximum of {chosen_weight} and average cell diameter of {avg_diam}")
+
+PANEL_IMAGE_EXTS = {
+    ".png",
+    ".tif",
+    ".tiff",
+    ".jpg",
+    ".jpeg",
+}
+
+
+def main() -> None:
+    if not stitched_dir.is_dir():
+        raise NotADirectoryError(
+            f"Stitched directory does not exist: {stitched_dir}"
+        )
+
+    save_dir.mkdir(
+        parents=True,
+        exist_ok=True,
     )
-    
-# patch_dir = example_path.parent.parent / "patches"
-# stitch_root_name = example_path.stem
-# stitched_dir = example_path.parent
-# stitch_file_path = example_path
-# save_dir = Path(
-#     "~/network/X/Labs/Blaser/staff/xavier/manuscripts/zf_im/figs"
-# ).expanduser().resolve()
-# 
-# def _read_json(path: str | Path) -> dict:
-#     with Path(path).expanduser().resolve().open("r", encoding="utf-8") as f:
-#         return json.load(f)
-# 
-# def _cs_assemble_prob_map_defaults() -> dict:
-#     geom = _read_json(CS_GLOBAL_DEFAULT["manifest_hspc"])
-#     hspc_model = _read_json(CS_GLOBAL_DEFAULT["model_hspc"])
-#     image_dir = (
-#         Path(CS_GLOBAL_DEFAULT["manifest_hspc"]).expanduser().resolve().parent
-#         / "crop_and_rotated"
-#         / "validation"
-#     )
-#     return {
-#         "large_img_filepath": image_dir / f"{stitch_root_name}.png",
-#         "large_img_dir": image_dir,
-#         "cht_final_dim": 1286,
-#         "cutoff": geom.get("cutoff"),
-#         "rgb_to_grey": str(hspc_model.get("rgb_to_grey", "rgb")),
-#         "aug_type": str(hspc_model.get("aug_type", "original")),
-#     }
-# 
-# 
-# if __name__ == "__main__":
-#     cs_defaults = _cs_assemble_prob_map_defaults()
-# 
-#     # Stitch the one full image needed for this figure, then stitch its weight map.
-#     assemble_prob_maps(
-#         patch_dir=patch_dir,
-#         target_dir=stitched_dir,
-#         validation=True,
-#         ext_interest="_probs.npy",
-#         **cs_defaults,
-#     )
-#     assemble_prob_maps(
-#         patch_dir=patch_dir,
-#         target_dir=stitched_dir,
-#         validation=True,
-#         ext_interest="_weight.npy",
-#         **cs_defaults,
-#     )
-# 
-#     output_path = save_stitched_seg_weight_panel(
-#         file_path=stitch_file_path,
-#         save_dir=save_dir,
-#     )
-#     print(f"Saved stitched segmentation/weight panel to {output_path}")
+
+    base_images = sorted(
+        Path(path)
+        for path in _collect_model_input_paths(
+            str(stitched_dir)
+        )
+        if Path(path).suffix.lower() in PANEL_IMAGE_EXTS
+    )
+
+    saved_count = 0
+
+    for image_path in base_images:
+        root_name = image_path.stem
+
+        seg_path = image_path.with_name(
+            f"{root_name}_seg.npy"
+        )
+        weight_path = image_path.with_name(
+            f"{root_name}_weight.npy"
+        )
+
+        missing_files = [
+            path.name
+            for path in (seg_path, weight_path)
+            if not path.is_file()
+        ]
+
+        if missing_files:
+            print(
+                f"Skipping {image_path.name}: missing "
+                f"{', '.join(missing_files)}"
+            )
+            continue
+
+        output_path = save_stitched_seg_weight_panel(
+            file_path=image_path,
+            save_dir=save_dir,
+        )
+
+        saved_count += 1
+        print(f"Saved {output_path}")
+
+    print(
+        f"Finished: saved {saved_count} panels "
+        f"to {save_dir}"
+    )
+
+
+if __name__ == "__main__":
+    main()

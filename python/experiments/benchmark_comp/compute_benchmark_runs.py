@@ -18,7 +18,7 @@ import sys
 # Make the package src importable when this experiment module is executed from
 # a model-specific conda environment.
 _CURRENT_DIR = Path(__file__).resolve().parent
-_SRC_PATH = _CURRENT_DIR.parent.parent / "zf_cht_cell_counter" / "src"
+_SRC_PATH = _CURRENT_DIR.parent.parent.parent.parent / "zf_cht_cell_counter" / "src"
 if str(_SRC_PATH) not in sys.path:
     sys.path.insert(0, str(_SRC_PATH))
     

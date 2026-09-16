@@ -1,8 +1,8 @@
 """Compare true legacy, CV2 legacy-rowwise, and CV2 once-per-object weight maps.
 
 Example:
-    PYTHONPATH=python/zf_cht_cell_counter/src python \
-        python/experiments/training/weight_map_backend_comp.py /path/to/patch_dir \
+    PYTHONPATH=../zf_cht_cell_counter/src python \
+    python/experiments/training/weight_map_backend_comp.py /path/to/patch_dir \
         --sigma 4.1 --maximum 7 --limit 20 --save-csv /tmp/weight_compare.csv \
         --save-figures-dir /tmp/weight_compare_figures
 """

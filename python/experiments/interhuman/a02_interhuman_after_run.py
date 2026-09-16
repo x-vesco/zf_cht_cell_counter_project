@@ -31,7 +31,7 @@ import argparse
 
 # preprend src path first
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'zf_cht_cell_counter', 'src'))
+src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "zf_cht_cell_counter", "src"))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.eval.annotator_agreement import compute_annot_agreement_hungarian
 from zf_cht_cell_counter.preproc.cht_patching import dir_image_proc_cht

@@ -47,7 +47,7 @@ from benchmark_comp.benchmark_utils import (
   annot_agree_recreate
 )
   
-src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_counter", "src"))
+src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "zf_cht_cell_counter", "src"))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.training.weight_adj_area import calc_med_cell_p95
 from zf_cht_cell_counter.eval.instance_compare import compare_instance_seg

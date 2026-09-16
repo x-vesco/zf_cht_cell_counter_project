@@ -17,8 +17,8 @@ set -euo pipefail
 LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"
 
-REPO="/workspace/xavier_workspace/zf_cht_cell_counter_project"
-SRC="$REPO/python/zf_cht_cell_counter/src"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
+SRC="$(dirname "$REPO")/zf_cht_cell_counter/src"
 KEYENCE_CONFIG="$REPO/python/experiments/training/configs/cht/keyence/TEST_cht_k_aug_rgb.json"
 CHEMSCREEN_CONFIG="$REPO/python/experiments/training/configs/cht/chem_screen/TEST_cht_cs_aug_rgb.json"
 KEYENCE_SUMMARY="$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_sweep/TEST_cht_training/keyence/cs_summary_cht.csv"

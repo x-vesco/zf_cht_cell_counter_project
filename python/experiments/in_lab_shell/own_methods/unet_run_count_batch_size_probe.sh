@@ -34,7 +34,7 @@
 
 set -euo pipefail
 
-REPO_DIR="${REPO_DIR:-$HOME/xavier_workspace/zf_cht_cell_counter_project}"
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 CONDA_ENV="${CONDA_ENV:-zf_cht_cell_counter_test}"
 BASE_DIR="${BASE_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/shared_splits}"
 BASE_INF_DIR="${BASE_INF_DIR:-$HOME/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/output/own_lab_sweep/unet_batch_size/b_12_probe}"
@@ -54,7 +54,7 @@ LOG_DIR="${LOG_DIR:-logs}"
 mkdir -p "$LOG_DIR" "$BASE_INF_DIR"
 
 command -v conda >/dev/null 2>&1 || { echo "Missing conda on PATH" >&2; exit 1; }
-export PYTHONPATH="$REPO_DIR/python/zf_cht_cell_counter/src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$(dirname "$REPO_DIR")/zf_cht_cell_counter/src${PYTHONPATH:+:$PYTHONPATH}"
 unset LD_LIBRARY_PATH
 export MPLBACKEND=Agg
 unset DISPLAY

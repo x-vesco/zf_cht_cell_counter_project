@@ -115,9 +115,9 @@ Visualized at random images Colors are as follows:
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/src"))
 
-import a04_utils as utils
+from zf_cht_cell_counter.eval import annotator_agreement as utils
 
 roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_06172024")
 root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/Runx1_mCherry/06172024")
@@ -152,9 +152,9 @@ Visualized at random images Colors are as follows:
 import sys
 import random
 import os
-sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/python/zf_cht_cell_counter/src/zf_cht_cell_counter"))
+sys.path.append(os.path.expanduser("~/xavier_workspace/zf_cht_cell_counter_project/src"))
 
-import a04_utils as utils
+from zf_cht_cell_counter.eval import annotator_agreement as utils
 
 roi_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/second_annot_images/AC_annotated_10122024_20x_counted")
 root_dir = ("~/network/X/Labs/Blaser/share/shared_projects/AI_Manuscript_Images/chem_screen_images/10_12_2024")

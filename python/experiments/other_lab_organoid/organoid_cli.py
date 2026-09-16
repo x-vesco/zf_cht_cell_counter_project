@@ -16,7 +16,7 @@ from skimage.color import label2rgb
 from skimage.segmentation import find_boundaries
 
 current_dir = os.path.dirname(__file__)
-src_path = os.path.abspath(os.path.join(current_dir, "..", "..", "zf_cht_cell_counter", "src"))
+src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "zf_cht_cell_counter", "src"))
 sys.path.insert(0, src_path)
 from zf_cht_cell_counter.utils.nd2_io import _require_nd2
 

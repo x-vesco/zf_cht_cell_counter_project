@@ -16,7 +16,7 @@ set -euo pipefail
 #   sbatch --export=ALL,SPEC_DIR=/path/to/specs,MAX_PARALLEL=3,SUMMARY_DIR=/path/to/summaries \
 #     python/experiments/in_lab_shell/keyence_hspc_sweep_3up.sbatch
 
-REPO_DIR=/workspace/xavier_workspace/zf_cht_cell_counter_project
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 SPEC_DIR="${SPEC_DIR:-$REPO_DIR/python/experiments/training/configs/hspc/chem_screen/id_sweep_train/specs}"
 SUMMARY_DIR="${SUMMARY_DIR:-$REPO_DIR/python/experiments/output/own_lab_sweep/chem_screen/chem_screen_sweep_summaries}"
 MAX_PARALLEL="${MAX_PARALLEL:-4}"
@@ -29,7 +29,7 @@ cd "$REPO_DIR"
 # source ~/.bashrc
 # conda activate your-env-name
 
-export PYTHONPATH="$REPO_DIR/python:${PYTHONPATH:-}"
+export PYTHONPATH="$(dirname "$REPO_DIR")/zf_cht_cell_counter/src:${PYTHONPATH:-}"
 
 mapfile -t SPECS < <(find "$SPEC_DIR" -maxdepth 1 -type f -name '*.json' | sort)
 if [[ ${#SPECS[@]} -eq 0 ]]; then

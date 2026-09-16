@@ -75,11 +75,10 @@ import sys, os
 from pathlib import Path
 
 ## point to parent
-sys.path.insert(0, os.path.expanduser('~/xavier_workspace/zf_cht_cell_counter_project/python'))
+sys.path.insert(0, os.path.expanduser('~/xavier_workspace/zf_cht_cell_counter_project/src'))
 
 # Now you can import the package (relative imports inside will work)
-from zf_cht_cell_counter.src.zf_cht_cell_counter import a03_cht_patch_proc as proc
-
+from zf_cht_cell_counter.preproc import cht_patching as proc
 import matplotlib.pyplot as plt
 from PIL import Image
 import numpy as np

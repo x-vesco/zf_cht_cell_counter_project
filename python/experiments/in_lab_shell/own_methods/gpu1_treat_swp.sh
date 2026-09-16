@@ -14,8 +14,8 @@ set -euo pipefail
 
 LOG_DIR="${SLURM_SUBMIT_DIR:-$PWD}/logs"
 mkdir -p "$LOG_DIR"
-REPO="/workspace/xavier_workspace/zf_cht_cell_counter_project"
-SRC="$REPO/python/zf_cht_cell_counter/src"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
+SRC="$(dirname "$REPO")/zf_cht_cell_counter/src"
 
 CONDA_ENV="zf_cht_cell_counter_test"
 

@@ -4,10 +4,9 @@ import os
 import sys
 from pathlib import Path
 import shutil
-t
 def _add_src_to_path():
     current_dir = os.path.dirname(__file__)
-    src_path = os.path.abspath(os.path.join(current_dir, "..", "zf_cht_cell_counter", "src"))
+    src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "zf_cht_cell_counter", "src"))
     if src_path not in sys.path:
         sys.path.insert(0, src_path)
 

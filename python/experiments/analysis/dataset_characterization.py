@@ -1,15 +1,10 @@
 """Dataset characterization utilities for manuscript split-composition tables.
 
 The functions in this module summarize a dataset directory organized as::
-
     dataset_root/
       train/
       test/          # in-training tuning / validation split in this project
       validation/    # independent held-out test split in this project
-
-They intentionally report the on-disk split names and the manuscript role names to
-avoid the common ML-paper ambiguity where ``test`` and ``validation`` are used
-oppositely across projects.
 """
 
 from __future__ import annotations
