@@ -32,3 +32,5 @@ dist/
 # Generated logs
 *.out
 *.err
+
+.Renviron
